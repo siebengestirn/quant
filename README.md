@@ -155,7 +155,10 @@ queue, backpressure measurement and batched IPC publishing.
 Credentials are resolved only from macOS Keychain services named
 `NIRNAY_<SUFFIX>` (prefix configurable). Status commands read **presence only**.
 Secrets are never printed, logged, persisted, committed, or sent to external AI
-services. Environment variables are not used to carry secrets.
+services. Provider credentials are not carried in environment variables. A
+deployment-controlled HMAC attestation key is the only environment-supplied
+secret, and it belongs to a future external verifier, not to research code in
+this build.
 
 Verified entitlements (2026-11-25):
 

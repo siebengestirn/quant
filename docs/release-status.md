@@ -1,4 +1,4 @@
-# QUANT release status — baseline PR #67 / source PR #94
+# QUANT release status — baseline PR #67 / source PR #97
 
 HISTORICAL records are retained below with explicit HISTORICAL labels.
 
@@ -388,10 +388,11 @@ the current zero-approval setting.
 
 ## Current source record
 
- Current source record — PR #94; release PR #67; W1 71 tests;
+ Current source record — PR #97; release PR #67; W1 71 tests;
  4 required checks; PORTABLE_RESEARCH;
  GATED_NOT_RUN; NOT_OBSERVED;
  CHECKED; R8.4.3 COMPLETE.
+ Research admission external; no live qualification.
  Research admission fail closed; no live qualification.
  Research admission fail closed; no live qualification.
  Research evidence quarantined; no live qualification.
