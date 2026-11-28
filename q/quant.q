@@ -18,7 +18,10 @@
   .j.j `instanceId`schemaVersion!(.quant.instanceId;.quant.schemaVersion)}
 
 .quant.version:1
-.quant.schemaVersion:1
+/ Schema v2 adds canonicalInstrumentId as the primary identity. Existing HDB
+/ generations carry schemaVersion 1 and MUST be re-pinned/migrated before they
+/ can be verified; recovery of old generations fails closed by design.
+.quant.schemaVersion:2
 
 / ---------------------------------------------------------------------------
 / Canonical tables. Timestamps are q `timestamp` nanoseconds since 2000-01-01;
@@ -26,32 +29,40 @@
 / volumes are floats for analytical use; authoritative money remains fixed
 / point integer paise in C++ and is never recomputed here.
 / ---------------------------------------------------------------------------
-quotes:([]seq:`long$();eventId:`symbol$();symbol:`symbol$();source:`symbol$();
-  exchangeNs:`long$();providerNs:`long$();lastTradeNs:`long$();
-  recvNs:`long$();
+/ Provider symbols and keys are versioned aliases. canonicalInstrumentId is
+/ the primary identity on every table; an empty symbol means explicitly unknown
+/ and never falls back to an alias.
+quotes:([]seq:`long$();eventId:`symbol$();canonicalInstrumentId:`symbol$();
+  symbol:`symbol$();source:`symbol$();exchangeNs:`long$();
+  providerNs:`long$();lastTradeNs:`long$();recvNs:`long$();
   lastPx:`float$();bid:`float$();ask:`float$();volume:`float$();
   quality:`symbol$();outOfOrder:`boolean$())
 
-trades:([]seq:`long$();symbol:`symbol$();source:`symbol$();exchangeNs:`long$();
-  price:`float$();size:`float$();side:`symbol$())
+trades:([]seq:`long$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
+  source:`symbol$();exchangeNs:`long$();price:`float$();size:`float$();
+  side:`symbol$())
 
-depth:([]seq:`long$();symbol:`symbol$();exchangeNs:`long$();
-  bid:`float$();bidQty:`float$();ask:`float$();askQty:`float$())
+depth:([]seq:`long$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
+  exchangeNs:`long$();bid:`float$();bidQty:`float$();ask:`float$();
+  askQty:`float$())
 
-bars:([date:`date$();symbol:`symbol$()]
+/ date retains the market_date (IST session date); identity is part of the
+/ key so two versions of one symbol never share a bar series.
+bars:([date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$()]
   open:`float$();high:`float$();low:`float$();close:`float$();
   volume:`float$();dataVintage:`long$())
 
-instruments:([]symbol:`symbol$();isin:`symbol$();exchange:`symbol$();
-  eligible:`boolean$();asOf:`date$())
+instruments:([]canonicalInstrumentId:`symbol$();symbol:`symbol$();
+  isin:`symbol$();exchange:`symbol$();eligible:`boolean$();asOf:`date$())
 
 marketStatus:([]ts:`timestamp$();exchange:`symbol$();status:`symbol$())
 
-signals:([]date:`date$();symbol:`symbol$();score:`float$();strategy:`symbol$();
-  sourceSchema:`int$())
+signals:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
+  score:`float$();strategy:`symbol$();sourceSchema:`int$())
 
-features:([]date:`date$();symbol:`symbol$();ret20:`float$();ret60:`float$();
-  ret120:`float$();vol20:`float$();volSurprise:`float$();vwapDev:`float$())
+features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
+  ret20:`float$();ret60:`float$();ret120:`float$();vol20:`float$();
+  volSurprise:`float$();vwapDev:`float$())
 
 / ---------------------------------------------------------------------------
 / Ingestion state. `seen` enforces idempotency by event sequence; maxSeq
@@ -82,10 +93,10 @@ features:([]date:`date$();symbol:`symbol$();ret20:`float$();ret60:`float$();
 
 .quant.ingest:{[x]
   seq:"j"$x 0; eid:.quant.asSymbol[x 1]; sym:.quant.asSymbol[x 2];
-  src:.quant.asSymbol[x 3];
-  ets:"j"$x 4; pts:"j"$x 5; lts:"j"$x 6; rns:"j"$x 7;
-  px:"f"$x 8; bid:"f"$x 9; ask:"f"$x 10; vol:"f"$x 11;
-  qual:.quant.asSymbol[x 12];
+  cid:.quant.asSymbol[x 3]; src:.quant.asSymbol[x 4];
+  ets:"j"$x 5; pts:"j"$x 6; lts:"j"$x 7; rns:"j"$x 8;
+  px:"f"$x 9; bid:"f"$x 10; ask:"f"$x 11; vol:"f"$x 12;
+  qual:.quant.asSymbol[x 13];
   ekey:.quant.eventKey[src;seq];
   digest:.quant.digest x;
   if[ekey in key .quant.seen;
@@ -102,7 +113,8 @@ features:([]date:`date$();symbol:`symbol$();ret20:`float$();ret60:`float$();
       .quant.maxSeqBySource[src]::seq;
       .quant.maxSeq::max (.quant.maxSeq;seq)];
   .quant.seen[ekey]:(`eventId`digest!(eid;digest));
-  quotes::quotes upsert ([]seq:enlist seq;eventId:enlist eid;symbol:enlist sym;
+  quotes::quotes upsert ([]seq:enlist seq;eventId:enlist eid;
+    canonicalInstrumentId:enlist cid;symbol:enlist sym;
     source:enlist src;exchangeNs:enlist ets;providerNs:enlist pts;
     lastTradeNs:enlist lts;recvNs:enlist rns;lastPx:enlist px;
     bid:enlist bid;ask:enlist ask;
@@ -111,10 +123,12 @@ features:([]date:`date$();symbol:`symbol$();ret20:`float$();ret60:`float$();
 
 .quant.ingestBar:{[x]
   d0:2000.01.01 + "j"$x 0;
-  sym:.quant.asSymbol[x 1];
-  o:"f"$x 2; h:"f"$x 3; l:"f"$x 4; c:"f"$x 5; v:"f"$x 6;
-  bars::bars upsert ([]date:enlist d0;symbol:enlist sym;open:enlist o;
-    high:enlist h;low:enlist l;close:enlist c;volume:enlist v);
+  cid:.quant.asSymbol[x 1];
+  sym:.quant.asSymbol[x 2];
+  o:"f"$x 3; h:"f"$x 4; l:"f"$x 5; c:"f"$x 6; v:"f"$x 7;
+  bars::bars upsert ([]date:enlist d0;canonicalInstrumentId:enlist cid;
+    symbol:enlist sym;open:enlist o;high:enlist h;low:enlist l;
+    close:enlist c;volume:enlist v);
   `ok}
 
 .quant.ingestStatus:{[ns;ex;st]
@@ -128,14 +142,14 @@ features:([]date:`date$();symbol:`symbol$();ret20:`float$();ret60:`float$();
 / parsed with q's .j.k; all canonical fields remain explicit and auditable.
 .quant.ingestJson:{[s]
   d:.j.k s;
-  .quant.ingest[((d`seq); `$d`eventId; `$d`symbol; `$d`source;
-    (d`exchangeNs); (d`providerNs); (d`lastTradeNs); (d`recvNs);
-    (d`last); (d`bid); (d`ask); (d`volume); `$d`quality)]}
+  .quant.ingest[((d`seq); `$d`eventId; `$d`symbol; `$d`canonicalInstrumentId;
+    `$d`source; (d`exchangeNs); (d`providerNs); (d`lastTradeNs);
+    (d`recvNs); (d`last); (d`bid); (d`ask); (d`volume); `$d`quality)]}
 
 .quant.ingestBarJson:{[s]
   d:.j.k s;
-  .quant.ingestBar[((d`date); `$d`symbol; (d`open); (d`high);
-    (d`low); (d`close); (d`volume))]}
+  .quant.ingestBar[((d`date); `$d`canonicalInstrumentId; `$d`symbol;
+    (d`open); (d`high); (d`low); (d`close); (d`volume))]}
 
 / ---------------------------------------------------------------------------
 / Auditable query surface. Only these functions are exposed over IPC; no
@@ -170,7 +184,7 @@ features:([]date:`date$();symbol:`symbol$();ret20:`float$();ret60:`float$();
   if[base<=0; :0f];
   :((c[n-1])%base)-1}
 
-.quant.featureAt:{[c;v;tp;dates;i;sym]
+.quant.featureAt:{[c;v;tp;dates;i;sym;cid]
   cp:c[til i+1]; vp:v[til i+1]; n:i+1;
   r:1_((cp%prev cp)-1);
   avgv:$[n>=20; last mavg[20;vp]; 0f];
@@ -179,55 +193,71 @@ features:([]date:`date$();symbol:`symbol$();ret20:`float$();ret60:`float$();
   vw:$[avgv>0; vwv%avgv; cp[n-1]];
   avail:$[n<count dates; dates[n]; dates[n-1]+1];
   featureTs:`timestamp$((`long$avail)*86400000000000);
-  keys1:`date`symbol`featureTs`ret20`ret60`ret120;
+  keys1:`canonicalInstrumentId`date`symbol`featureTs`ret20`ret60`ret120;
   keys2:`vol20`volSurprise`vwapDev`dailyVwapProxyDev;
   (keys1,keys2)!
-    (dates[n-1]; sym; featureTs; .quant.safeRet[cp;n;20];
+    (cid; dates[n-1]; sym; featureTs; .quant.safeRet[cp;n;20];
       .quant.safeRet[cp;n;60]; .quant.safeRet[cp;n;120];
       $[n>=21; last mdev[20;r]; $[count r>0; dev r; 0f]];
       $[avgv>0; ((last vp)%avgv)-1; 0f];
       $[vw>0; ((last cp)%vw)-1; 0f];
       $[vw>0; ((last cp)%vw)-1; 0f])}
 
-.quant.symbolFeatureHistory:{[sym]
-  b:select from bars where symbol=sym;
+.quant.barKeys:{[]
+  k:key bars;
+  :distinct ([]canonicalInstrumentId:k`canonicalInstrumentId;
+    symbol:k`symbol)}
+
+/ One series is one canonical identity, never a symbol alone.
+.quant.seriesFeatureHistory:{[cid;sym]
+  b:select from bars where canonicalInstrumentId=cid,symbol=sym;
   n:count b;
   if[n<2; :()];
   rows:(); i:0;
-  do[n; rows:rows,enlist .quant.featureAt[exec close from b;exec volume from b;
+  do[n; rows:rows,enlist .quant.featureAt[
+        exec close from b; exec volume from b;
         ((exec high from b)+(exec low from b)+(exec close from b))%3;
-        exec date from b;i;sym];
-      i:i+1];
+        exec date from b; i; sym; cid];
+    i:i+1];
   :rows}
 
 .quant.featureHistory:{[]
-  rows:raze .quant.symbolFeatureHistory each distinct (key bars)`symbol;
+  pairs:.quant.barKeys[];
+  if[0=count pairs; :()];
+  historyFor:{[row]
+    :.quant.seriesFeatureHistory[row`canonicalInstrumentId;row`symbol]};
+  rows:raze historyFor each pairs;
   if[0=count rows; :()];
   :raze {[row]
-    ([]date:enlist row`date; symbol:enlist row`symbol;
+    ([]canonicalInstrumentId:enlist row`canonicalInstrumentId;
+      date:enlist row`date; symbol:enlist row`symbol;
       featureTs:enlist row`featureTs; ret20:enlist row`ret20;
       ret60:enlist row`ret60; ret120:enlist row`ret120;
       vol20:enlist row`vol20; volSurprise:enlist row`volSurprise;
       vwapDev:enlist row`vwapDev;
       dailyVwapProxyDev:enlist row`dailyVwapProxyDev)} each rows}
 
-.quant.latestForSymbol:{[h;sym]
-  s:select from h where symbol=sym;
+.quant.latestForSymbol:{[h;cid;sym]
+  s:select from h where canonicalInstrumentId=cid,symbol=sym;
   :select from s where featureTs=max featureTs}
 
 .quant.featureTable:{[]
   h:.quant.featureHistory[];
   if[0=count h; :()];
-  :raze .quant.latestForSymbol[h;] each distinct h`symbol}
+  k:distinct ([]canonicalInstrumentId:h`canonicalInstrumentId;
+    symbol:h`symbol);
+  :raze {[row]
+    .quant.latestForSymbol[h;row`canonicalInstrumentId;row`symbol]} each k}
 
 .quant.asofFeatures:{[]
-  quotes2:`symbol`featureTs xasc
-    select seq,symbol,featureTs:`timestamp$exchangeNs,lastPx from quotes;
+  quotes2:`canonicalInstrumentId`symbol`featureTs xasc
+    select seq,canonicalInstrumentId,symbol,
+      featureTs:`timestamp$exchangeNs,lastPx from quotes;
   h:.quant.featureHistory[];
   if[0=count quotes2; :`no_data];
   if[0=count h; :`no_data];
-  h:`symbol`featureTs xasc h;
-  :aj[`symbol`featureTs; quotes2; h]}
+  h:`canonicalInstrumentId`symbol`featureTs xasc h;
+  :aj[`canonicalInstrumentId`symbol`featureTs; quotes2; h]}
 
 / Breadth: fraction of eligible symbols with positive 20-session return.
 .quant.breadth:{[]

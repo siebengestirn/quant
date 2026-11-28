@@ -462,6 +462,14 @@ def test_canonical_identity_is_deterministic_and_symbol_independent(
     assert im.valid_isin(up.isin)
 
 
+def test_canonical_id_golden_literal_matches_cpp() -> None:
+    """Fixed W1 tuple: C++ CanonicalInstrumentId must reproduce this literal."""
+    components = ["v1", "NSE", "NSE_EQ", "INE002A01018", "EQ"]
+    assert im.derive_canonical_id(components) == (
+        "NSE-CASH-14cfc95d85251914eae612536c350312"
+    )
+
+
 def test_crosswalk_matches_snapshot_identities_and_marks_eligibility(
     upstox_data, fyers_data, crosswalk_data
 ):

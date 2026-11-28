@@ -20,7 +20,10 @@
 namespace quant {
 namespace {
 
+// Legacy V2 route retained for non-history endpoints pending provider
+// unification. History uses the documented V3 route below.
 constexpr const char* kUpstoxBase = "https://api.upstox.com/v2";
+constexpr const char* kUpstoxHistoryBase = "https://api.upstox.com/v3";
 constexpr const char* kAssetsBase =
     "https://assets.upstox.com/market-quote/instruments/exchange";
 constexpr const char* kFyersBase = "https://api-t1.fyers.in/api/v3";
@@ -58,7 +61,8 @@ std::string CsvEscape(std::string value) {
 std::string UniverseCsvContent(const std::vector<Instrument>& instruments) {
   std::ostringstream oss;
   oss << "symbol,exchange,isin,provider_key,name,security_type,tick_size,"
-         "cas_eligible,eligible,reason,instrument_class\n";
+         "cas_eligible,eligible,reason,instrument_class,"
+         "canonical_instrument_id\n";
   for (const Instrument& instrument : instruments) {
     oss << CsvEscape(instrument.symbol) << ',' << instrument.exchange << ','
         << instrument.isin << ',' << CsvEscape(instrument.provider_key) << ','
@@ -67,7 +71,8 @@ std::string UniverseCsvContent(const std::vector<Instrument>& instruments) {
         << (instrument.cas_eligible ? "true" : "false") << ','
         << (instrument.eligible ? "true" : "false") << ','
         << CsvEscape(instrument.eligibility_reason) << ','
-        << static_cast<int>(instrument.instrument_class) << '\n';
+        << static_cast<int>(instrument.instrument_class) << ','
+        << CsvEscape(instrument.canonical_instrument_id) << '\n';
   }
   return oss.str();
 }
@@ -98,6 +103,44 @@ std::string IndexKey(const std::string& symbol) {
   return "";
 }
 
+std::string SafeInstrumentIdentity(std::string value) {
+  for (char& c : value) {
+    const unsigned char byte = static_cast<unsigned char>(c);
+    if (!(std::isalnum(byte) || c == '.' || c == '_' || c == ':' || c == '-'))
+      c = '_';
+  }
+  return value.empty() ? std::string("UNKNOWN_ID") : value;
+}
+
+bool IsHistorySupported(const Instrument& instrument) {
+  return instrument.eligible && !instrument.symbol.empty() &&
+         !instrument.provider_key.empty() &&
+         (!instrument.canonical_instrument_id.empty() ||
+          !instrument.isin.empty()) &&
+         std::isfinite(instrument.tick_size) && instrument.tick_size > 0.0 &&
+         instrument.instrument_class == InstrumentClass::kEquity &&
+         instrument.security_type == "NORMAL" &&
+         instrument.symbol.find('&') == std::string::npos;
+}
+
+// Suspended records are classified from the raw suspended array, before the
+// equity-only filter discards anything. Both provider keys and symbols are
+// collected because the BOD feed uses both across files.
+void CollectSuspendedKeys(const Json& root, std::set<std::string>* keys) {
+  if (root.type() != Json::Type::kArray)
+    return;
+  for (const Json& item : root.array()) {
+    if (item.type() != Json::Type::kObject)
+      continue;
+    for (const char* field : {"instrument_key", "trading_symbol"}) {
+      const Json* value = item.Find(field);
+      if (value != nullptr && value->type() == Json::Type::kString &&
+          !value->as_string().empty())
+        keys->insert(value->as_string());
+    }
+  }
+}
+
 std::vector<Instrument> ParseInstruments(const Json& root) {
   std::vector<Instrument> instruments;
   if (root.type() != Json::Type::kArray)
@@ -118,8 +161,18 @@ std::vector<Instrument> ParseInstruments(const Json& root) {
     Instrument instrument;
     instrument.symbol = symbol->as_string();
     instrument.provider_key = key->as_string();
+    instrument.exchange = item.Find("exchange") != nullptr
+                              ? item.Find("exchange")->as_string()
+                              : "";
     instrument.isin =
         item.Find("isin") != nullptr ? item.Find("isin")->as_string() : "";
+    // W1 identity is derived here, once, from the verified master components.
+    // Provider symbols and keys remain versioned aliases downstream.
+    instrument.canonical_instrument_id =
+        CanonicalInstrumentId(instrument.exchange,
+                              item.Find("segment")->as_string(),
+                              instrument.isin,
+                              item.Find("instrument_type")->as_string());
     instrument.name =
         item.Find("name") != nullptr ? item.Find("name")->as_string() : "";
     instrument.security_type = item.Find("security_type") != nullptr
@@ -806,10 +859,20 @@ bool TimestampWithinSkew(int64_t timestamp_ms, int64_t wall_now_ms) {
 
 Quote NormalizeUpstoxQuote(const Json& item,
                            const std::string& symbol,
-                           const std::string& provider_key) {
+                           const std::string& provider_key,
+                           const Instrument* matched) {
   Quote quote;
   quote.symbol = symbol;
   quote.provider_key = provider_key;
+  quote.permanent_id = ProvisionalPermanentId(symbol, provider_key);
+  // The canonical ID is never re-derived here. It is copied only from the
+  // matched instrument-master record; an unmatched observation stays unknown.
+  if (matched != nullptr && !matched->canonical_instrument_id.empty() &&
+      ((!symbol.empty() && matched->symbol == symbol) ||
+       (!provider_key.empty() && matched->provider_key == provider_key))) {
+    quote.canonical_instrument_id = matched->canonical_instrument_id;
+  }
+  ProvisionalVenueIdentity(provider_key, &quote.venue, &quote.listing_id);
   quote.source = Provider::kUpstox;
   quote.receive_timestamp_ms =
       std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1075,6 +1138,9 @@ UniverseResult MarketDataService::SyncUniverse() const {
   result.total_fetched = instruments_json.type() == Json::Type::kArray
                              ? instruments_json.array().size()
                              : 0;
+  std::set<std::string> suspended_keys;
+  CollectSuspendedKeys(suspended_json, &suspended_keys);
+  result.census = BuildRawUniverseCensus(instruments_json, suspended_keys);
   result.suspended = ParseInstruments(suspended_json);
   result.instruments = ApplyEligibility(std::move(result.instruments),
                                         result.suspended,
@@ -1184,6 +1250,290 @@ bool StrictOpenInterest(const Json& value, int64_t* out) {
 
 }  // namespace
 
+const char* const kUnverifiedCalendarId = "UNVERIFIED_OBSERVED";
+
+std::string ProvisionalPermanentId(const std::string& symbol,
+                                   const std::string& provider_key) {
+  // Compatibility alias only. Provider symbols/keys are versioned aliases and
+  // are never the primary identity; the canonical ID comes from the matched
+  // instrument master (see ResolveQuoteInstrument).
+  if (symbol.empty() && provider_key.empty())
+    return "";
+  const std::string& anchor = provider_key.empty() ? symbol : provider_key;
+  std::string out = "PROV";
+  for (char c : anchor) {
+    const unsigned char byte = static_cast<unsigned char>(c);
+    if (std::isalnum(byte) || c == '.' || c == '_' || c == ':' || c == '-')
+      out.push_back(c);
+    else
+      out.push_back('_');
+  }
+  return out;
+}
+
+void ProvisionalVenueIdentity(const std::string& provider_key,
+                              std::string* venue,
+                              std::string* listing_id) {
+  venue->clear();
+  listing_id->clear();
+  const size_t separator = provider_key.find('|');
+  if (separator == std::string::npos || separator == 0)
+    return;
+  const std::string segment = provider_key.substr(0, separator);
+  const size_t underscore = segment.find('_');
+  if (underscore == std::string::npos)
+    return;
+  *venue = segment.substr(0, underscore);
+  *listing_id = *venue + "-" + segment.substr(underscore + 1);
+}
+
+const Instrument* ResolveQuoteInstrument(
+    const std::vector<Instrument>& instruments,
+    const std::string& symbol,
+    const std::string& provider_key) {
+  if (!provider_key.empty()) {
+    for (const Instrument& instrument : instruments) {
+      if (instrument.provider_key == provider_key)
+        return &instrument;
+    }
+  }
+  if (!symbol.empty()) {
+    for (const Instrument& instrument : instruments) {
+      if (instrument.symbol == symbol)
+        return &instrument;
+    }
+  }
+  return nullptr;
+}
+
+std::string HistoryRequestUrl(const std::string& key,
+                              const std::string& to_date,
+                              const std::string& from_date) {
+  return std::string(kUpstoxHistoryBase) + "/historical-candle/" +
+         UrlEncode(key) + "/days/1/" + to_date + "/" + from_date;
+}
+
+UniverseCensus BuildUniverseCensus(const std::vector<Instrument>& instruments) {
+  UniverseCensus census;
+  census.records_received = instruments.size();
+  std::set<std::string> symbols;
+  std::set<std::string> identities;
+  for (const Instrument& instrument : instruments) {
+    if (instrument.symbol.empty() || instrument.provider_key.empty()) {
+      ++census.records_unmapped;
+      continue;
+    }
+    ++census.records_parsed;
+    if (!symbols.insert(instrument.symbol).second ||
+        !identities.insert(instrument.provider_key).second) {
+      ++census.records_ambiguous;
+      continue;
+    }
+    if (!std::isfinite(instrument.tick_size) || instrument.tick_size <= 0.0) {
+      ++census.records_invalid;
+      continue;
+    }
+    if (instrument.instrument_class != InstrumentClass::kEquity ||
+        instrument.security_type != "NORMAL" ||
+        instrument.symbol.find('&') != std::string::npos) {
+      ++census.records_out_of_scope;
+      continue;
+    }
+    if (!instrument.eligible) {
+      ++census.records_quarantined;
+      continue;
+    }
+    ++census.records_supported;
+  }
+  return census;
+}
+
+namespace {
+
+const Json* RawString(const Json& item, const char* field) {
+  const Json* value = item.Find(field);
+  if (value == nullptr || value->type() != Json::Type::kString ||
+      value->as_string().empty())
+    return nullptr;
+  return value;
+}
+
+}  // namespace
+
+UniverseCensus BuildRawUniverseCensus(
+    const Json& raw_records, const std::set<std::string>& suspended_keys) {
+  UniverseCensus census;
+  if (raw_records.type() != Json::Type::kArray)
+    return census;
+  std::set<std::string> symbols;
+  std::set<std::string> keys;
+  for (const Json& item : raw_records.array()) {
+    ++census.records_received;
+    if (item.type() != Json::Type::kObject) {
+      ++census.records_unmapped;
+      continue;
+    }
+    const Json* segment = RawString(item, "segment");
+    const Json* instrument_type = RawString(item, "instrument_type");
+    const Json* symbol = RawString(item, "trading_symbol");
+    const Json* key = RawString(item, "instrument_key");
+    if (segment == nullptr || instrument_type == nullptr || symbol == nullptr ||
+        key == nullptr) {
+      ++census.records_unmapped;
+      continue;
+    }
+    ++census.records_parsed;
+    // Non-equity segments and instrument types are in scope for the census
+    // but out of scope for cash-equity history acquisition.
+    if (segment->as_string() != "NSE_EQ" ||
+        instrument_type->as_string() != "EQ") {
+      ++census.records_out_of_scope;
+      continue;
+    }
+    const Json* security_type = item.Find("security_type");
+    const std::string security =
+        security_type == nullptr ? "" : security_type->as_string();
+    if (security != "NORMAL" ||
+        symbol->as_string().find('&') != std::string::npos) {
+      ++census.records_out_of_scope;
+      continue;
+    }
+    if (!symbols.insert(symbol->as_string()).second ||
+        !keys.insert(key->as_string()).second) {
+      ++census.records_ambiguous;
+      continue;
+    }
+    double tick_size = 0.0;
+    const Json* tick = item.Find("tick_size");
+    if (tick == nullptr || !StrictNumber(*tick, &tick_size) ||
+        !std::isfinite(tick_size) || tick_size <= 0.0) {
+      ++census.records_invalid;
+      continue;
+    }
+    if (suspended_keys.count(key->as_string()) > 0 ||
+        suspended_keys.count(symbol->as_string()) > 0) {
+      ++census.records_quarantined;
+      continue;
+    }
+    ++census.records_supported;
+  }
+  return census;
+}
+
+std::vector<Instrument> HistoryTargets(
+    const std::vector<Instrument>& instruments) {
+  std::vector<Instrument> targets;
+  for (const Instrument& instrument : instruments) {
+    if (IsHistorySupported(instrument))
+      targets.push_back(instrument);
+  }
+  return targets;
+}
+
+void PopulateHistoryContractIdentities(
+    const std::vector<Instrument>& targets,
+    const std::vector<std::string>& index_symbols,
+    DatasetExpectations* contract) {
+  for (const Instrument& instrument : targets) {
+    std::string identity;
+    if (!instrument.canonical_instrument_id.empty()) {
+      // Primary identity. Provider symbols and keys are versioned aliases and
+      // are never used as dataset storage keys.
+      identity = SafeInstrumentIdentity(instrument.canonical_instrument_id);
+    } else if (!instrument.isin.empty()) {
+      // Provisional fallback, always recorded with an explicit reason so a
+      // downstream verifier can see that canonical identity was unavailable.
+      identity = SafeInstrumentIdentity(instrument.isin);
+      contract->identity_fallback_reasons[instrument.symbol] =
+          "canonical_instrument_id unavailable; provisional ISIN fallback";
+    } else {
+      // No admissible identity exists. Leave the identity empty so contract
+      // validation rejects the snapshot: never fall back to a provider token.
+      identity.clear();
+      contract->identity_fallback_reasons[instrument.symbol] =
+          "canonical_instrument_id and ISIN unavailable; dataset not keyable";
+    }
+    contract->instrument_ids[instrument.symbol] = identity;
+    contract->storage_keys[instrument.symbol] = DatasetStorageKey(identity);
+  }
+  for (const std::string& symbol : index_symbols) {
+    const std::string key = IndexKey(symbol);
+    if (key.empty())
+      continue;
+    const std::string identity = SafeInstrumentIdentity(key);
+    contract->instrument_ids[symbol] = identity;
+    contract->storage_keys[symbol] = DatasetStorageKey(identity);
+  }
+  contract->symbols.clear();
+  for (const auto& [symbol, identity] : contract->instrument_ids) {
+    (void)identity;
+    contract->symbols.push_back(symbol);
+  }
+}
+
+const char* HistorySyncStatusName(HistorySyncStatus status) {
+  switch (status) {
+    case HistorySyncStatus::kComplete:
+      return "COMPLETE";
+    case HistorySyncStatus::kPartial:
+      return "PARTIAL";
+    case HistorySyncStatus::kBlocked:
+      return "BLOCKED";
+    case HistorySyncStatus::kFailed:
+      return "FAILED";
+  }
+  return "FAILED";
+}
+
+int HistorySyncExitCode(HistorySyncStatus status) {
+  switch (status) {
+    case HistorySyncStatus::kComplete:
+      return 0;
+    case HistorySyncStatus::kPartial:
+      return 3;
+    case HistorySyncStatus::kBlocked:
+    case HistorySyncStatus::kFailed:
+      return 2;
+  }
+  return 2;
+}
+
+HistorySyncStatus ResolveHistorySyncStatus(const HistorySyncOutcome& outcome,
+                                           std::string* reason) {
+  auto explain = [reason](const char* text) {
+    if (reason)
+      *reason = text;
+  };
+  if (!outcome.credentials_available) {
+    explain("analytics credential absent");
+    return HistorySyncStatus::kBlocked;
+  }
+  if (!outcome.sessions_present) {
+    explain("no observed sessions; snapshot contract not publishable");
+    return HistorySyncStatus::kFailed;
+  }
+  if (!outcome.publication_ok) {
+    explain("dataset contract, census or manifest not publishable");
+    return HistorySyncStatus::kFailed;
+  }
+  if (outcome.expected == 0) {
+    explain("no supported history targets");
+    return HistorySyncStatus::kFailed;
+  }
+  if (outcome.fetched < outcome.expected) {
+    explain("some targeted instruments were not fetched");
+    return HistorySyncStatus::kPartial;
+  }
+  if (!outcome.calendar_verified) {
+    explain(
+        "calendar UNVERIFIED_OBSERVED; observed sessions are not exchange "
+        "authority");
+    return HistorySyncStatus::kPartial;
+  }
+  explain("");
+  return HistorySyncStatus::kComplete;
+}
+
 HistoryParseResult BuildHistoryCsv(const Json& candles,
                                    const std::string& symbol) {
   HistoryParseResult result;
@@ -1280,15 +1630,80 @@ bool PublishHistoryFile(const std::string& path,
 }
 
 HistorySyncResult MarketDataService::SyncHistory(
-    const std::vector<Instrument>& instruments, std::string* error) const {
-  const Secret token = ResolveSecret(config_, "UPSTOX_ANALYTICS_TOKEN");
+    const std::vector<Instrument>& instruments,
+    std::string* error,
+    const UniverseCensus* raw_census) const {
   HistorySyncResult sync;
-  if (token.value.empty()) {
-    sync.status = HistorySyncStatus::kBlocked;
+  // Prefer the census of the raw provider array. The filtered instrument
+  // vector alone cannot account for records dropped before eligibility.
+  sync.census =
+      raw_census == nullptr ? BuildUniverseCensus(instruments) : *raw_census;
+  const std::vector<Instrument> targets = HistoryTargets(instruments);
+  const Secret token = ResolveSecret(config_, "UPSTOX_ANALYTICS_TOKEN");
+
+  DatasetExpectations contract;
+  contract.snapshot_id =
+      "SNAP-" +
+      std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count());
+  contract.calendar_id = kUnverifiedCalendarId;
+  contract.calendar_verified = false;
+  contract.generated_at_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::system_clock::now().time_since_epoch())
+          .count();
+  contract.provenance = "UPSTOX_BOD_DAILY";
+  contract.csv_schema = "v3";
+  contract.min_rows = 1;
+  PopulateHistoryContractIdentities(targets, config_.index_symbols, &contract);
+
+  auto publish_census = [&](HistorySyncStatus status) {
+    Json::Object report;
+    report["schema_version"] = Json::UInteger(1);
+    report["source"] = Json::String("UPSTOX_BOD_DAILY");
+    report["status"] = Json::String(HistorySyncStatusName(status));
+    report["status_reason"] = Json::String(sync.status_reason);
+    report["calendar_id"] = Json::String(contract.calendar_id);
+    report["calendar_verified"] = Json::Bool(contract.calendar_verified);
+    report["sessions_are_observations"] = Json::Bool(true);
+    report["records_received"] = Json::UInteger(sync.census.records_received);
+    report["records_parsed"] = Json::UInteger(sync.census.records_parsed);
+    report["records_supported"] = Json::UInteger(sync.census.records_supported);
+    report["records_unmapped"] = Json::UInteger(sync.census.records_unmapped);
+    report["records_ambiguous"] = Json::UInteger(sync.census.records_ambiguous);
+    report["records_invalid"] = Json::UInteger(sync.census.records_invalid);
+    report["records_out_of_scope"] =
+        Json::UInteger(sync.census.records_out_of_scope);
+    report["records_quarantined"] =
+        Json::UInteger(sync.census.records_quarantined);
+    report["reconciles"] = Json::Bool(sync.census.reconciles());
+    std::filesystem::create_directories(config_.report_dir);
+    std::string census_error;
+    return PublishHistoryFile(config_.report_dir + "/universe-census.json",
+                              Json::ObjectValue(report).Dump(),
+                              &census_error);
+  };
+
+  auto finish = [&](HistorySyncStatus status) {
+    sync.status = status;
+    publish_census(status);
+    if (error && !sync.status_reason.empty())
+      *error = sync.status_reason;
+    return sync;
+  };
+
+  HistorySyncOutcome outcome;
+  outcome.credentials_available = !token.value.empty();
+  outcome.calendar_verified = contract.calendar_verified;
+  if (!outcome.credentials_available) {
+    sync.status = ResolveHistorySyncStatus(outcome, &sync.status_reason);
     if (error)
-      *error = "Upstox analytics token absent";
+      *error = sync.status_reason;
+    publish_census(sync.status);
     return sync;
   }
+
   const HttpClient http(config_.http_timeout_seconds);
   const std::time_t now_time = std::time(nullptr);
   std::tm utc{};
@@ -1304,65 +1719,11 @@ HistorySyncResult MarketDataService::SyncHistory(
   const std::string from_date = from_stream.str();
   size_t fetched = 0;
   std::vector<std::string> failures;
-  std::vector<Instrument> targets;
-
-  std::set<std::string> seed(config_.seed_symbols.begin(),
-                             config_.seed_symbols.end());
-  for (const Instrument& instrument : instruments) {
-    if (instrument.eligible && seed.count(instrument.symbol) > 0) {
-      targets.push_back(instrument);
-    }
-  }
-  if (targets.empty()) {
-    for (const Instrument& instrument : instruments) {
-      if (instrument.eligible)
-        targets.push_back(instrument);
-      if (targets.size() >= config_.universe_limit)
-        break;
-    }
-  }
-
-  DatasetExpectations contract;
-  contract.snapshot_id =
-      "SNAP-" +
-      std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
-                         std::chrono::system_clock::now().time_since_epoch())
-                         .count());
-  contract.calendar_id = "NSE_CASH_DAILY_OBSERVED";
-  contract.generated_at_ms =
-      std::chrono::duration_cast<std::chrono::milliseconds>(
-          std::chrono::system_clock::now().time_since_epoch())
-          .count();
-  contract.provenance = "UPSTOX_BOD_DAILY";
-  contract.csv_schema = "v3";
-  contract.min_rows = 1;
-  auto safe_identity = [](std::string value) {
-    for (char& c : value) {
-      const unsigned char byte = static_cast<unsigned char>(c);
-      if (!(std::isalnum(byte) || c == '.' || c == '_' || c == ':' || c == '-'))
-        c = '_';
-    }
-    return value.empty() ? std::string("UNKNOWN_ID") : value;
-  };
-  for (const Instrument& instrument : targets)
-    contract.instrument_ids[instrument.symbol] = safe_identity(
-        instrument.isin.empty() ? instrument.provider_key : instrument.isin);
-  for (const std::string& symbol : config_.index_symbols) {
-    contract.instrument_ids[symbol] = safe_identity(IndexKey(symbol));
-    contract.storage_keys[symbol] =
-        DatasetStorageKey(contract.instrument_ids[symbol]);
-  }
-  for (const auto& [symbol, ignored] : contract.instrument_ids) {
-    (void)ignored;
-    contract.symbols.push_back(symbol);
-  }
   std::set<std::string> observed_sessions;
   std::map<std::string, std::string> raw_digests;
   auto processSeries = [&](const std::string& symbol,
                            const std::string& key) -> bool {
-    const std::string url = std::string(kUpstoxBase) + "/historical-candle/" +
-                            UrlEncode(key) + "/day/" + to_date + "/" +
-                            from_date;
+    const std::string url = HistoryRequestUrl(key, to_date, from_date);
     const HttpResponse response =
         http.Get(url,
                  {{"Authorization", "Bearer " + token.value},
@@ -1398,6 +1759,7 @@ HistorySyncResult MarketDataService::SyncHistory(
         failures.push_back(issue);
       return false;  // Never publish a partial or coerced series.
     }
+    // Provider rows are observations of sessions, not exchange authority.
     std::set<std::string> sessions;
     for (const Json& row : candles->array())
       if (row.type() == Json::Type::kArray && !row.array().empty())
@@ -1430,18 +1792,19 @@ HistorySyncResult MarketDataService::SyncHistory(
       contract.sessions.empty() ? "" : contract.sessions.front();
   contract.last_date =
       contract.sessions.empty() ? "" : contract.sessions.back();
-  if (contract.sessions.empty()) {
-    if (error)
-      *error = "no sessions observed; snapshot contract not publishable";
-    sync.status = HistorySyncStatus::kFailed;
-    return sync;
+  outcome.sessions_present = !contract.sessions.empty();
+  outcome.fetched = fetched;
+  outcome.expected = contract.symbols.size();
+  if (!outcome.sessions_present) {
+    sync.status = ResolveHistorySyncStatus(outcome, &sync.status_reason);
+    return finish(sync.status);
   }
   std::string contract_error;
   if (!WriteDatasetContract(config_.history_dir, contract, &contract_error)) {
-    if (error)
-      *error = "dataset contract not published: " + contract_error;
-    sync.status = HistorySyncStatus::kFailed;
-    return sync;
+    outcome.publication_ok = false;
+    sync.status = ResolveHistorySyncStatus(outcome, &sync.status_reason);
+    sync.status_reason = "dataset contract not published: " + contract_error;
+    return finish(sync.status);
   }
   Json::Object files;
   for (const std::string& symbol : contract.symbols) {
@@ -1464,6 +1827,7 @@ HistorySyncResult MarketDataService::SyncHistory(
     entry["last_date"] =
         Json::String(candles.empty() ? "" : candles.back().date);
     entry["instrument_id"] = Json::String(contract.instrument_ids.at(symbol));
+    entry["storage_key"] = Json::String(contract.storage_keys.at(symbol));
     entry["raw_digest"] = Json::String(raw_digests[symbol]);
     files[symbol] = Json::ObjectValue(entry);
   }
@@ -1484,23 +1848,27 @@ HistorySyncResult MarketDataService::SyncHistory(
   if (!PublishHistoryFile(config_.history_dir + "/manifest.json",
                           Json::ObjectValue(manifest).Dump(),
                           &manifest_error)) {
-    if (error)
-      *error = "history manifest not published: " + manifest_error;
-    sync.status = HistorySyncStatus::kFailed;
-    return sync;
+    outcome.publication_ok = false;
+    sync.status = ResolveHistorySyncStatus(outcome, &sync.status_reason);
+    sync.status_reason = "history manifest not published: " + manifest_error;
+    return finish(sync.status);
   }
+  outcome.publication_ok = true;
 
   sync.expected = contract.symbols.size();
   sync.fetched = fetched;
   sync.failures = failures;
   sync.failed = sync.expected > fetched ? sync.expected - fetched : 0;
   sync.manifest_digest = DatasetContractDigest(contract);
+  sync.status = ResolveHistorySyncStatus(outcome, &sync.status_reason);
+  publish_census(sync.status);
   if (error) {
     if (sync.status == HistorySyncStatus::kComplete)
       error->clear();
     else
       *error = "fetched=" + std::to_string(fetched) +
-               " failed=" + std::to_string(sync.failed);
+               " failed=" + std::to_string(sync.failed) + " " +
+               sync.status_reason;
   }
   return sync;
 }
@@ -1516,6 +1884,16 @@ bool MarketDataService::FetchQuotes(const std::vector<Instrument>& instruments,
     return false;
   }
   const HttpClient http(config_.http_timeout_seconds);
+  // Build alias lookup tables once. Provider keys and symbols are versioned
+  // aliases; the canonical ID is always copied from the matched master record.
+  std::map<std::string, const Instrument*> by_provider_key;
+  std::map<std::string, const Instrument*> by_symbol;
+  for (const Instrument& instrument : instruments) {
+    if (!instrument.provider_key.empty())
+      by_provider_key.emplace(instrument.provider_key, &instrument);
+    if (!instrument.symbol.empty())
+      by_symbol.emplace(instrument.symbol, &instrument);
+  }
   for (size_t offset = 0; offset < instruments.size(); offset += 400) {
     std::string keys;
     for (size_t i = offset; i < std::min(offset + 400, instruments.size());
@@ -1544,7 +1922,13 @@ bool MarketDataService::FetchQuotes(const std::vector<Instrument>& instruments,
       const size_t colon = symbol.find(':');
       if (colon != std::string::npos)
         symbol = symbol.substr(colon + 1);
-      quotes->push_back(NormalizeUpstoxQuote(item, symbol, key));
+      const Instrument* matched = nullptr;
+      auto alias = by_provider_key.find(key);
+      if (alias == by_provider_key.end())
+        alias = by_symbol.find(symbol);
+      if (alias != by_provider_key.end())
+        matched = alias->second;
+      quotes->push_back(NormalizeUpstoxQuote(item, symbol, key, matched));
     }
   }
   return true;

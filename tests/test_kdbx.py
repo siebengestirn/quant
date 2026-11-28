@@ -28,6 +28,48 @@ QUANT = Path(
 )
 RESEARCH = ROOT / "python" / "research.py"
 PYKX_PYTHON = ROOT / "data" / "venv" / "bin" / "python"
+CANONICAL_ID = "NSE-CASH-14cfc95d85251914eae612536c350312"
+SCHEMA_TABLES = (
+    "quotes",
+    "trades",
+    "depth",
+    "bars",
+    "instruments",
+    "signals",
+    "features",
+)
+
+
+def test_q_schema_v2_carries_canonical_identity() -> None:
+    """Schema fixtures pin version 2 and the primary identity column."""
+    source = (ROOT / "q" / "quant.q").read_text(encoding="utf-8")
+    assert ".quant.schemaVersion:2" in source
+    for name in SCHEMA_TABLES:
+        match = re.search(
+            rf"^{name}:\(\[.*?\]\)",
+            source,
+            re.MULTILINE | re.DOTALL,
+        )
+        assert match is not None, f"{name} schema missing"
+        assert "canonicalInstrumentId:" in match.group(0)
+    bars = re.search(r"^bars:\(\[.*?\]\)", source, re.MULTILINE | re.DOTALL)
+    assert bars is not None
+    assert "date:" in bars.group(0)  # market_date retained
+    assert "canonicalInstrumentId:" in bars.group(0)
+    assert ".quant.asSymbol[x 3]" in source  # canonical id in quote ingest
+    assert ".quant.asSymbol[x 1]" in source  # canonical id in bar ingest
+    assert "$d`canonicalInstrumentId" in source  # JSON ingest paths
+    assert "re-pinned/migrated" in source  # HDB generations are not silent
+
+
+def test_cpp_ipc_payloads_match_schema_v2() -> None:
+    """C++ IPC arity and field order match the q v2 ingest contracts."""
+    source = (ROOT / "src" / "kdbx.cpp").read_text(encoding="utf-8")
+    assert re.search(r"knk\(\s*14,", source) is not None
+    assert re.search(r"knk\(\s*8,", source) is not None
+    assert "quote.canonical_instrument_id.empty()" in source
+    assert "canonical_instrument_id.empty()" in source
+    assert CANONICAL_ID.startswith("NSE-CASH-")
 
 
 def run(args: list[str], timeout: int = 90) -> tuple[int, str]:
@@ -60,9 +102,14 @@ class IsolatedQ:
 
 
 def q_runtime_available() -> bool:
-    """Enforce the QUANT style contract."""
+    """Gate native-q tests on a runnable CLI with the compiled C API."""
     qhome = os.environ.get("QHOME", "")
-    return bool(qhome) and (Path(qhome) / "bin" / "q").exists()
+    if not qhome or not (Path(qhome) / "bin" / "q").exists():
+        return False
+    if not QUANT.exists():
+        return False
+    code, out = run([str(QUANT), "db", "status"], timeout=30)
+    return code == 0 and "compiled_c_api=true" in out
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -176,7 +223,9 @@ import pykx as kx
 def ingest(seq, seq_id, price):
     with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
         q(".quant.ingest", [seq, kx.SymbolAtom(seq_id),
-                            kx.SymbolAtom("TEST"), kx.SymbolAtom("UPSTOX"),
+                            kx.SymbolAtom("TEST"),
+                            kx.SymbolAtom("NSE-CASH-TEST"),
+                            kx.SymbolAtom("UPSTOX"),
                             946684800000000000, 946684800000000001,
                             946684800000000000, 123, price, price - 0.05,
                             price + 0.05, 1000.0, kx.SymbolAtom("ok")])
@@ -206,6 +255,45 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     assert report["counts"]["quotes"] == 3
 
 
+def test_q_schema_v2_ingest_carries_canonical_id(isolated_q):
+    """Native q stores the primary identity on quotes and bars."""
+    script = """
+import json
+import pykx as kx
+
+
+def sym(value):
+    return kx.q("`" + value)
+
+
+with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+    q(".quant.reset[]")
+    q(".quant.ingest", [1, sym("e1"), sym("AAA"), sym("NSE-CASH-AAA"),
+                         sym("UPSTOX"), 1, 1, 1, 123, 100.0, 99.9, 100.1,
+                         1000.0, sym("ok")])
+    q(".quant.ingestBar", [9845, sym("NSE-CASH-AAA"), sym("AAA"), 100.0,
+                            101.0, 99.0, 100.0, 1000.0])
+    values = {
+        "schemaVersion": int(q(".quant.state[]").py()["schemaVersion"]),
+        "quoteCols": [str(c) for c in q("`columns quotes").py()],
+        "barCols": [str(c) for c in q("`columns bars").py()],
+        "quoteId": str(q(
+            "string first exec canonicalInstrumentId from quotes").py()),
+        "barId": str(q(
+            "string first exec canonicalInstrumentId from bars").py()),
+    }
+    print(json.dumps(values))
+""".replace("PORT", str(isolated_q.port))
+    code, out = run([str(PYKX_PYTHON), "-c", script])
+    assert code == 0, out
+    report = json.loads(out.strip().splitlines()[-1])
+    assert report["schemaVersion"] == 2
+    assert "canonicalInstrumentId" in report["quoteCols"]
+    assert "canonicalInstrumentId" in report["barCols"]
+    assert "NSE-CASH-AAA" in report["quoteId"]
+    assert "NSE-CASH-AAA" in report["barId"]
+
+
 def test_q_feature_math_matches_fixture(isolated_q):
     """Enforce the QUANT style contract."""
     script = """
@@ -215,7 +303,8 @@ import pykx as kx
 with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     q(".quant.reset[]")
     for i in range(21):
-        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("FIX"),
+        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("NSE-CASH-FIX"),
+                                kx.SymbolAtom("FIX"),
                                100.0 + i, 101.0 + i, 99.0 + i,
                                100.0 + i, 1000.0 + i])
     rows = q(".quant.featureTable[]").py()
@@ -239,7 +328,8 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     q(".quant.reset[]")
     for i in range(21):
         close = 100.0 + i
-        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("VW"),
+        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("NSE-CASH-VW"),
+                                kx.SymbolAtom("VW"),
                                close + 6.0, close, close - 3.0,
                                close, 1000.0 + 10.0 * i])
     rows = q(".quant.featureTable[]").py()
@@ -292,7 +382,8 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     q(".quant.reset[]")
     for i in range(21):
         close = 100.0 + i
-        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("VP"),
+        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("NSE-CASH-VP"),
+                                kx.SymbolAtom("VP"),
                                close, close + 3.0, close - 2.0,
                                close, 1000.0 + 37.0 * i])
     rows = q(".quant.featureTable[]").py()
@@ -316,13 +407,16 @@ def call(q, fn, *args):
 with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     q(".quant.reset[]")
     for i in range(21):
-        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("FIX"),
+        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("NSE-CASH-FIX"),
+                                kx.SymbolAtom("FIX"),
                                100.0 + i, 101.0 + i, 99.0 + i,
                                100.0 + i, 1000.0 + i])
-    q(".quant.ingestBar", [9865, kx.SymbolAtom("FIX"), 120.0, 121.0,
+    q(".quant.ingestBar", [9865, kx.SymbolAtom("NSE-CASH-FIX"),
+                            kx.SymbolAtom("FIX"), 120.0, 121.0,
                            119.0, 120.0, 1000.0])
     ns = 9866 * 86400000000000
     q(".quant.ingest", [1, kx.SymbolAtom("e1"), kx.SymbolAtom("FIX"),
+                        kx.SymbolAtom("NSE-CASH-FIX"),
                         kx.SymbolAtom("UPSTOX"), ns, ns, ns, 123,
                         120.0, 119.9, 120.1, 1000.0, kx.SymbolAtom("ok")])
     hist = q(".quant.featureHistory[]").py()
@@ -467,7 +561,8 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     q(".quant.reset[]")
     for i in range(21):
         close = 100.0 + i
-        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("REC"),
+        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("NSE-CASH-REC"),
+                                kx.SymbolAtom("REC"),
                                close, close + 3.0, close - 2.0,
                                close, 1000.0 + i])
     q(".quant.persist", str(HDB))
@@ -563,7 +658,8 @@ import pykx as kx
 
 with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     q(".quant.reset[]")
-    q(".quant.ingestBar", [9845, kx.SymbolAtom("COR"),
+    q(".quant.ingestBar", [9845, kx.SymbolAtom("NSE-CASH-COR"),
+                            kx.SymbolAtom("COR"),
                            100.0, 103.0, 99.0, 102.0, 1000.0])
     q(".quant.persist", str(HDB))
 """.replace("PORT", str(isolated_q.port))
@@ -859,14 +955,14 @@ def sym(value):
 
 
 with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
-    base = [0, sym("e1"), sym("AAA"), sym("SRC"), 1, 1, 1, 1,
-            100.0, 99.9, 100.1, 1000.0, sym("ok")]
+    base = [0, sym("e1"), sym("AAA"), sym("NSE-CASH-AAA"), sym("SRC"),
+            1, 1, 1, 1, 100.0, 99.9, 100.1, 1000.0, sym("ok")]
     q(".quant.reset[]")
     first = q(".quant.ingest", base).py()
     retry = q(".quant.ingest", base).py()
     changed = list(base)
     changed[1] = sym("e2")
-    changed[8] = 200.0
+    changed[9] = 200.0
     conflict = q(".quant.ingest", changed).py()
     values = {
         "first": first.decode() if isinstance(first, bytes) else first,

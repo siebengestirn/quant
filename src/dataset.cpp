@@ -316,6 +316,11 @@ Json::Object ExpectationsJson(const DatasetExpectations& expected) {
   result["schema_version"] = Json::UInteger(kSchemaVersion);
   result["snapshot_id"] = Json::String(expected.snapshot_id);
   result["calendar_id"] = Json::String(expected.calendar_id);
+  // Verified snapshots keep the frozen v2 grammar so cross-language digests
+  // and readers stay identical. An unverified disposition is stated explicitly
+  // in both the contract and the manifest expectations.
+  if (!expected.calendar_verified)
+    result["calendar_verified"] = Json::Bool(false);
   result["generated_at_ms"] = Json::Integer(expected.generated_at_ms);
   result["provenance"] = Json::String(expected.provenance);
   result["symbols"] = Json::Array(symbols);
@@ -329,6 +334,12 @@ Json::Object ExpectationsJson(const DatasetExpectations& expected) {
   for (const auto& [symbol, key] : expected.storage_keys)
     keys[symbol] = Json::String(key);
   result["storage_keys"] = Json::ObjectValue(keys);
+  if (!expected.identity_fallback_reasons.empty()) {
+    Json::Object reasons;
+    for (const auto& [symbol, reason] : expected.identity_fallback_reasons)
+      reasons[symbol] = Json::String(reason);
+    result["identity_fallback_reasons"] = Json::ObjectValue(reasons);
+  }
   return result;
 }
 
@@ -338,6 +349,7 @@ bool ParseExpectations(const Json& value,
   static const std::set<std::string> fields = {"schema_version",
                                                "snapshot_id",
                                                "calendar_id",
+                                               "calendar_verified",
                                                "generated_at_ms",
                                                "provenance",
                                                "symbols",
@@ -347,6 +359,7 @@ bool ParseExpectations(const Json& value,
                                                "min_rows",
                                                "instrument_ids",
                                                "storage_keys",
+                                               "identity_fallback_reasons",
                                                "csv_schema"};
   if (value.type() != Json::Type::kObject) {
     if (error)
@@ -384,6 +397,19 @@ bool ParseExpectations(const Json& value,
   }
   parsed.snapshot_id = snapshot->as_string();
   parsed.calendar_id = calendar->as_string();
+  const Json* calendar_verified = value.Find("calendar_verified");
+  if (calendar_verified != nullptr &&
+      calendar_verified->type() != Json::Type::kBool) {
+    if (error)
+      *error = "calendar_verified must be a boolean";
+    return false;
+  }
+  // Frozen v2 contracts carry no explicit field. Their calendar disposition
+  // is carried by the sentinel ID: only UNVERIFIED_OBSERVED is unverified.
+  // An explicit field always wins, and an explicit false fails closed.
+  parsed.calendar_verified = calendar_verified == nullptr
+                                 ? parsed.calendar_id != kUnverifiedCalendarId
+                                 : calendar_verified->as_bool(false);
   parsed.generated_at_ms = generated->as_int(0);
   parsed.provenance = provenance->as_string();
   const Json* symbols = value.Find("symbols");
@@ -473,6 +499,26 @@ bool ParseExpectations(const Json& value,
     }
     parsed.storage_keys[symbol] = key->as_string();
   }
+  const Json* reasons = value.Find("identity_fallback_reasons");
+  if (reasons == nullptr) {
+    // Legacy contracts predate this field; an empty map is the safe default.
+  } else {
+    if (reasons->type() != Json::Type::kObject) {
+      if (error)
+        *error = "identity fallback reasons must be an object";
+      return false;
+    }
+    for (const auto& [symbol, reason] : reasons->object()) {
+      if (reason.type() != Json::Type::kString ||
+          std::find(parsed.symbols.begin(), parsed.symbols.end(), symbol) ==
+              parsed.symbols.end()) {
+        if (error)
+          *error = "invalid identity fallback reason: " + symbol;
+        return false;
+      }
+      parsed.identity_fallback_reasons[symbol] = reason.as_string();
+    }
+  }
   const Json* csv_schema = value.Find("csv_schema");
   parsed.csv_schema =
       csv_schema == nullptr || csv_schema->type() != Json::Type::kString
@@ -500,6 +546,43 @@ std::string Sha256Hex(std::string_view bytes) {
   return Sha256(bytes);
 }
 
+std::string CanonicalInstrumentId(const std::string& exchange,
+                                  const std::string& segment,
+                                  const std::string& isin,
+                                  const std::string& trading_series) {
+  // Shared W1 cash-equity contract. The tuple and the unit separator match
+  // python.instrument_master.identity_components/derive_canonical_id exactly.
+  // Only NSE cash equities have a canonical schema in this build; every other
+  // class must stay unknown rather than reuse this formula.
+  constexpr const char* const kIdentityVersion = "v1";
+  constexpr const char* const kCashExchange = "NSE";
+  constexpr const char* const kCashSegment = "NSE_EQ";
+  if (exchange != kCashExchange || segment != kCashSegment ||
+      trading_series.empty() || isin.size() != 12 ||
+      isin.compare(0, 2, "IN") != 0 || isin[11] < '0' || isin[11] > '9') {
+    return "";
+  }
+  for (size_t i = 2; i < 11; ++i) {
+    const char c = isin[i];
+    if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')))
+      return "";
+  }
+  std::string payload;
+  payload.reserve(exchange.size() + segment.size() + isin.size() +
+                  trading_series.size() + 4);
+  auto add = [&payload](const std::string& component) {
+    if (!payload.empty())
+      payload.push_back('\x1f');
+    payload += component;
+  };
+  add(kIdentityVersion);
+  add(exchange);
+  add(segment);
+  add(isin);
+  add(trading_series);
+  return "NSE-CASH-" + Sha256Hex(payload).substr(0, 32);
+}
+
 Json::Object DatasetExpectationsJson(const DatasetExpectations& expected) {
   return ExpectationsJson(expected);
 }
@@ -511,6 +594,8 @@ std::string CanonicalDatasetExpectations(const DatasetExpectations& expected) {
   AppendLine(&out, "digest_algorithm=sha256");
   AppendLine(&out, "snapshot_id=" + expected.snapshot_id);
   AppendLine(&out, "calendar_id=" + expected.calendar_id);
+  if (!expected.calendar_verified)
+    AppendLine(&out, "calendar_verified=false");
   AppendLine(&out,
              "generated_at_ms=" + std::to_string(expected.generated_at_ms));
   AppendLine(&out, "provenance=" + expected.provenance);
@@ -552,6 +637,17 @@ std::string CanonicalDatasetExpectations(const DatasetExpectations& expected) {
             (key == expected.storage_keys.end() ? std::string() : key->second);
   }
   AppendLine(&out, "storage_keys=" + keys);
+  std::string reasons;
+  for (const std::string& symbol : expected.symbols) {
+    const auto reason = expected.identity_fallback_reasons.find(symbol);
+    if (reason == expected.identity_fallback_reasons.end())
+      continue;
+    if (!reasons.empty())
+      reasons += ",";
+    reasons += symbol + ":" + reason->second;
+  }
+  if (!reasons.empty())
+    AppendLine(&out, "identity_fallback_reasons=" + reasons);
   return out;
 }
 
@@ -786,6 +882,27 @@ DatasetVerification VerifyDataset(const std::string& history_dir,
     close(root_fd);
     return block("snapshot contract invalid: " + parse_error);
   }
+  result.calendar_id = contract.calendar_id;
+  result.calendar_verified = contract.calendar_verified;
+  // Session dates observed in provider candles are not exchange authority.
+  // An unverified or sentinel calendar can never yield a COMPLETE dataset,
+  // regardless of matching digests and row counts.
+  if (!contract.calendar_verified) {
+    close(root_fd);
+    return block("calendar authority unverified: calendar_verified=false");
+  }
+  if (contract.calendar_id == kUnverifiedCalendarId) {
+    close(root_fd);
+    return block("calendar authority unverified: " +
+                 std::string(kUnverifiedCalendarId));
+  }
+  if (contract.calendar_verified != expected->calendar_verified ||
+      contract.calendar_id != expected->calendar_id) {
+    close(root_fd);
+    return block(
+        "calendar verification disposition differs from authoritative "
+        "expectations");
+  }
   if (contract.snapshot_id != expected->snapshot_id ||
       contract.calendar_id != expected->calendar_id ||
       contract.generated_at_ms != expected->generated_at_ms ||
@@ -857,6 +974,7 @@ DatasetVerification VerifyDataset(const std::string& history_dir,
   const std::string canonical = CanonicalDatasetExpectations(contract);
   if (manifest_expectations.snapshot_id != contract.snapshot_id ||
       manifest_expectations.calendar_id != contract.calendar_id ||
+      manifest_expectations.calendar_verified != contract.calendar_verified ||
       manifest_expectations.generated_at_ms != contract.generated_at_ms ||
       manifest_expectations.provenance != contract.provenance ||
       manifest_expectations.symbols != contract.symbols ||
@@ -866,6 +984,8 @@ DatasetVerification VerifyDataset(const std::string& history_dir,
       manifest_expectations.min_rows != contract.min_rows ||
       manifest_expectations.instrument_ids != contract.instrument_ids ||
       manifest_expectations.storage_keys != contract.storage_keys ||
+      manifest_expectations.identity_fallback_reasons !=
+          contract.identity_fallback_reasons ||
       manifest_expectations.csv_schema != contract.csv_schema) {
     close(root_fd);
     return block("manifest expectations differ from snapshot contract");
@@ -878,6 +998,7 @@ DatasetVerification VerifyDataset(const std::string& history_dir,
     close(root_fd);
     return block("contract byte digest mismatch");
   }
+  result.contract_digest = digest->as_string();
   const Json* files = manifest.Find("files");
   if (files == nullptr || files->type() != Json::Type::kObject) {
     close(root_fd);

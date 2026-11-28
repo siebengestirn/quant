@@ -224,7 +224,9 @@ enum class Mode {
   kLive,
 };
 
-enum class Provider { kFyers, kUpstox, kZerodha, kSynthetic };
+// kUnknown is appended so serialized ordinals of the existing providers stay
+// unchanged. An unattributed quote is distinct from a synthetic fixture.
+enum class Provider { kFyers, kUpstox, kZerodha, kSynthetic, kUnknown };
 
 enum class EventType {
   kQuote,
@@ -296,6 +298,8 @@ struct Config {
   double min_traded_value_inr = 5e6;
   double slippage_bps = 10.0;
   size_t history_days = 260;
+  // Display cap for risk and report views only; acquisition targets the full
+  // eligible universe from the provider instrument master.
   size_t universe_limit = 60;
   size_t shortlist_size = 8;
   size_t queue_capacity = 4096;
@@ -310,7 +314,6 @@ struct Config {
   std::string history_dir = "data/cache/history";
   std::string history_raw_dir = "data/cache/raw";
   std::string report_dir = "data/reports";
-  std::vector<std::string> seed_symbols;
   std::vector<std::string> index_symbols;
   KdbxConfig kdbx;
 };
@@ -400,15 +403,24 @@ enum class InstrumentClass {
   kOther,
 };
 
+// Identity contract (R9.0 Programme C). Provider symbols and provider keys are
+// versioned aliases: they may be renamed or reassigned by the provider and are
+// never the primary identity. `canonical_instrument_id` is the primary identity
+// for every cash-equity observation and is derived once from the versioned W1
+// component tuple (identity version, exchange, segment, ISIN, trading series).
+// `permanent_id` is retained only as a compatibility alias for older callers.
+// Non-cash instrument classes require their own canonical identity schema; it
+// is not implemented here, so their canonical ID stays empty (unknown) rather
+// than borrowing the cash-equity formula.
 struct Instrument {
   std::string symbol;
-  std::string exchange = "NSE";
+  std::string exchange;
   std::string isin;
-  std::string
-      provider_key;  // Upstox instrument_key, canonical identity anchor.
+  std::string provider_key;  // Versioned provider alias, not primary identity.
+  std::string canonical_instrument_id;  // W1 primary identity; empty = unknown.
   std::string name;
   std::string security_type;
-  double tick_size = 0.05;
+  double tick_size = 0.0;
   double freeze_quantity = 0.0;
   bool cas_eligible = false;
   InstrumentClass instrument_class = InstrumentClass::kUnknown;
@@ -420,11 +432,12 @@ enum class VolumeValidity { kValid, kMissing, kInvalid, kUnknown };
 
 struct Quote {
   std::string symbol;
-  std::string permanent_id;
+  std::string permanent_id;  // Compatibility alias; canonical ID is primary.
+  std::string canonical_instrument_id;  // W1 primary identity; empty = unknown.
   std::string provider_key;
-  std::string venue = "NSE";
-  std::string listing_id = "NSE-EQ";
-  Provider source = Provider::kSynthetic;
+  std::string venue;
+  std::string listing_id;
+  Provider source = Provider::kUnknown;
   double last = 0.0;
   double bid = 0.0;
   double ask = 0.0;
@@ -476,9 +489,10 @@ struct FeatureSet {
 
 struct Signal {
   std::string symbol;
-  std::string permanent_id;
-  std::string venue = "NSE";
-  std::string listing_id = "NSE-EQ";
+  std::string permanent_id;  // Compatibility alias; canonical ID is primary.
+  std::string canonical_instrument_id;  // W1 primary identity; empty = unknown.
+  std::string venue;
+  std::string listing_id;
   std::string strategy;
   double score = 0.0;
   double confidence = 0.0;
@@ -783,6 +797,11 @@ class RiskAuthorization {
   const std::string& signature() const {
     return signature_;
   }
+  // The primary identity bound into this capability. Empty means no authority
+  // was granted; a caller cannot observe a usable capability in that state.
+  const std::string& canonical_instrument_id() const {
+    return canonical_instrument_id_;
+  }
   bool Verify(const PaperOrder& order,
               const Config& config,
               int64_t now_ms,
@@ -798,10 +817,12 @@ class RiskAuthorization {
   std::string ComputeSignature() const;
   std::string order_id_;
   std::string account_id_;
-  std::string instrument_id_;
+  std::string instrument_id_;  // Compatibility alias from permanent_id.
+  std::string
+      canonical_instrument_id_;  // W1 primary identity, signature-bound.
   std::string venue_;
   std::string listing_id_;
-  Provider market_data_source_ = Provider::kSynthetic;
+  Provider market_data_source_ = Provider::kUnknown;
   int64_t market_data_version_ = 0;
   std::string symbol_;
   OrderSide side_ = OrderSide::kBuy;
@@ -1129,6 +1150,7 @@ class MarketDataPublisher {
                             std::string* error) = 0;
   virtual bool PublishBar(const Candle& candle,
                           const std::string& symbol,
+                          const std::string& canonical_instrument_id,
                           std::string* error) = 0;
 };
 
@@ -1148,6 +1170,7 @@ class MarketDataPipeline {
   bool IngestQuote(const Quote& quote, std::string* error);
   bool IngestBar(const Candle& candle,
                  const std::string& symbol,
+                 const std::string& canonical_instrument_id,
                  std::string* error);
   PipelineResult Publish(const KdbxCheckpoint& checkpoint,
                          MarketDataPublisher* publisher,
@@ -1202,8 +1225,8 @@ struct PaperOrder {
   };
   std::string client_order_id;
   std::string instrument_key;
-  std::string venue = "NSE";
-  std::string listing_id = "NSE-EQ";
+  std::string venue;
+  std::string listing_id;
   std::string order_type = "LIMIT";
   std::string time_in_force = "DAY";
   std::string risk_policy_id;
@@ -1417,10 +1440,36 @@ struct FeedStatus {
   int64_t latency_ms = 0;
 };
 
+// Source-inventory census. Each category is exclusive: received splits into
+// parsed and unmapped; parsed splits into the remaining disposition buckets.
+// The census is built from the raw provider array, before any filtering, so a
+// record can never disappear without an explicit disposition.
+struct UniverseCensus {
+  size_t records_received = 0;
+  size_t records_parsed = 0;
+  size_t records_supported = 0;
+  size_t records_unmapped = 0;
+  size_t records_ambiguous = 0;
+  size_t records_invalid = 0;
+  size_t records_out_of_scope = 0;
+  size_t records_quarantined = 0;
+  bool reconciles() const {
+    return records_received == records_parsed + records_unmapped &&
+           records_parsed == records_supported + records_ambiguous +
+                                 records_invalid + records_out_of_scope +
+                                 records_quarantined;
+  }
+};
+UniverseCensus BuildUniverseCensus(const std::vector<Instrument>& instruments);
+// Classifies the exact raw BOD array. Suspended provider keys are quarantined.
+UniverseCensus BuildRawUniverseCensus(
+    const Json& raw_records, const std::set<std::string>& suspended_keys = {});
+
 struct UniverseResult {
   std::vector<Instrument> instruments;
   std::vector<Instrument> suspended;
   size_t total_fetched = 0;
+  UniverseCensus census;  // Raw-provider census, not the filtered view.
   std::string source;
   std::string error;
 };
@@ -1483,6 +1532,24 @@ bool PublishHistoryFile(const std::string& path,
                         std::string* error);
 
 enum class HistorySyncStatus { kComplete, kPartial, kBlocked, kFailed };
+const char* HistorySyncStatusName(HistorySyncStatus status);
+// CLI contract: COMPLETE=0, PARTIAL=3, BLOCKED/FAILED=2. A partial sync is
+// never reported as success to a caller.
+int HistorySyncExitCode(HistorySyncStatus status);
+
+std::vector<Instrument> HistoryTargets(
+    const std::vector<Instrument>& instruments);
+
+struct HistorySyncOutcome {
+  bool credentials_available = false;
+  bool sessions_present = false;
+  bool publication_ok = false;
+  bool calendar_verified = false;
+  size_t expected = 0;
+  size_t fetched = 0;
+};
+HistorySyncStatus ResolveHistorySyncStatus(const HistorySyncOutcome& outcome,
+                                           std::string* reason);
 
 struct HistorySyncResult {
   HistorySyncStatus status = HistorySyncStatus::kFailed;
@@ -1491,6 +1558,8 @@ struct HistorySyncResult {
   size_t failed = 0;
   std::vector<std::string> failures;
   std::string manifest_digest;
+  std::string status_reason;
+  UniverseCensus census;
 };
 
 class MarketDataService {
@@ -1498,8 +1567,10 @@ class MarketDataService {
   MarketDataService(Config config, Journal* journal);
   std::vector<FeedStatus> CheckFeeds() const;
   UniverseResult SyncUniverse() const;
-  HistorySyncResult SyncHistory(const std::vector<Instrument>& instruments,
-                                std::string* error) const;
+  HistorySyncResult SyncHistory(
+      const std::vector<Instrument>& instruments,
+      std::string* error,
+      const UniverseCensus* raw_census = nullptr) const;
   bool FetchQuotes(const std::vector<Instrument>& instruments,
                    std::vector<Quote>* quotes,
                    std::string* error) const;
@@ -1511,9 +1582,24 @@ class MarketDataService {
   Journal* journal_;
 };
 
+// Compatibility alias only. Provider symbols/keys are versioned aliases; the
+// W1 canonical_instrument_id is the primary identity and is copied from the
+// matched instrument master record, never derived from an alias at quote time.
+std::string ProvisionalPermanentId(const std::string& symbol,
+                                   const std::string& provider_key);
+void ProvisionalVenueIdentity(const std::string& provider_key,
+                              std::string* venue,
+                              std::string* listing_id);
+// Resolve a provider key/symbol to its master record. nullptr means the
+// observation is unattributed and its canonical identity remains unknown.
+const Instrument* ResolveQuoteInstrument(
+    const std::vector<Instrument>& instruments,
+    const std::string& symbol,
+    const std::string& provider_key);
 Quote NormalizeUpstoxQuote(const Json& item,
                            const std::string& symbol,
-                           const std::string& provider_key);
+                           const std::string& provider_key,
+                           const Instrument* matched = nullptr);
 double SpreadBps(const Quote& quote);
 bool IsStale(const Quote& quote, int64_t now_ms, int max_age_seconds);
 bool IsStaleProviderUpdate(const Quote& quote,
@@ -1553,6 +1639,7 @@ class KdbxClient {
                    std::string* error);
   bool IngestBar(const Candle& candle,
                  const std::string& symbol,
+                 const std::string& canonical_instrument_id,
                  std::string* error);
   bool QueryJson(const std::string& function,
                  std::string* out,
@@ -1639,9 +1726,20 @@ enum class DatasetStatus { kComplete, kPartial, kBlocked, kFailed };
 
 std::string Sha256Hex(std::string_view bytes);
 
+// W1 cash-equity identity, byte-for-byte identical to
+// python.instrument_master.derive_canonical_id(["v1", exchange, segment, isin,
+// trading_series]). Missing or non-cash components return empty: an unknown
+// identity is never invented from a provider symbol or key.
+std::string CanonicalInstrumentId(const std::string& exchange,
+                                  const std::string& segment,
+                                  const std::string& isin,
+                                  const std::string& trading_series);
+
 struct DatasetVerification {
   DatasetStatus status = DatasetStatus::kFailed;
   std::string contract_digest;
+  std::string calendar_id;
+  bool calendar_verified = false;
   std::vector<std::string> errors;
   std::map<std::string, std::string> file_digests;
   std::map<std::string, std::vector<Candle>> candles;
@@ -1653,6 +1751,9 @@ struct DatasetVerification {
 struct DatasetExpectations {
   std::string snapshot_id;
   std::string calendar_id;
+  // Calendar authority travels in the contract and manifest and is part of the
+  // canonical digest. A false disposition can never verify as COMPLETE.
+  bool calendar_verified = false;
   int64_t generated_at_ms = 0;
   std::string provenance;
   std::vector<std::string> symbols;
@@ -1662,9 +1763,21 @@ struct DatasetExpectations {
   int64_t min_rows = 1;
   std::map<std::string, std::string> instrument_ids;
   std::map<std::string, std::string> storage_keys;
+  // Non-empty only where a canonical instrument ID was unavailable and the
+  // ISIN fallback was used. Bound into the canonical digest.
+  std::map<std::string, std::string> identity_fallback_reasons;
   std::string csv_schema = "v2";
 };
 std::string DatasetStorageKey(const std::string& instrument_id);
+
+extern const char* const kUnverifiedCalendarId;
+std::string HistoryRequestUrl(const std::string& key,
+                              const std::string& to_date,
+                              const std::string& from_date);
+void PopulateHistoryContractIdentities(
+    const std::vector<Instrument>& targets,
+    const std::vector<std::string>& index_symbols,
+    DatasetExpectations* contract);
 
 Json::Object DatasetExpectationsJson(const DatasetExpectations& expected);
 std::string CanonicalDatasetExpectations(const DatasetExpectations& expected);
