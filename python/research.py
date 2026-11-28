@@ -41,6 +41,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 _registry_service = importlib.import_module("instrument_registry_service")
 _provenance = importlib.import_module("data_provenance")
+_provenance_research = importlib.import_module("research_provenance")
 
 DataClassification = _provenance.DataClassification
 ExperimentAuthorization = _provenance.ExperimentAuthorization
@@ -50,6 +51,16 @@ REFERENCE_ONLY_CLASSES = _provenance.REFERENCE_ONLY_CLASSES
 require_real_source = _provenance.require_real_source
 configuration_digest = _provenance.configuration_digest
 is_sha256_hex = _provenance.is_sha256_hex
+fail_closed_approval = _provenance.fail_closed_approval
+weakest_classification = _provenance.weakest_classification
+CLASSIFICATION_RANK = _provenance.CLASSIFICATION_RANK
+BoundDatasetEvidence = _provenance_research.BoundDatasetEvidence
+VerifiedArtifact = _provenance_research.VerifiedArtifact
+verify_capture_artifact = _provenance_research.verify_capture_artifact
+bind_dataset_evidence = _provenance_research.bind_dataset_evidence
+admission_errors = _provenance_research.admission_errors
+is_production_trust_root = _provenance_research.is_production_trust_root
+PRODUCTION_TRUST_ROOT = _provenance_research.PRODUCTION_TRUST_ROOT
 
 
 def _register_sibling(name: str, filename: str) -> None:
@@ -83,7 +94,6 @@ load_history_validated = _dataset.load_history_validated
 dataset_quality = _dataset.dataset_quality
 point_in_time_universe = _dataset.point_in_time_universe
 
-register_experiment = _experiments.register_experiment
 ExperimentSink = _experiments.ExperimentSink
 NullExperimentSink = _experiments.NullExperimentSink
 InMemoryExperimentSink = _experiments.InMemoryExperimentSink
@@ -1185,14 +1195,23 @@ def analyze(
     dataset: ValidatedDataset | None = None,
     *,
     experiment_sink: ExperimentSink | None = None,
+    approval_verifier: Callable[[str], bool] = fail_closed_approval,
 ) -> dict:
     """Produce a research report from a validated dataset.
 
-    Registration is opt-in: the default sink performs no I/O.
+    Registration is opt-in: the default sink performs no I/O. A real
+    classification needs bound, byte-verified evidence, a production trust
+    root and a verifiable approval. ``approval_verifier`` is a test-only
+    injection point and is NOT a production approval path: the default
+    verifier refuses every reference in this release.
     """
     sink: ExperimentSink = (
         NullExperimentSink() if experiment_sink is None else experiment_sink
     )
+    evidence = None if dataset is None else dataset.evidence
+    binding = evidence if isinstance(evidence, BoundDatasetEvidence) else None
+    if binding is not None and callable(getattr(sink, "bind_evidence", None)):
+        sink.bind_evidence(binding, approval_verifier)
     registered: list[str] = []
     if dataset is not None and dataset.status in (
         "BLOCKED",
@@ -1273,9 +1292,21 @@ def analyze(
                 "NONE" if dataset is None else dataset.calendar_basis
             ),
             "digests": {
-                "dataset": "" if dataset is None else dataset.dataset_digest,
-                "universe": "" if dataset is None else dataset.universe_digest,
-                "calendar": "" if dataset is None else dataset.calendar_digest,
+                "dataset": (
+                    binding.dataset_digest
+                    if binding is not None
+                    else ("" if dataset is None else dataset.dataset_digest)
+                ),
+                "universe": (
+                    binding.universe_digest
+                    if binding is not None
+                    else ("" if dataset is None else dataset.universe_digest)
+                ),
+                "calendar": (
+                    binding.calendar_digest
+                    if binding is not None
+                    else ("" if dataset is None else dataset.calendar_digest)
+                ),
                 "code": "" if dataset is None else dataset.code_version,
             },
         },
@@ -1304,29 +1335,44 @@ def analyze(
         return report
 
     data_classification = (
-        "UNVERIFIED"
-        if dataset is None
-        else classification_value(dataset.provenance.data_classification)
-    )
-    digest_sources = (
-        (
-            (dataset.provenance, "source_artifact_digest"),
-            (dataset, "dataset_digest"),
-            (dataset, "universe_digest"),
-            (dataset, "calendar_digest"),
+        binding.effective_classification
+        if binding is not None
+        else (
+            classification_value(dataset.provenance.data_classification)
+            if dataset is not None
+            else "UNVERIFIED"
         )
-        if dataset is not None
-        else ()
     )
     real_ready = (
         dataset is not None
         and dataset.status == "COMPLETE"
-        and data_classification in REAL_SOURCE_CLASSES
-        and all(
-            is_sha256_hex(getattr(owner, key)) for owner, key in digest_sources
-        )
+        and binding is not None
+        and binding.trust_root_is_production
+        and binding.effective_classification in REAL_SOURCE_CLASSES
+        and canonical_digest(history) == binding.dataset_digest
+        and getattr(sink, "authorization", None) is not None
     )
-    if data_classification in REAL_SOURCE_CLASSES and not real_ready:
+    if real_ready:
+        probe = _experiments.experiment_record(
+            "admission_probe",
+            dataset,
+            {"mean_ic": 0.0, "observations": 0},
+            data_classification,
+            "REAL_DATA_RESEARCH",
+        )
+        real_ready = not admission_errors(
+            record=probe,
+            evidence=binding,
+            authorization=getattr(sink, "authorization", None),
+            approval_verifier=approval_verifier,
+        )
+    if (
+        binding is None
+        and dataset is not None
+        and classification_value(dataset.provenance.data_classification)
+        in REAL_SOURCE_CLASSES
+        and not real_ready
+    ):
         data_classification = "UNVERIFIED"
     experiment_classification = (
         "REAL_DATA_RESEARCH" if real_ready else "SYNTHETIC_OR_UNVERIFIED"
@@ -1537,6 +1583,7 @@ def self_test() -> int:
                 approved_by="self_test",
                 reason="offline deterministic self-test on synthetic data; "
                 "no real market data and no live qualification",
+                approval_reference="self-test-synthetic",
             ),
         )
         report = analyze(history, root, experiment_sink=sink)

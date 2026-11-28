@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 _provenance = importlib.import_module("data_provenance")
@@ -299,6 +300,7 @@ class ValidatedDataset:
     calendar_digest: str = ""
     code_version: str = ""
     provenance: DatasetProvenance = field(default_factory=DatasetProvenance)
+    evidence: Any = None
 
     @property
     def data_classification(self) -> str:
@@ -357,8 +359,13 @@ def load_history_validated(
     resolver: Callable[[str, str, str], object] | None = None,
     observed_at: str = "",
     provenance: DatasetProvenance | None = None,
+    evidence: Any = None,
 ) -> ValidatedDataset:
-    """Fail-closed dataset contract with mandatory PIT and calendar gates."""
+    """Fail-closed dataset contract with mandatory PIT and calendar gates.
+
+    ``evidence`` is optional verified binding evidence; it never upgrades a
+    classification on its own and is checked again at admission time.
+    """
     raw_history, parse_errors, _detail = load_history_with_errors(directory)
     verified_files: dict[str, dict] = {}
     manifest_errors: list[str] = []
@@ -450,6 +457,7 @@ def load_history_validated(
         calendar_digest=canonical_digest(expected),
         code_version=code_version,
         provenance=(DatasetProvenance() if provenance is None else provenance),
+        evidence=evidence,
     )
 
 

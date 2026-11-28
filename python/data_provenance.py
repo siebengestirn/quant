@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -77,6 +78,20 @@ MANDATORY_PROVENANCE_FIELDS: tuple[str, ...] = (
 
 _SHA_FIELDS = frozenset({"raw_sha256", "decoded_sha256"})
 
+# Lower rank means weaker evidence. An unknown label ranks with the weakest
+# classes so that an unrecognized declaration can never imply a real source.
+CLASSIFICATION_RANK: dict[str, int] = {
+    DataClassification.SYNTHETIC_TEST_FIXTURE.value: 0,
+    DataClassification.SIMULATED_MARKET_DATA.value: 0,
+    DataClassification.UNVERIFIED.value: 0,
+    DataClassification.RESEARCH_OUTPUT.value: 0,
+    DataClassification.OFFICIAL_PUBLIC_REFERENCE_SNAPSHOT.value: 1,
+    DataClassification.DERIVED_DATASET.value: 2,
+    DataClassification.PROVIDER_API_CAPTURE.value: 3,
+    DataClassification.PROVIDER_STREAM_CAPTURE.value: 3,
+    DataClassification.EXCHANGE_OFFICIAL_CAPTURE.value: 3,
+}
+
 
 def _classification_value(classification: Any) -> str:
     """Normalize an enum member or string to its plain string value."""
@@ -92,6 +107,23 @@ def is_sha256_hex(value: Any) -> bool:
 def _validated_sha(value: Any) -> str:
     """Return a valid digest unchanged, otherwise the UNKNOWN sentinel."""
     return value if is_sha256_hex(value) else _UNKNOWN
+
+
+def weakest_classification(values: Iterable[str]) -> str:
+    """Return the least-trusted classification from an iterable.
+
+    Enum members are normalized through ``.value``. An empty iterable is
+    UNVERIFIED; labels absent from ``CLASSIFICATION_RANK`` rank weakest.
+    """
+    items = [_classification_value(value) for value in values]
+    if not items:
+        return DataClassification.UNVERIFIED.value
+    return min(items, key=lambda value: CLASSIFICATION_RANK.get(value, 0))
+
+
+def fail_closed_approval(_reference: str) -> bool:
+    """Refuse every approval: this release has no external approval system."""
+    return False
 
 
 def canonical_provenance(**fields: Any) -> dict[str, Any]:
@@ -131,6 +163,7 @@ class ExperimentAuthorization:
     classification: str
     approved_by: str
     reason: str
+    approval_reference: str
 
     def __post_init__(self) -> None:
         """Reject unverifiable classifications and blank attestations."""
@@ -147,6 +180,11 @@ class ExperimentAuthorization:
             raise ValueError("approved_by must be a non-empty string")
         if not isinstance(self.reason, str) or not self.reason.strip():
             raise ValueError("reason must be a non-empty string")
+        if (
+            not isinstance(self.approval_reference, str)
+            or not self.approval_reference.strip()
+        ):
+            raise ValueError("approval_reference must be a non-empty string")
 
 
 def require_real_source(classification: str, source_digest: str) -> None:
