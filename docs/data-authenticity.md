@@ -120,6 +120,10 @@ claimed.
 - REAL_DATA_RESEARCH admission is inaccessible in-process; no signing key or
   production trust root is populated.
 - Live provider evidence is NOT supplied.
+- A `COMPLETE` adapter outcome is calendar-bound within the offline adapter
+  only. No official NSE calendar artifact is shipped, and the verifier
+  capability is not a security boundary against in-process reflection; no
+  adapter result establishes exchange truth or provider qualification.
 - The research registry is QUARANTINED / NOT_ACCEPTED_AS_RESEARCH.
 - No alpha acceptance is claimed.
 - Decision: NO TRADE.

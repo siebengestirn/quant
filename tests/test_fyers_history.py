@@ -27,6 +27,9 @@ assert SPEC is not None and SPEC.loader is not None
 fyers = importlib.util.module_from_spec(SPEC)
 sys.modules["quant_fyers_history"] = fyers
 SPEC.loader.exec_module(fyers)
+# Same module identity as the adapter's sibling import, so calendar objects
+# built here pass the adapter's isinstance checks.
+vc = importlib.import_module("verified_calendar")
 
 CANONICAL_ID = "INE002A01018"
 SYMBOL = "NSE:SBIN-EQ"
@@ -170,6 +173,53 @@ def _request_url() -> str:
 def _redirect(location: str) -> object:
     """Build a redirect response carrying one Location header."""
     return fyers.HttpResponse(302, b"", {"Location": location})
+
+
+def _verified_calendar(
+    root: Path,
+    sessions: tuple[str, ...] = ("2024-01-02", "2024-01-03", "2024-01-05"),
+) -> object:
+    """Build a real verified calendar from SYNTHETIC manifest and artifact."""
+    trusted = root / "trusted"
+    artifacts = root / "artifacts"
+    trusted.mkdir(parents=True, exist_ok=True)
+    artifacts.mkdir(parents=True, exist_ok=True)
+    artifact_bytes = json.dumps(
+        list(sessions), sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    (artifacts / "sessions.json").write_bytes(artifact_bytes)
+    manifest = {
+        "calendar_id": "SYNTHETIC-CALENDAR-FIXTURE-NOT-NSE",
+        "exchange": "NSE",
+        "segment": "EQ",
+        "timezone": "Asia/Kolkata",
+        "market_date_range": ["2024-01-01", "2024-01-31"],
+        "sessions": list(sessions),
+        "source_artifact_digest": fyers.sha256_hex(artifact_bytes),
+        "schema_version": vc.SCHEMA_VERSION,
+        "effective_version": "2024-01",
+        "verification_status": "VERIFIED",
+        "sessions_path": "sessions.json",
+    }
+    manifest_path = trusted / "manifest.json"
+    manifest_path.write_bytes(
+        json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
+    )
+    return vc.verify_session_calendar(
+        manifest_path, artifacts, trust_root=trusted
+    )
+
+
+def _forged_calendar(root: Path) -> object:
+    """Model in-process forgery that bypasses the dataclass constructor."""
+    calendar = _verified_calendar(root / "forged-source")
+    forged = object.__new__(vc.VerifiedSessionCalendar)
+    for key, value in vars(calendar).items():
+        object.__setattr__(forged, key, value)
+    object.__setattr__(forged, "verification_token", "")
+    return forged
 
 
 def test_module_declares_offline_scope_and_no_trading() -> None:
@@ -527,7 +577,8 @@ def test_raw_persistence_and_replay_parity(tmp_path: Path) -> None:
     fetched = _fetch(client=FakeClient([response]), config=config)
     replayed = fyers.replay_daily(tmp_path, canonical_id=CANONICAL_ID)
     assert fetched == replayed
-    assert fetched.status == "COMPLETE"
+    # A plain list is not a verified calendar, even though it is recorded.
+    assert fetched.status == "PARSED_NOT_RECONCILED"
 
     raw_path = tmp_path / fetched.batches[0].file_name
     assert raw_path.read_bytes() == response.body
@@ -542,7 +593,10 @@ def test_raw_persistence_and_replay_parity(tmp_path: Path) -> None:
     assert "body_b64" not in manifest_text
     assert "Authorization" in manifest_text
     manifest = json.loads(manifest_text)
-    assert manifest["expected_sessions"] == ["2024-01-02"]
+    assert manifest["calendar"]["verification_status"] == "ABSENT"
+    assert manifest["calendar"]["expected_sessions"] == ["2024-01-02"]
+    assert manifest["calendar"]["calendar_id"] is None
+    assert "CALLER_SUPPLIED" not in manifest_text
     assert manifest["batches"][0]["request"]["query"] == _expected_query()
     assert manifest["batches"][0]["request"]["url"] == _expected_url()
     for path in tmp_path.iterdir():
@@ -594,14 +648,20 @@ def test_replay_detects_request_query_tampering(tmp_path: Path) -> None:
         fyers.replay_daily(tmp_path, canonical_id=CANONICAL_ID)
 
 
-def test_replay_requires_callable_calendar_override(tmp_path: Path) -> None:
-    """A callable calendar must be supplied again for an exact replay."""
+def test_replay_of_callable_calendar_is_not_verified(tmp_path: Path) -> None:
+    """A callable is never a calendar: replay stays unreconciled."""
     config = fyers.FetchConfig(
         raw_dir=tmp_path, expected_sessions=lambda start, _end: [start]
     )
     _fetch(client=FakeClient([_success([_row()])]), config=config)
-    with pytest.raises(fyers.ReplayError):
-        fyers.replay_daily(tmp_path, canonical_id=CANONICAL_ID)
+    plain = fyers.replay_daily(tmp_path, canonical_id=CANONICAL_ID)
+    assert plain.status == "PARSED_NOT_RECONCILED"
+    supplied = fyers.replay_daily(
+        tmp_path,
+        canonical_id=CANONICAL_ID,
+        expected_sessions=["2024-01-02"],
+    )
+    assert supplied.status == "PARSED_NOT_RECONCILED"
 
 
 @pytest.mark.parametrize(
@@ -1199,14 +1259,14 @@ def test_provider_rate_limit_message_is_classified() -> None:
 
 
 def test_expected_sessions_gap_is_detected() -> None:
-    """An injected verified calendar makes an absent session PARTIAL."""
+    """A plain list reports a gap but cannot claim PARTIAL completeness."""
     config = fyers.FetchConfig(expected_sessions=["2024-01-02", "2024-01-03"])
     outcome = _fetch(
         client=FakeClient([_success([_row()])]),
         config=config,
         end="2024-01-03",
     )
-    assert outcome.status == "PARTIAL"
+    assert outcome.status == "PARSED_NOT_RECONCILED"
     assert outcome.missing_dates == ("2024-01-03",)
     assert outcome.rejections == ()
 
@@ -1218,9 +1278,9 @@ def test_completeness_statuses_are_explicit_and_never_inferred() -> None:
     assert one.missing_dates == ()
 
     config = fyers.FetchConfig(expected_sessions=["2024-01-02"])
-    complete = _fetch(client=FakeClient([_success([_row()])]), config=config)
-    assert complete.status == "COMPLETE"
-    assert complete.missing_dates == ()
+    unverified = _fetch(client=FakeClient([_success([_row()])]), config=config)
+    assert unverified.status == "PARSED_NOT_RECONCILED"
+    assert unverified.missing_dates == ()
 
     rejected = _fetch(client=FakeClient([_success([_row(volume=-1)])]))
     assert rejected.status == "REJECTED"
@@ -1258,3 +1318,162 @@ def test_fetch_outcome_rejects_unknown_status() -> None:
     fetched = _fetch(client=FakeClient([_success([_row()])]))
     with pytest.raises(ValueError, match="invalid outcome status"):
         replace(fetched, status="OK")
+
+
+def test_fabricated_single_date_list_is_not_complete() -> None:
+    """A caller list that declares one date cannot produce COMPLETE."""
+    config = fyers.FetchConfig(expected_sessions=["2024-01-02"])
+    outcome = _fetch(client=FakeClient([_success([_row()])]), config=config)
+    assert outcome.status == "PARSED_NOT_RECONCILED"
+    assert outcome.records[0].market_date == "2024-01-02"
+    assert outcome.rejections == ()
+
+
+def test_out_of_range_candles_are_rejected_with_zero_records() -> None:
+    """Candles outside the request window, including a Saturday, are rejected."""
+    rows = [
+        _row(epoch=_epoch("2024-01-03")),
+        _row(epoch=_epoch("2024-01-06")),  # 2024-01-06 is a Saturday.
+    ]
+    outcome = _fetch(client=FakeClient([_success(rows)]))
+    assert outcome.status == "REJECTED"
+    assert outcome.records == ()
+    reasons = [item.reason for item in outcome.rejections]
+    assert reasons == ["out-of-range candle", "out-of-range candle"]
+    assert [item.detail for item in outcome.rejections] == [
+        "2024-01-03",
+        "2024-01-06",
+    ]
+
+
+def test_verified_calendar_drives_completeness_statuses(
+    tmp_path: Path,
+) -> None:
+    """Only a real verified artifact can produce COMPLETE or PARTIAL."""
+    calendar = _verified_calendar(tmp_path)
+    assert vc.is_verified_calendar(calendar)
+    assert calendar.verification_token == fyers.VERIFIER_TOKEN
+    config = fyers.FetchConfig(expected_sessions=calendar)
+    both = [
+        _row(epoch=_epoch("2024-01-02")),
+        _row(epoch=_epoch("2024-01-03")),
+    ]
+    complete = _fetch(
+        client=FakeClient([_success(both)]),
+        config=config,
+        end="2024-01-03",
+    )
+    assert complete.status == "COMPLETE"
+    assert complete.rejections == ()
+    assert len(complete.records) == 2
+
+    partial = _fetch(
+        client=FakeClient([_success([_row()])]),
+        config=config,
+        end="2024-01-03",
+    )
+    assert partial.status == "PARTIAL"
+    assert partial.missing_dates == ("2024-01-03",)
+
+    narrow = _verified_calendar(tmp_path / "narrow", ("2024-01-02",))
+    rejected = _fetch(
+        client=FakeClient([_success(both)]),
+        config=fyers.FetchConfig(expected_sessions=narrow),
+        end="2024-01-03",
+    )
+    assert rejected.status == "REJECTED"
+    assert [item.reason for item in rejected.rejections] == [
+        "unexpected session"
+    ]
+    assert rejected.rejections[0].detail == "2024-01-03"
+    assert [row.market_date for row in rejected.records] == ["2024-01-02"]
+
+    uncovered = _fetch(
+        client=FakeClient([_success([_row()])]),
+        config=fyers.FetchConfig(expected_sessions=calendar),
+        start="2025-01-02",
+        end="2025-01-02",
+    )
+    assert uncovered.status == "REJECTED"
+    assert "verified calendar does not cover range" in [
+        item.reason for item in uncovered.rejections
+    ]
+
+
+def test_replay_binds_verified_calendar_and_rejects_replacement(
+    tmp_path: Path,
+) -> None:
+    """A stored verified calendar survives replay; a different one is refused."""
+    calendar = _verified_calendar(tmp_path / "stored")
+    raw_dir = tmp_path / "raw"
+    config = fyers.FetchConfig(raw_dir=raw_dir, expected_sessions=calendar)
+    both = [
+        _row(epoch=_epoch("2024-01-02")),
+        _row(epoch=_epoch("2024-01-03")),
+    ]
+    fetched = _fetch(
+        client=FakeClient([_success(both)]),
+        config=config,
+        end="2024-01-03",
+    )
+    assert fetched.status == "COMPLETE"
+
+    manifest = json.loads(
+        next(raw_dir.glob("*.manifest.json")).read_text(encoding="utf-8")
+    )
+    block = manifest["calendar"]
+    assert block["verification_status"] == "VERIFIED"
+    assert block["calendar_id"] == calendar.calendar_id
+    assert block["source_artifact_digest"] == calendar.source_artifact_digest
+    assert block["capture_manifest_digest"] == calendar.capture_manifest_digest
+    assert block["timezone"] == calendar.timezone
+    assert block["sessions"] == list(calendar.sessions)
+    assert block["expected_sessions"] == ["2024-01-02", "2024-01-03"]
+
+    replayed = fyers.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+    assert replayed == fetched
+    assert replayed.status == "COMPLETE"
+
+    other = _verified_calendar(tmp_path / "other", ("2024-01-02",))
+    with pytest.raises(fyers.ReplayError, match="calendar mismatch"):
+        fyers.replay_daily(
+            raw_dir, canonical_id=CANONICAL_ID, expected_sessions=other
+        )
+    with pytest.raises(fyers.ReplayError, match="calendar mismatch"):
+        fyers.replay_daily(
+            raw_dir,
+            canonical_id=CANONICAL_ID,
+            expected_sessions=["2024-01-02"],
+        )
+
+    partial_dir = tmp_path / "raw-partial"
+    partial_config = fyers.FetchConfig(
+        raw_dir=partial_dir, expected_sessions=calendar
+    )
+    partial = _fetch(
+        client=FakeClient([_success([_row()])]),
+        config=partial_config,
+        end="2024-01-03",
+    )
+    assert partial.status == "PARTIAL"
+    replayed_partial = fyers.replay_daily(
+        partial_dir, canonical_id=CANONICAL_ID
+    )
+    assert replayed_partial == partial
+    assert replayed_partial.status == "PARTIAL"
+
+
+def test_forged_calendar_never_completes(tmp_path: Path) -> None:
+    """A direct-constructed or bypassed calendar cannot claim completion."""
+    forged = _forged_calendar(tmp_path)
+    assert not vc.is_verified_calendar(forged)
+    assert not vc.is_verified_calendar(["2024-01-02"])
+    assert not vc.is_verified_calendar(lambda start, _end: [start])
+
+    config = fyers.FetchConfig(expected_sessions=forged)
+    try:
+        outcome = _fetch(client=FakeClient([_success([_row()])]), config=config)
+    except fyers.ConfigError:
+        pass  # Fail-closed configuration rejection is also an acceptable gate.
+    else:
+        assert outcome.status != "COMPLETE"

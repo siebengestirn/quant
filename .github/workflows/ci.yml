@@ -56,6 +56,9 @@ jobs:
           python3 -m pip install --quiet pytest
           python3 -m pytest tests/test_dataset_contract.py tests/test_research.py -q
 
+      - name: Historical data and provenance tests
+        run: python3 -m pytest tests/test_fyers_history.py tests/test_upstox_v3.py tests/test_research_provenance.py tests/test_verified_calendar.py tests/test_instrument_taxonomy.py -q
+
       - name: Single-file assurance gate
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

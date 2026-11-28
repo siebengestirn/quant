@@ -16,6 +16,7 @@ import os
 import sys
 import uuid
 from datetime import UTC, datetime
+from enum import EnumType
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -47,11 +48,31 @@ _SYNTHETIC_AUTHORIZATION = ExperimentAuthorization(
     reason="analysis-only sink has no real-data authorization",
     approval_reference="NONE",
 )
+_ALLOWED_EXPERIMENT_CLASSIFICATIONS = frozenset(
+    {"SYNTHETIC_OR_UNVERIFIED", "REAL_DATA_RESEARCH"}
+)
+
+
+def _exact_classification(value: Any) -> str:
+    """Return a classification only from an exact str or a str-valued Enum.
+
+    A subclass of str can carry a misleading ``value`` attribute while its
+    serialized content differs. Only the exact string types accepted here are
+    safe to compare and to persist.
+    """
+    value_type = type(value)
+    if value_type is str:
+        return value
+    if isinstance(value_type, EnumType):
+        member_type = type(value.value)
+        if member_type is str:
+            return value.value
+    raise ValueError("classification must be an exact str or str-valued Enum")
 
 
 def classification_value(value: Any) -> str:
     """Return the plain string value of a classification (enum or str)."""
-    return getattr(value, "value", value)
+    return _exact_classification(value)
 
 
 def _validate_admission(
@@ -64,13 +85,15 @@ def _validate_admission(
     records are still checked against a real authorization and against any
     offline evidence that would look admissible.
     """
-    experiment_class = classification_value(
-        record.get("experiment_classification", "SYNTHETIC_OR_UNVERIFIED")
+    if not isinstance(record, dict):
+        raise ValueError("record must be a dict")
+    experiment_class = _exact_classification(
+        dict.get(record, "experiment_classification", "SYNTHETIC_OR_UNVERIFIED")
     )
     if experiment_class == "REAL_DATA_RESEARCH":
         raise ValueError(PRODUCTION_ADMISSION_ERROR)
     if (
-        classification_value(authorization.classification)
+        _exact_classification(authorization.classification)
         in REAL_SOURCE_CLASSES
     ):
         raise ValueError(
@@ -93,7 +116,27 @@ def _append_registry_entry(
     """Append one authorized entry to the explicit registry FILE.
 
     Private: callers must go through a sink, which validates admission first.
+    Python privacy is not an enforced boundary, so this writer repeats the
+    admission check before any I/O.
     """
+    # Fail closed before mkdir or file creation: no in-process caller can
+    # persist a real-classified record or silently upgrade its classification.
+    if not isinstance(record, dict):
+        raise ValueError(PRODUCTION_ADMISSION_ERROR)
+    if dict.__contains__(record, "experiment_classification"):
+        raw_class = dict.get(record, "experiment_classification")
+        raw_class_type = type(raw_class)
+        if raw_class_type is not str:
+            raise ValueError(PRODUCTION_ADMISSION_ERROR)
+        experiment_class = _exact_classification(raw_class)
+        if (
+            experiment_class not in _ALLOWED_EXPERIMENT_CLASSIFICATIONS
+            or experiment_class == "REAL_DATA_RESEARCH"
+        ):
+            raise ValueError(PRODUCTION_ADMISSION_ERROR)
+    authorization_class = _exact_classification(authorization.classification)
+    if authorization_class in REAL_SOURCE_CLASSES:
+        raise ValueError(PRODUCTION_ADMISSION_ERROR)
     identifier = uuid.uuid4().hex
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -106,7 +149,7 @@ def _append_registry_entry(
         entry["code_commit"] = _git.head_commit(
             Path(__file__).resolve().parent.parent
         )
-    classification = classification_value(authorization.classification)
+    classification = authorization_class
     entry["authorization_classification"] = classification
     entry["authorization_approved_by"] = authorization.approved_by
     entry["authorization_reason"] = authorization.reason
@@ -226,9 +269,10 @@ def registration_summary(
     sink: ExperimentSink, classifications: list[str]
 ) -> dict:
     """Audit summary for the sink and the records it was asked to accept."""
-    if not classifications:
+    values = [_exact_classification(item) for item in classifications]
+    if not values:
         aggregate = "NONE"
-    elif all(item == "REAL_DATA_RESEARCH" for item in classifications):
+    elif all(item == "REAL_DATA_RESEARCH" for item in values):
         aggregate = "REAL_DATA_RESEARCH"
     else:
         aggregate = "SYNTHETIC_OR_UNVERIFIED"
@@ -251,7 +295,9 @@ def experiment_record(
     An unsigned evidence draft may supply recomputed digests, but it cannot
     make the record admissible as real research in this process.
     """
-    if classification_value(experiment_classification) == "REAL_DATA_RESEARCH":
+    data_class = _exact_classification(data_classification)
+    experiment_class = _exact_classification(experiment_classification)
+    if experiment_class == "REAL_DATA_RESEARCH":
         raise ValueError(PRODUCTION_ADMISSION_ERROR)
     provenance = None if dataset is None else dataset.provenance
     evidence = getattr(dataset, "evidence", None)
@@ -288,8 +334,8 @@ def experiment_record(
         "ic_observations": stats["observations"],
         "holdout_status": "SEALED_NOT_EVALUATED",
         "status": "INCONCLUSIVE",
-        "data_classification": data_classification,
-        "experiment_classification": experiment_classification,
+        "data_classification": data_class,
+        "experiment_classification": experiment_class,
     }
     lineage = dict(evidence.lineage_digests) if bound else {}
     for key in _LINEAGE_KEYS:
