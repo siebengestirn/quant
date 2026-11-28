@@ -489,6 +489,9 @@ int CommandDoctor(App& app) {
       case Provider::kSynthetic:
         provider = "SYNTHETIC";
         break;
+      case Provider::kUnknown:
+        provider = "UNKNOWN";
+        break;
     }
     std::cout << "  " << provider << ": "
               << (feed.available ? "AVAILABLE" : "NOT AVAILABLE")
@@ -580,34 +583,26 @@ int CommandDataSync(App& app) {
             << " eligible=" << eligible_count
             << " suspended=" << result.suspended.size() << "\n";
   std::cout << "  source: " << result.source << "\n";
-  std::cout << "syncing daily history for seed symbols...\n";
+  std::cout << "syncing daily history for full eligible universe...\n";
   std::string history_error;
+  std::cout << "  raw census: received=" << result.census.records_received
+            << " parsed=" << result.census.records_parsed
+            << " supported=" << result.census.records_supported
+            << " out_of_scope=" << result.census.records_out_of_scope
+            << " reconciles=" << (result.census.reconciles() ? "true" : "false")
+            << "\n";
   const HistorySyncResult sync =
-      service.SyncHistory(result.instruments, &history_error);
-  const char* status = "FAILED";
-  switch (sync.status) {
-    case HistorySyncStatus::kComplete:
-      status = "COMPLETE";
-      break;
-    case HistorySyncStatus::kPartial:
-      status = "PARTIAL";
-      break;
-    case HistorySyncStatus::kBlocked:
-      status = "BLOCKED";
-      break;
-    case HistorySyncStatus::kFailed:
-      status = "FAILED";
-      break;
-  }
-  std::cout << "  " << status << ": expected=" << sync.expected
-            << " fetched=" << sync.fetched << " failed=" << sync.failed
+      service.SyncHistory(result.instruments, &history_error, &result.census);
+  std::cout << "  " << HistorySyncStatusName(sync.status)
+            << ": expected=" << sync.expected << " fetched=" << sync.fetched
+            << " failed=" << sync.failed
+            << " received=" << sync.census.records_received
+            << " supported=" << sync.census.records_supported
             << " digest=" << sync.manifest_digest << " " << history_error
             << "\n";
-  if (sync.status == HistorySyncStatus::kComplete)
-    return 0;
-  if (sync.status == HistorySyncStatus::kPartial)
-    return 3;
-  return 2;
+  if (!sync.status_reason.empty())
+    std::cout << "  reason: " << sync.status_reason << "\n";
+  return HistorySyncExitCode(sync.status);
 }
 
 std::string IndexProviderName(const std::string& symbol) {
@@ -687,6 +682,11 @@ std::vector<Instrument> LoadUniverse(App& app, std::string* error) {
     } else {
       instrument.instrument_class = InstrumentClass::kEquity;
     }
+    // The canonical ID is written by 'data sync' from the verified W1 tuple.
+    // A legacy cache without the column leaves identity unknown; it is never
+    // reconstructed from a provider symbol or key.
+    if (fields.size() > 11)
+      instrument.canonical_instrument_id = fields[11];
     instruments.push_back(instrument);
   }
   return instruments;
@@ -759,13 +759,11 @@ DailyReport BuildReport(App& app, bool* ok) {
     report.data_provenance = "none";
     return report;
   }
-  std::set<std::string> seed(app.config.seed_symbols.begin(),
-                             app.config.seed_symbols.end());
+  // Full eligible universe drives acquisition and decision inputs.
   std::vector<Instrument> candidates;
   for (const Instrument& instrument : universe) {
-    if (instrument.eligible && seed.count(instrument.symbol) > 0) {
+    if (instrument.eligible)
       candidates.push_back(instrument);
-    }
   }
   for (const std::string& symbol : app.config.index_symbols) {
     const std::string key = IndexKey(symbol);
@@ -822,10 +820,16 @@ DailyReport BuildReport(App& app, bool* ok) {
   report.data_provenance =
       "dataset_contract_sha256=" + app.dataset_status.contract_digest;
   if (app.dataset_status.status != DatasetStatus::kComplete ||
+      !app.dataset_status.calendar_verified ||
       !app.dataset_status.errors.empty()) {
+    const std::string reason =
+        !app.dataset_status.calendar_verified
+            ? "calendar authority unverified; observed sessions are not a "
+              "verified exchange calendar"
+        : app.dataset_status.errors.empty() ? "dataset not verified COMPLETE"
+                                            : app.dataset_status.errors.front();
     report.decision = "NO TRADE";
-    report.decision_reason =
-        "dataset contract failed: " + app.dataset_status.errors.front();
+    report.decision_reason = "dataset contract failed: " + reason;
     *ok = false;
     return report;
   }
@@ -847,6 +851,15 @@ DailyReport BuildReport(App& app, bool* ok) {
       continue;
     }
     const Quote& quote = quote_it->second;
+    // Primary identity must be known and agree end to end. Provider aliases
+    // are not sufficient authority to form a signal.
+    if (instrument.canonical_instrument_id.empty() ||
+        quote.canonical_instrument_id.empty() ||
+        instrument.canonical_instrument_id != quote.canonical_instrument_id) {
+      report.rejections.push_back(instrument.symbol +
+                                  ": unknown or mismatched canonical identity");
+      continue;
+    }
     if (quote.volume_validity != VolumeValidity::kValid) {
       report.rejections.push_back(instrument.symbol +
                                   ": unverified volume; traded value unknown");
@@ -887,6 +900,11 @@ DailyReport BuildReport(App& app, bool* ok) {
     }
     Signal signal;
     signal.symbol = instrument.symbol;
+    signal.canonical_instrument_id = instrument.canonical_instrument_id;
+    signal.permanent_id =
+        ProvisionalPermanentId(instrument.symbol, instrument.provider_key);
+    signal.venue = quote.venue;
+    signal.listing_id = quote.listing_id;
     signal.strategy = "regime_aware_ensemble";
     signal.score = score;
     signal.features = features;

@@ -28,6 +28,8 @@ const char* ProviderName(Provider provider) {
       return "ZERODHA";
     case Provider::kSynthetic:
       return "SYNTHETIC";
+    case Provider::kUnknown:
+      return "UNKNOWN";
   }
   return "UNKNOWN";
 }
@@ -274,10 +276,13 @@ bool KdbxClient::IngestQuote(const Quote& quote,
   // Typed KX IPC: 64-bit sequences and nanosecond timestamps remain integers.
   // The JSON path is retained only for diagnostics and compatibility.
   K args = knk(
-      13,
+      14,
       kj(static_cast<long long>(sequence)),
       ks(const_cast<char*>(event_id.c_str())),
       ks(const_cast<char*>(quote.symbol.c_str())),
+      ks(const_cast<char*>(quote.canonical_instrument_id.empty()
+                               ? ""
+                               : quote.canonical_instrument_id.c_str())),
       ks(const_cast<char*>(ProviderName(quote.source))),
       kj(static_cast<long long>(UnixMsToKxNs(quote.exchange_timestamp_ms))),
       kj(static_cast<long long>(UnixMsToKxNs(quote.provider_timestamp_ms))),
@@ -304,12 +309,16 @@ bool KdbxClient::IngestQuote(const Quote& quote,
 
 bool KdbxClient::IngestBar(const Candle& candle,
                            const std::string& symbol,
+                           const std::string& canonical_instrument_id,
                            std::string* error) {
 #ifdef QUANT_HAS_KDBX
   if (!Connect(error))
     return false;
-  K args = knk(7,
+  K args = knk(8,
                kj(static_cast<long long>(DateToKxDays(candle.date))),
+               ks(const_cast<char*>(canonical_instrument_id.empty()
+                                        ? ""
+                                        : canonical_instrument_id.c_str())),
                ks(const_cast<char*>(symbol.c_str())),
                kf(candle.open),
                kf(candle.high),
@@ -320,6 +329,7 @@ bool KdbxClient::IngestBar(const Candle& candle,
 #else
   (void)candle;
   (void)symbol;
+  (void)canonical_instrument_id;
   if (error)
     *error = "KDB-X C API unavailable";
   return false;
@@ -383,6 +393,7 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
   auto make_quote = [now](int64_t seq, double price) {
     Quote quote;
     quote.symbol = "TEST";
+    quote.canonical_instrument_id = "NSE-CASH-SELFTEST";
     quote.source = Provider::kUpstox;
     quote.last = price;
     quote.bid = price - 0.05;
@@ -435,7 +446,7 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
   bar.low = 99.5;
   bar.close = 100.5;
   bar.volume = 1000000.0;
-  if (!IngestBar(bar, "TEST", error))
+  if (!IngestBar(bar, "TEST", "NSE-CASH-SELFTEST", error))
     return false;
   std::string features;
   if (!QueryJson(".quant.featuresJson", &features, error))
@@ -473,6 +484,9 @@ bool KdbxClient::Benchmark(std::string* report, std::string* error) {
   for (size_t i = 0; i < count; ++i) {
     Quote quote;
     quote.symbol = "BENCH";
+    // Synthetic benchmark fixture, explicitly attributed rather than posing as
+    // a cash-equity instrument with an invented canonical ID.
+    quote.source = Provider::kSynthetic;
     quote.last = 100.0 + static_cast<double>(i % 100) * 0.01;
     quote.bid = quote.last - 0.05;
     quote.ask = quote.last + 0.05;

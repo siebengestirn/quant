@@ -77,10 +77,21 @@ int64_t NowMs() {
       .count();
 }
 
+// Identity values come from the verified reference fixture for these tests.
+constexpr const char* kFixtureVenue = "NSE";
+constexpr const char* kFixtureListingId = "NSE-EQ";
+// Golden W1 identity: fixed tuple ("v1", NSE, NSE_EQ, INE002A01018, EQ).
+constexpr const char* kFixtureCanonicalId =
+    "NSE-CASH-14cfc95d85251914eae612536c350312";
+
 Quote GoodQuote(double price = 100.0) {
   Quote quote;
   quote.symbol = "TEST";
   quote.permanent_id = "INSTRUMENT-TEST";
+  quote.canonical_instrument_id = kFixtureCanonicalId;
+  quote.venue = kFixtureVenue;
+  quote.listing_id = kFixtureListingId;
+  quote.source = Provider::kUpstox;
   quote.last = price;
   quote.bid = price - 0.05;
   quote.ask = price + 0.05;
@@ -101,11 +112,29 @@ Signal GoodSignal(const FeatureSet& features) {
   Signal signal;
   signal.symbol = "TEST";
   signal.permanent_id = "INSTRUMENT-TEST";
+  signal.canonical_instrument_id = kFixtureCanonicalId;
+  signal.venue = kFixtureVenue;
+  signal.listing_id = kFixtureListingId;
   signal.strategy = "unit_test";
   signal.score = 0.8;
   signal.features = features;
   signal.tradable = true;
   return signal;
+}
+
+PaperOrder* TestIntent(PaperBroker& broker,
+                       const std::string& symbol,
+                       OrderSide side,
+                       int quantity,
+                       Money limit_price,
+                       std::string* error) {
+  PaperOrder* order =
+      broker.CreateIntent(symbol, side, quantity, limit_price, error);
+  if (order != nullptr) {
+    order->venue = kFixtureVenue;
+    order->listing_id = kFixtureListingId;
+  }
+  return order;
 }
 
 Config TestConfig() {
@@ -126,6 +155,7 @@ Quote MarketQuoteFor(const PaperOrder& order) {
   Quote quote = GoodQuote(order.limit_price.rupees());
   quote.symbol = order.symbol;
   quote.permanent_id = order.instrument_key;
+  quote.canonical_instrument_id = kFixtureCanonicalId;
   quote.venue = order.venue;
   quote.listing_id = order.listing_id;
   quote.ask = order.limit_price.rupees();
@@ -147,6 +177,7 @@ RiskAuthorization ApprovedAuthorization(const PaperOrder& order) {
   Signal signal;
   signal.symbol = order.symbol;
   signal.permanent_id = order.instrument_key;
+  signal.canonical_instrument_id = kFixtureCanonicalId;
   signal.venue = order.venue;
   signal.listing_id = order.listing_id;
   signal.tradable = true;
@@ -475,8 +506,8 @@ void TestPaperRehydration() {
   Config config = TestConfig();
   config.max_participation_fraction = 0.5;
   PaperBroker first(config, &journal, portfolio);
-  PaperOrder* order = first.CreateIntent(
-      "AAA", OrderSide::kBuy, 4, Money::FromRupees(200.0), &error);
+  PaperOrder* order = TestIntent(
+      first, "AAA", OrderSide::kBuy, 4, Money::FromRupees(200.0), &error);
   Check(order != nullptr, "order created for rehydration");
   const std::string original_id = order->id;
   Check(first.RiskApprove(order->id,
@@ -510,8 +541,8 @@ void TestPaperRehydration() {
   Check(portfolio->open_position_count() == 1,
         "restart does not duplicate portfolio posting");
 
-  PaperOrder* fresh = second.CreateIntent(
-      "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
+  PaperOrder* fresh = TestIntent(
+      second, "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
   Check(fresh != nullptr && fresh->id != original_id,
         "restarted broker does not reuse order ids");
 
@@ -526,8 +557,12 @@ void TestPaperRehydration() {
     return count;
   };
   const size_t before = accounting_events();
-  PaperOrder* too_big = preflight.CreateIntent(
-      "CCC", OrderSide::kBuy, 1000, Money::FromRupees(100.0), &error);
+  PaperOrder* too_big = TestIntent(preflight,
+                                   "CCC",
+                                   OrderSide::kBuy,
+                                   1000,
+                                   Money::FromRupees(100.0),
+                                   &error);
   Check(too_big != nullptr, "oversized intent accepted for preflight test");
   Check(preflight.RiskApprove(too_big->id,
                               ApprovedAuthorization(*too_big),
@@ -596,8 +631,8 @@ void TestFillAverageArithmetic() {
   Config config = TestConfig();
   config.max_participation_fraction = 1.0;
   PaperBroker broker(config, &journal, portfolio);
-  PaperOrder* order = broker.CreateIntent(
-      "AAA", OrderSide::kBuy, 4, Money::FromRupees(110.0), &error);
+  PaperOrder* order = TestIntent(
+      broker, "AAA", OrderSide::kBuy, 4, Money::FromRupees(110.0), &error);
   Check(order != nullptr, "four-share order created");
   broker.RiskApprove(order->id,
                      ApprovedAuthorization(*order),
@@ -783,8 +818,8 @@ void TestPaperOrderReducer() {
   Config config = TestConfig();
   config.max_participation_fraction = 0.5;
   PaperBroker broker(config, &journal, portfolio);
-  PaperOrder* order = broker.CreateIntent(
-      "AAA", OrderSide::kBuy, 4, Money::FromRupees(200.0), &error);
+  PaperOrder* order = TestIntent(
+      broker, "AAA", OrderSide::kBuy, 4, Money::FromRupees(200.0), &error);
   Check(order != nullptr, "order intent created");
   broker.RiskApprove(order->id,
                      ApprovedAuthorization(*order),
@@ -1388,6 +1423,7 @@ DatasetExpectations TestDatasetExpectations(
   DatasetExpectations expected;
   expected.snapshot_id = "SNAP-UNIT-TEST";
   expected.calendar_id = "NSE_CASH_DAILY_OBSERVED";
+  expected.calendar_verified = true;
   expected.generated_at_ms = 1769000000000;
   expected.provenance = "UNIT_TEST_FIXTURE";
   expected.symbols = symbols;
@@ -1427,6 +1463,59 @@ void TestDatasetManifestContract() {
         "complete v2 manifest verified");
   Check(result.file_digests.at("AAA") == Sha256Hex(csv),
         "manifest uses the SHA-256 digest algorithm");
+
+  // Calendar authority is checked before digests and row counts. An observed
+  // session list can never be promoted to a verified exchange calendar.
+  {
+    std::ifstream input(dir + "/contract.json");
+    const std::string contract((std::istreambuf_iterator<char>(input)),
+                               std::istreambuf_iterator<char>());
+    const std::string calendar_field =
+        "\"calendar_id\":\"NSE_CASH_DAILY_OBSERVED\"";
+    const size_t at = contract.find(calendar_field);
+    Check(at != std::string::npos &&
+              contract.find("\"calendar_verified\"") == std::string::npos,
+          "verified v2 contract preserves the frozen cross-language grammar");
+    std::string altered = contract;
+    altered.insert(at + calendar_field.size(), ",\"calendar_verified\":false");
+    std::ofstream(dir + "/contract.json") << altered;
+    const DatasetVerification unverified =
+        VerifyDataset(dir, &expected, &error);
+    Check(unverified.status == DatasetStatus::kBlocked &&
+              !unverified.errors.empty() &&
+              unverified.errors.front().find("calendar") != std::string::npos,
+          "unverified calendar fails closed with a precise reason");
+    Check(!unverified.calendar_verified,
+          "verification reports the unverified calendar disposition");
+    std::ofstream(dir + "/contract.json") << contract;
+  }
+  {
+    std::ifstream input(dir + "/contract.json");
+    const std::string contract((std::istreambuf_iterator<char>(input)),
+                               std::istreambuf_iterator<char>());
+    const size_t at =
+        contract.find("\"calendar_id\":\"NSE_CASH_DAILY_OBSERVED\"");
+    std::string sentinel = contract;
+    sentinel.replace(
+        at,
+        std::string("\"calendar_id\":\"NSE_CASH_DAILY_OBSERVED\"").size(),
+        std::string("\"calendar_id\":\"") + kUnverifiedCalendarId + "\"");
+    std::ofstream(dir + "/contract.json") << sentinel;
+    Check(VerifyDataset(dir, &expected, &error).status ==
+                  DatasetStatus::kBlocked &&
+              error.find("calendar") != std::string::npos,
+          "UNVERIFIED_OBSERVED sentinel calendar fails closed");
+    std::ofstream(dir + "/contract.json") << contract;
+  }
+  DatasetExpectations disagreeing = expected;
+  disagreeing.calendar_verified = false;
+  Check(VerifyDataset(dir, &disagreeing, &error).status ==
+                DatasetStatus::kBlocked &&
+            error.find("calendar") != std::string::npos,
+        "authoritative expectation must agree on calendar verification");
+  Check(
+      VerifyDataset(dir, &expected, &error).status == DatasetStatus::kComplete,
+      "verified dataset still verifies after negative cases");
 
   std::ofstream(dir + "/" + expected.storage_keys.at("AAA") + ".csv")
       << "date,open,high,low,close,volume\n";
@@ -1666,15 +1755,15 @@ void TestRiskAuthorizationBinding() {
   Check(journal.Open(path, &error), "risk authorization journal opens");
   auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
   PaperBroker broker(TestConfig(), &journal, portfolio);
-  PaperOrder* order = broker.CreateIntent(
-      "AAA", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
+  PaperOrder* order = TestIntent(
+      broker, "AAA", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
   Check(order != nullptr, "authorization order created");
   const RiskAuthorization good = ApprovedAuthorization(*order);
   Check(good.valid(), "risk engine produces a valid capability");
   const int64_t now = NowMs();
 
-  PaperOrder* other = broker.CreateIntent(
-      "BBB", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
+  PaperOrder* other = TestIntent(
+      broker, "BBB", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
   Check(other != nullptr, "second order created");
   Check(
       !broker.RiskApprove(other->id, good, MarketQuoteFor(*other), now, &error),
@@ -1686,8 +1775,8 @@ void TestRiskAuthorizationBinding() {
       !broker.RiskApprove(order->id, good, MarketQuoteFor(*order), now, &error),
       "consumed authorization cannot be replayed");
 
-  PaperOrder* tampered = broker.CreateIntent(
-      "CCC", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
+  PaperOrder* tampered = TestIntent(
+      broker, "CCC", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
   Check(tampered != nullptr, "tamper fixture created");
   RiskAuthorization for_tampered = ApprovedAuthorization(*tampered);
   tampered->quantity = 3;
@@ -1851,8 +1940,8 @@ void TestCancelAfterPartialReplay() {
   PaperBroker broker(config,
                      &journal,
                      std::make_shared<Portfolio>(Money::FromRupees(100000.0)));
-  PaperOrder* order = broker.CreateIntent(
-      "AAA", OrderSide::kBuy, 4, Money::FromRupees(100.0), &error);
+  PaperOrder* order = TestIntent(
+      broker, "AAA", OrderSide::kBuy, 4, Money::FromRupees(100.0), &error);
   broker.RiskApprove(order->id,
                      ApprovedAuthorization(*order),
                      MarketQuoteFor(*order),
@@ -1949,8 +2038,8 @@ void TestRiskAuthorizationContext() {
   auto state = std::make_shared<DailyRiskState>();
   auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
   PaperBroker broker(TestConfig(), &journal, portfolio, state);
-  PaperOrder* order = broker.CreateIntent(
-      "AAA", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
+  PaperOrder* order = TestIntent(
+      broker, "AAA", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
   Check(order != nullptr, "context order created");
   order->instrument_key = "INSTRUMENT-AAA";
 
@@ -1960,9 +2049,13 @@ void TestRiskAuthorizationContext() {
   Signal wrong_signal;
   wrong_signal.symbol = "BBB";
   wrong_signal.permanent_id = "INSTRUMENT-BBB";
+  wrong_signal.canonical_instrument_id = "NSE-CASH-BBB";
+  wrong_signal.venue = kFixtureVenue;
+  wrong_signal.listing_id = kFixtureListingId;
   wrong_signal.tradable = true;
   Quote wrong_quote = GoodQuote(100.0);
   wrong_quote.symbol = "BBB";
+  wrong_quote.canonical_instrument_id = "NSE-CASH-BBB";
   wrong_quote.provider_key = "INSTRUMENT-BBB";
   const RiskAuthorization mismatched = authority.Authorize(
       wrong_signal, wrong_quote, *portfolio, *order, NowMs());
@@ -1972,10 +2065,14 @@ void TestRiskAuthorizationContext() {
   Signal signal;
   signal.symbol = "AAA";
   signal.permanent_id = "INSTRUMENT-AAA";
+  signal.canonical_instrument_id = kFixtureCanonicalId;
+  signal.venue = kFixtureVenue;
+  signal.listing_id = kFixtureListingId;
   signal.tradable = true;
   Quote quote = GoodQuote(100.0);
   quote.symbol = "AAA";
   quote.permanent_id = "INSTRUMENT-AAA";
+  quote.canonical_instrument_id = kFixtureCanonicalId;
   quote.provider_key = "INSTRUMENT-AAA";
   quote.ask = 100.0;
   quote.bid = 99.9;
@@ -2019,13 +2116,16 @@ void TestRiskAuthorizationContext() {
   Check(!restarted.RiskApprove(order->id, second, changed, NowMs(), &error),
         "consumed authorization cannot be replayed after restart");
 
-  PaperOrder* venue_order = broker.CreateIntent(
-      "CCC", OrderSide::kBuy, 1, Money::FromRupees(100.0), &error);
+  PaperOrder* venue_order = TestIntent(
+      broker, "CCC", OrderSide::kBuy, 1, Money::FromRupees(100.0), &error);
   venue_order->instrument_key = "INSTRUMENT-CCC";
   Quote venue_quote = MarketQuoteFor(*venue_order);
   Signal venue_signal;
   venue_signal.symbol = "CCC";
   venue_signal.permanent_id = "INSTRUMENT-CCC";
+  venue_signal.canonical_instrument_id = kFixtureCanonicalId;
+  venue_signal.venue = kFixtureVenue;
+  venue_signal.listing_id = kFixtureListingId;
   venue_signal.tradable = true;
   const RiskAuthorization venue_auth = authority.Authorize(
       venue_signal, venue_quote, *portfolio, *venue_order, NowMs());
@@ -2034,7 +2134,7 @@ void TestRiskAuthorizationContext() {
   Check(!broker.RiskApprove(
             venue_order->id, venue_auth, venue_quote, NowMs(), &error),
         "venue mutation after issuance is rejected");
-  venue_order->venue = "NSE";
+  venue_order->venue = kFixtureVenue;
 
   Signal missing_signal = venue_signal;
   missing_signal.permanent_id.clear();
@@ -2064,8 +2164,8 @@ void TestPaperRiskAndFreshness() {
   journal.Open(path, &error);
   auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
   PaperBroker broker(TestConfig(), &journal, portfolio);
-  PaperOrder* order = broker.CreateIntent(
-      "AAA", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
+  PaperOrder* order = TestIntent(
+      broker, "AAA", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
   Check(order != nullptr, "freshness order created");
   Config authority_config = TestConfig();
   authority_config.max_participation_fraction = 1.0;
@@ -2074,7 +2174,10 @@ void TestPaperRiskAndFreshness() {
   Portfolio deep(Money::FromRupees(100000000.0));
   Signal signal;
   signal.permanent_id = "INSTRUMENT-TEST";
+  signal.canonical_instrument_id = kFixtureCanonicalId;
   signal.symbol = "AAA";
+  signal.venue = kFixtureVenue;
+  signal.listing_id = kFixtureListingId;
   signal.tradable = true;
   Quote quote = GoodQuote(100.0);
   quote.symbol = "AAA";
@@ -2147,14 +2250,13 @@ void TestConfigParsing() {
       "[capital]\nINITIAL_CAPITAL_INR = 500\nRISK_PER_TRADE_FRACTION = 0.01\n"
       "MAX_OPEN_POSITIONS = 1\nMAX_DRAWDOWN_FRACTION = 0.10\n"
       "[data]\nKEYCHAIN_PREFIX = \"NIRNAY_\"\n"
-      "[universe]\nSEED_SYMBOLS = [\"RELIANCE\", \"TCS\"]\nINDEX_SYMBOLS = "
-      "[\"NIFTY 50\"]\n";
+      "[universe]\nINDEX_SYMBOLS = [\"NIFTY 50\"]\n";
   WriteTextFile(path, content);
   const ConfigResult result = LoadConfig(path);
   Check(result.ok(), "config loads");
   if (result.ok()) {
     Check(result.config.mode == Mode::kPaper, "config mode parsed");
-    Check(result.config.seed_symbols.size() == 2, "config array parsed");
+    Check(result.config.index_symbols.size() == 1, "config array parsed");
     Check(result.config.initial_capital.paise() == 50000,
           "config capital parsed");
   }
@@ -2735,7 +2837,10 @@ void TestDailyRiskLimit() {
   RiskEngine first(config, state);
   Signal signal;
   signal.permanent_id = "INSTRUMENT-TEST";
+  signal.canonical_instrument_id = kFixtureCanonicalId;
   signal.symbol = "TEST";
+  signal.venue = kFixtureVenue;
+  signal.listing_id = kFixtureListingId;
   signal.tradable = true;
   Portfolio opening(Money::FromRupees(1000.0));
   const int64_t now = 1795400000000;  // 2026-11-23 UTC.
@@ -2786,7 +2891,10 @@ void TestFreshnessSemantics() {
   Portfolio portfolio(config.initial_capital);
   Signal signal;
   signal.permanent_id = "INSTRUMENT-TEST";
+  signal.canonical_instrument_id = kFixtureCanonicalId;
   signal.symbol = "TEST";
+  signal.venue = kFixtureVenue;
+  signal.listing_id = kFixtureListingId;
   signal.tradable = true;
   Quote unknown = GoodQuote();
   unknown.provider_timestamp_ms = 0;
@@ -3141,6 +3249,7 @@ class RecordingPublisher : public MarketDataPublisher {
   }
   bool PublishBar(const Candle& candle,
                   const std::string& symbol,
+                  const std::string& canonical_instrument_id,
                   std::string* error) override {
     if (fail_after >= 0 && bars >= static_cast<size_t>(fail_after)) {
       if (error)
@@ -3150,6 +3259,7 @@ class RecordingPublisher : public MarketDataPublisher {
     ++bars;
     last_symbol = symbol;
     last_close = candle.close;
+    last_bar_canonical_id = canonical_instrument_id;
     return true;
   }
   size_t quotes = 0;
@@ -3159,6 +3269,7 @@ class RecordingPublisher : public MarketDataPublisher {
   std::string last_event_id;
   std::string last_symbol;
   double last_close = 0.0;
+  std::string last_bar_canonical_id;
   Quote last_quote;
   bool saw_quote = false;
 };
@@ -3197,22 +3308,25 @@ void TestMarketDataPipeline() {
   candle.low = 99.0;
   candle.close = 101.0;
   candle.volume = 1000.0;
-  Check(pipeline.IngestBar(candle, "AAA", &error), "canonical bar journalled");
+  Check(pipeline.IngestBar(candle, "AAA", kFixtureCanonicalId, &error),
+        "canonical bar journalled");
   Candle bad_open = candle;
   bad_open.open = 90.0;  // below low of 99.
-  Check(!pipeline.IngestBar(bad_open, "AAA", &error),
+  Check(!pipeline.IngestBar(bad_open, "AAA", kFixtureCanonicalId, &error),
         "open outside high/low range rejected");
   Candle bad_date = candle;
   bad_date.date = "26/11/2026";
-  Check(!pipeline.IngestBar(bad_date, "AAA", &error),
+  Check(!pipeline.IngestBar(bad_date, "AAA", kFixtureCanonicalId, &error),
         "non-exchange date rejected");
   Candle impossible_date = candle;
   impossible_date.date = "2026-02-31";
-  Check(!pipeline.IngestBar(impossible_date, "AAA", &error),
-        "impossible calendar date rejected");
+  Check(
+      !pipeline.IngestBar(impossible_date, "AAA", kFixtureCanonicalId, &error),
+      "impossible calendar date rejected");
   Candle leap_date = candle;
   leap_date.date = "2024-02-29";
-  Check(pipeline.IngestBar(leap_date, "AAA", &error), "leap day accepted");
+  Check(pipeline.IngestBar(leap_date, "AAA", kFixtureCanonicalId, &error),
+        "leap day accepted");
 
   Check(journal.Replay(&error).size() == 3,
         "journal holds exactly the committed market events");
@@ -3227,6 +3341,19 @@ void TestMarketDataPipeline() {
         "one quote and two bars projected");
   Check(publisher.last_sequence == 1 && !publisher.last_event_id.empty(),
         "event identity and sequence survive projection");
+  Check(publisher.last_quote.canonical_instrument_id == kFixtureCanonicalId,
+        "replayed quote keeps the exact canonical id");
+  Check(publisher.last_bar_canonical_id == kFixtureCanonicalId,
+        "replayed bar keeps the exact canonical id");
+
+  Quote unidentified = quote;
+  unidentified.canonical_instrument_id.clear();
+  Check(!pipeline.IngestQuote(unidentified, &error) &&
+            error.find("canonical") != std::string::npos,
+        "quote without a canonical id is rejected at ingestion");
+  Check(!pipeline.IngestBar(candle, "AAA", "", &error) &&
+            error.find("canonical") != std::string::npos,
+        "bar without a canonical id is rejected at ingestion");
 
   checkpoint.journal_watermark = 3;
   RecordingPublisher second_publisher;
@@ -3293,6 +3420,7 @@ void TestWallClockJournalReplay() {
   Check(legacy.Open(legacy_path, &error), "legacy journal opens");
   Json::Object payload;
   payload["symbol"] = Json::String("AAA");
+  payload["canonical_instrument_id"] = Json::String(kFixtureCanonicalId);
   payload["provider_key"] = Json::String("UPSTOX:AAA");
   payload["source"] = Json::Number(static_cast<int>(Provider::kUpstox));
   payload["last"] = Json::Number(100.0);
@@ -3330,7 +3458,542 @@ void TestWallClockJournalReplay() {
   Check(legacy_publisher.last_quote.last == 100.0 &&
             legacy_publisher.last_quote.bid == 99.9,
         "legacy price information survives unknown-volume replay");
+  Check(legacy_publisher.last_quote.source == Provider::kUpstox,
+        "legacy replay retains the recorded provider source");
+  Check(legacy_publisher.last_quote.canonical_instrument_id ==
+            kFixtureCanonicalId,
+        "legacy event canonical identity survives replay");
+
+  Json::Object unidentified_payload;
+  for (const auto& [field, value] : payload) {
+    if (field != "canonical_instrument_id")
+      unidentified_payload[field] = value;
+  }
+  Event unidentified;
+  unidentified.type = EventType::kQuote;
+  unidentified.payload = Json::ObjectValue(unidentified_payload).Dump();
+  Journal missing_id;
+  Check(missing_id.Open(TempPath("missing_canonical_id.jnl"), &error),
+        "missing-identity journal opens");
+  Check(missing_id.Append(&unidentified, &error),
+        "event without canonical identity is journalled for replay rejection");
+  MarketDataPipeline missing_replay(&missing_id);
+  RecordingPublisher missing_publisher;
+  const PipelineResult rejected =
+      missing_replay.Publish(KdbxCheckpoint(), &missing_publisher, &error);
+  Check(rejected.status == PipelineStatus::kFailed &&
+            !missing_publisher.saw_quote &&
+            error.find("canonical") != std::string::npos,
+        "canonical event without a canonical id fails closed on replay");
+  missing_id.Close();
   legacy_reopened.Close();
+}
+
+void TestMarketDataSourceAdmissibility() {
+  const Config config = TestConfig();
+  const FeatureSet features = ComputeFeatures(SyntheticCandles(150));
+  const Signal signal = GoodSignal(features);
+  const int64_t now = NowMs();
+  Portfolio portfolio(config.initial_capital);
+  const Quote verified = GoodQuote(100.0);
+  RiskEngine risk(config);
+  Check(risk.Evaluate(signal, verified, portfolio, now).approved,
+        "explicit provider source is admissible");
+
+  Quote synthetic = verified;
+  synthetic.source = Provider::kSynthetic;
+  synthetic.provider_key = "UPSTOX:TEST";
+  synthetic.receive_timestamp_ms = 1000;
+  const RiskDecision synthetic_decision =
+      risk.Evaluate(signal, synthetic, portfolio, now);
+  Check(!synthetic_decision.approved &&
+            synthetic_decision.reason.find("synthetic") != std::string::npos,
+        "synthetic quote is rejected with an explicit reason");
+  Quote unknown = verified;
+  unknown.source = Provider::kUnknown;
+  unknown.provider_key = "UPSTOX:TEST";
+  unknown.receive_timestamp_ms = 1000;
+  const RiskDecision unknown_decision =
+      risk.Evaluate(signal, unknown, portfolio, now);
+  Check(!unknown_decision.approved &&
+            unknown_decision.reason.find("unknown") != std::string::npos,
+        "unattributed quote is rejected with an explicit reason");
+
+  const std::string path = TempPath("source_admissibility.jnl");
+  std::remove(path.c_str());
+  std::string error;
+  Journal journal;
+  Check(journal.Open(path, &error), "source admissibility journal opens");
+  PaperBroker broker(config,
+                     &journal,
+                     std::make_shared<Portfolio>(Money::FromRupees(100000.0)));
+  PaperOrder* order = TestIntent(
+      broker, "TEST", OrderSide::kBuy, 1, Money::FromRupees(100.0), &error);
+  Check(order != nullptr, "source admissibility order created");
+  order->instrument_key = "INSTRUMENT-TEST";
+  Config authority_config = config;
+  authority_config.max_participation_fraction = 1.0;
+  RiskEngine authority(authority_config, std::make_shared<DailyRiskState>());
+  Portfolio deep(Money::FromRupees(1000000.0));
+  const RiskAuthorization approved =
+      authority.Authorize(signal, verified, deep, *order, now);
+  Check(approved.valid(), "provider-sourced quote issues authorization");
+  std::string snapshot_error;
+  Check(approved.VerifyMarketDataSnapshot(verified, &snapshot_error),
+        "authorized market snapshot still verifies");
+  Check(!approved.VerifyMarketDataSnapshot(synthetic, &snapshot_error) &&
+            snapshot_error.find("synthetic") != std::string::npos,
+        "synthetic market snapshot cannot satisfy authorization");
+  Check(!authority.Authorize(signal, synthetic, deep, *order, now).valid(),
+        "authorization built from a synthetic quote is refused");
+
+  MarketDataPipeline pipeline(&journal);
+  Check(!pipeline.IngestQuote(synthetic, &error) &&
+            error.find("synthetic") != std::string::npos,
+        "synthetic quote cannot enter the durable pipeline");
+  Check(!pipeline.IngestQuote(unknown, &error) &&
+            error.find("unknown") != std::string::npos,
+        "unattributed quote cannot enter the durable pipeline");
+  Quote fyers = verified;
+  fyers.source = Provider::kFyers;
+  fyers.provider_key = "FYERS:TEST";
+  fyers.receive_timestamp_ms = 1000;
+  Check(pipeline.IngestQuote(fyers, &error),
+        "provider-labelled quote is journalled");
+  journal.Close();
+
+  Journal replay_journal;
+  Check(replay_journal.Open(path, &error), "source journal reopens");
+  MarketDataPipeline replay(&replay_journal);
+  RecordingPublisher publisher;
+  const PipelineResult result =
+      replay.Publish(KdbxCheckpoint(), &publisher, &error);
+  Check(result.status == PipelineStatus::kComplete && publisher.saw_quote,
+        "provider-labelled quote replays");
+  Check(publisher.last_quote.source == Provider::kFyers,
+        "journal replay retains the recorded source");
+  replay_journal.Close();
+}
+
+void TestRawUniverseCensus() {
+  std::vector<Json> raw;
+  auto add = [&raw](const std::string& segment,
+                    const std::string& instrument_type,
+                    const std::string& symbol,
+                    const std::string& key,
+                    const std::string& security_type,
+                    double tick_size) {
+    Json::Object item;
+    item["segment"] = Json::String(segment);
+    item["instrument_type"] = Json::String(instrument_type);
+    item["trading_symbol"] = Json::String(symbol);
+    item["instrument_key"] = Json::String(key);
+    item["security_type"] = Json::String(security_type);
+    item["tick_size"] = Json::Number(tick_size);
+    raw.push_back(Json::ObjectValue(item));
+  };
+  add("NSE_EQ", "EQ", "SUP", "NSE_EQ|ISUP", "NORMAL", 0.05);
+  add("NSE_EQ", "EQ", "SUSP", "NSE_EQ|ISUSP", "NORMAL", 0.05);
+  add("NSE_FNO", "OPT", "OPT", "NSE_FNO|IOPT", "NORMAL", 0.05);
+  add("NSE_INDEX", "INDEX", "IDX", "NSE_INDEX|IIDX", "NORMAL", 0.05);
+  add("NSE_EQ", "EQ", "DUP", "NSE_EQ|IDUP", "NORMAL", 0.05);
+  add("NSE_EQ", "EQ", "DUP", "NSE_EQ|IDUP2", "NORMAL", 0.05);
+  add("NSE_EQ", "EQ", "BAD", "NSE_EQ|IBAD", "NORMAL", 0.0);
+  add("NSE_EQ", "EQ", "SME", "NSE_EQ|ISME", "SME", 0.05);
+  Json::Object no_key;
+  no_key["segment"] = Json::String("NSE_EQ");
+  no_key["instrument_type"] = Json::String("EQ");
+  no_key["trading_symbol"] = Json::String("NOKEY");
+  raw.push_back(Json::ObjectValue(no_key));
+  raw.push_back(Json::String("unparseable"));
+
+  const Json raw_json = Json::Array(raw);
+  const UniverseCensus census =
+      BuildRawUniverseCensus(raw_json, {"NSE_EQ|ISUSP"});
+  Check(census.reconciles(), "raw census reconciles to every record received");
+  Check(census.records_received == 10 && census.records_parsed == 8,
+        "raw census counts received and parsed records exactly");
+  Check(census.records_supported == 2 && census.records_ambiguous == 1 &&
+            census.records_invalid == 1 && census.records_quarantined == 1 &&
+            census.records_unmapped == 2,
+        "raw census assigns one exact disposition per record");
+  Check(census.records_out_of_scope == 3,
+        "non-equity records are out_of_scope, never silently dropped");
+  Check(census.records_supported + census.records_ambiguous +
+                census.records_invalid + census.records_out_of_scope +
+                census.records_quarantined + census.records_unmapped ==
+            census.records_received,
+        "raw dispositions sum to records_received");
+}
+
+void TestFullUniverseHistory() {
+  Config config = TestConfig();
+  config.universe_limit = 2;
+  std::vector<Instrument> instruments;
+  for (int i = 0; i < 5; ++i) {
+    Instrument instrument;
+    instrument.symbol = "EQ" + std::to_string(i);
+    instrument.provider_key = "NSE_EQ|INE00" + std::to_string(i);
+    instrument.isin = "INE00" + std::to_string(i);
+    instrument.exchange = "NSE";
+    instrument.security_type = "NORMAL";
+    instrument.instrument_class = InstrumentClass::kEquity;
+    instrument.tick_size = 0.05;
+    instrument.eligible = true;
+    instruments.push_back(instrument);
+  }
+  const std::vector<Instrument> targets = HistoryTargets(instruments);
+  Check(targets.size() == instruments.size(),
+        "full eligible universe is targeted beyond the display cap");
+  const UniverseCensus census = BuildUniverseCensus(instruments);
+  Check(census.reconciles(), "census reconciles to input");
+  Check(census.records_received == instruments.size() &&
+            census.records_parsed == instruments.size() &&
+            census.records_supported == instruments.size(),
+        "all eligible equities are supported records");
+  Check(census.records_unmapped == 0 && census.records_ambiguous == 0 &&
+            census.records_invalid == 0 && census.records_out_of_scope == 0 &&
+            census.records_quarantined == 0,
+        "no adverse census dispositions");
+
+  std::vector<Instrument> mixed = instruments;
+  Instrument unmapped = instruments[0];
+  unmapped.symbol = "NOKEY";
+  unmapped.provider_key.clear();
+  mixed.push_back(unmapped);
+  Instrument ambiguous = instruments[0];
+  ambiguous.symbol = "AMBIG";
+  mixed.push_back(ambiguous);
+  Instrument invalid = instruments[0];
+  invalid.symbol = "BADTICK";
+  invalid.provider_key = "NSE_EQ|BADTICK";
+  invalid.tick_size = 0.0;
+  mixed.push_back(invalid);
+  Instrument out_of_scope = instruments[0];
+  out_of_scope.symbol = "INDEX";
+  out_of_scope.provider_key = "NSE_INDEX|Nifty 50";
+  out_of_scope.instrument_class = InstrumentClass::kIndex;
+  mixed.push_back(out_of_scope);
+  Instrument quarantined = instruments[0];
+  quarantined.symbol = "SUSP";
+  quarantined.provider_key = "NSE_EQ|SUSP";
+  quarantined.eligible = false;
+  mixed.push_back(quarantined);
+  const UniverseCensus mixed_census = BuildUniverseCensus(mixed);
+  Check(mixed_census.reconciles(), "mixed census reconciles");
+  Check(mixed_census.records_received == mixed.size(),
+        "mixed census counts every input record");
+  Check(mixed_census.records_unmapped == 1 &&
+            mixed_census.records_ambiguous == 1 &&
+            mixed_census.records_invalid == 1 &&
+            mixed_census.records_out_of_scope == 1 &&
+            mixed_census.records_quarantined == 1 &&
+            mixed_census.records_supported == instruments.size(),
+        "each adverse record has an explicit disposition");
+
+  config.index_symbols.push_back("NIFTY 50");
+  DatasetExpectations contract;
+  PopulateHistoryContractIdentities(targets, config.index_symbols, &contract);
+  Check(contract.symbols.size() == targets.size() + config.index_symbols.size(),
+        "contract covers every target and configured index");
+  bool keys_ok = true;
+  for (const Instrument& instrument : targets) {
+    const auto identity = contract.instrument_ids.find(instrument.symbol);
+    const auto key = contract.storage_keys.find(instrument.symbol);
+    keys_ok = keys_ok && identity != contract.instrument_ids.end() &&
+              key != contract.storage_keys.end() &&
+              key->second == DatasetStorageKey(identity->second);
+  }
+  Check(keys_ok, "every target has a storage key derived from its identity");
+  Check(CanonicalInstrumentId("NSE", "NSE_EQ", "INE002A01018", "EQ") ==
+            kFixtureCanonicalId,
+        "canonical id matches the verified cross-language fixture");
+
+  std::vector<Instrument> identified = targets;
+  identified[0].canonical_instrument_id = "NSE-CASH-TESTCANONICAL";
+  identified[0].isin = "INE00999999";
+  DatasetExpectations canonical_contract =
+      TestDatasetExpectations({}, {"2026-01-01", "2026-01-02"});
+  PopulateHistoryContractIdentities(identified, {}, &canonical_contract);
+  Check(canonical_contract.instrument_ids.at(identified[0].symbol) ==
+            identified[0].canonical_instrument_id,
+        "canonical id, not ISIN, is the dataset identity");
+  Check(canonical_contract.storage_keys.at(identified[0].symbol) ==
+            DatasetStorageKey(identified[0].canonical_instrument_id),
+        "dataset storage key is derived from the canonical id");
+  Check(
+      canonical_contract.identity_fallback_reasons.find(identified[0].symbol) ==
+          canonical_contract.identity_fallback_reasons.end(),
+      "canonical identity needs no fallback reason");
+  Check(canonical_contract.identity_fallback_reasons.find(targets[1].symbol) !=
+            canonical_contract.identity_fallback_reasons.end(),
+        "ISIN fallback carries an explicit reason");
+  std::string contract_error;
+  Check(
+      WriteDatasetContract(
+          TempPath("canonical_contract"), canonical_contract, &contract_error),
+      "contract with canonical identities is publishable: " + contract_error);
+
+  const std::string url =
+      HistoryRequestUrl("NSE_EQ|INE002A01018", "2026-11-29", "2024-11-29");
+  Check(url ==
+            "https://api.upstox.com/v3/historical-candle/"
+            "NSE_EQ%7CINE002A01018/days/1/2026-11-29/2024-11-29",
+        "history uses the documented V3 days/1 path");
+  Check(std::string(kUnverifiedCalendarId) == "UNVERIFIED_OBSERVED",
+        "calendar disposition is explicitly unverified");
+  DatasetExpectations unverified;
+  Check(!unverified.calendar_verified,
+        "dataset expectations default the calendar to unverified");
+
+  HistorySyncOutcome complete;
+  complete.credentials_available = true;
+  complete.sessions_present = true;
+  complete.publication_ok = true;
+  complete.calendar_verified = true;
+  complete.expected = 3;
+  complete.fetched = 3;
+  std::string reason = "stale";
+  Check(ResolveHistorySyncStatus(complete, &reason) ==
+                HistorySyncStatus::kComplete &&
+            reason.empty(),
+        "fully fetched verified calendar is complete");
+  HistorySyncOutcome unverified_calendar = complete;
+  unverified_calendar.calendar_verified = false;
+  Check(ResolveHistorySyncStatus(unverified_calendar, &reason) ==
+                HistorySyncStatus::kPartial &&
+            reason.find("UNVERIFIED") != std::string::npos,
+        "unverified calendar caps success at partial with a reason");
+  HistorySyncOutcome partial = unverified_calendar;
+  partial.fetched = 2;
+  Check(
+      ResolveHistorySyncStatus(partial, &reason) == HistorySyncStatus::kPartial,
+      "partial fetch is partial");
+  HistorySyncOutcome failed = partial;
+  failed.publication_ok = false;
+  Check(ResolveHistorySyncStatus(failed, &reason) == HistorySyncStatus::kFailed,
+        "publication failure is failed");
+  HistorySyncOutcome no_sessions = complete;
+  no_sessions.sessions_present = false;
+  Check(ResolveHistorySyncStatus(no_sessions, &reason) ==
+            HistorySyncStatus::kFailed,
+        "missing sessions is failed");
+  HistorySyncOutcome blocked;
+  Check(
+      ResolveHistorySyncStatus(blocked, &reason) == HistorySyncStatus::kBlocked,
+      "missing credential is blocked");
+  Check(std::string(HistorySyncStatusName(HistorySyncStatus::kPartial)) ==
+            "PARTIAL",
+        "history status names are stable");
+  Check(HistorySyncExitCode(HistorySyncStatus::kComplete) == 0,
+        "complete sync exits zero");
+  Check(HistorySyncExitCode(HistorySyncStatus::kPartial) == 3,
+        "partial sync exits three, never zero");
+  Check(HistorySyncExitCode(HistorySyncStatus::kBlocked) == 2 &&
+            HistorySyncExitCode(HistorySyncStatus::kFailed) == 2,
+        "blocked and failed sync exit two");
+
+  Config census_config = TestConfig();
+  census_config.keychain_prefix =
+      "QUANT_ABSENT_" + std::to_string(NowMs()) + "_";
+  census_config.report_dir = TempPath("census_reports");
+  std::filesystem::remove_all(census_config.report_dir);
+  MarketDataService service(census_config, nullptr);
+  std::string sync_error;
+  const HistorySyncResult blocked_sync = service.SyncHistory({}, &sync_error);
+  Check(blocked_sync.status == HistorySyncStatus::kBlocked,
+        "history sync blocks without an analytics credential");
+  std::ifstream census_input(census_config.report_dir +
+                             "/universe-census.json");
+  const std::string census_json((std::istreambuf_iterator<char>(census_input)),
+                                std::istreambuf_iterator<char>());
+  Json parsed_census;
+  Check(Json::Parse(census_json, &parsed_census, &sync_error),
+        "census report is parseable canonical JSON");
+  if (parsed_census.type() == Json::Type::kObject) {
+    const Json* status = parsed_census.Find("status");
+    const Json* verified = parsed_census.Find("calendar_verified");
+    const Json* received = parsed_census.Find("records_received");
+    const Json* reconciles = parsed_census.Find("reconciles");
+    const Json* calendar = parsed_census.Find("calendar_id");
+    Check(status != nullptr && status->as_string() == "BLOCKED" &&
+              verified != nullptr && !verified->as_bool(true) &&
+              received != nullptr && received->as_int(-1) == 0 &&
+              reconciles != nullptr && reconciles->as_bool(false) &&
+              calendar != nullptr &&
+              calendar->as_string() == kUnverifiedCalendarId,
+          "census report records status and calendar disposition");
+    Check(parsed_census.Find("digest") == nullptr &&
+              parsed_census.Find("snapshot_id") == nullptr,
+          "census report carries no volatile digests or snapshot IDs");
+  }
+  UniverseCensus supplied;
+  supplied.records_received = 9;
+  supplied.records_parsed = 7;
+  supplied.records_supported = 4;
+  supplied.records_out_of_scope = 3;
+  supplied.records_unmapped = 2;
+  const HistorySyncResult raw_sync =
+      service.SyncHistory({}, &sync_error, &supplied);
+  Check(raw_sync.census.records_received == 9 &&
+            raw_sync.census.records_supported == 4 &&
+            raw_sync.census.records_out_of_scope == 3 &&
+            raw_sync.census.reconciles(),
+        "sync result carries the raw-provider census, not a filtered view");
+  std::ifstream raw_census_input(census_config.report_dir +
+                                 "/universe-census.json");
+  const std::string raw_census_json(
+      (std::istreambuf_iterator<char>(raw_census_input)),
+      std::istreambuf_iterator<char>());
+  Json persisted;
+  const bool persisted_ok =
+      Json::Parse(raw_census_json, &persisted, &sync_error);
+  const Json* persisted_received = persisted.Find("records_received");
+  const Json* persisted_scope = persisted.Find("records_out_of_scope");
+  Check(persisted_ok && persisted_received != nullptr &&
+            persisted_scope != nullptr && persisted_received->as_int(-1) == 9 &&
+            persisted_scope->as_int(-1) == 3,
+        "persisted report reflects the raw census passed to sync");
+
+  Json::Object item;
+  item["last_price"] = Json::Number(100.0);
+  const Quote quote = NormalizeUpstoxQuote(
+      Json::ObjectValue(item), "TEST", "NSE_EQ|INE002A01018");
+  Check(quote.permanent_id ==
+            ProvisionalPermanentId("TEST", "NSE_EQ|INE002A01018"),
+        "quote carries the shared provisional identity");
+  Check(quote.venue == "NSE" && quote.listing_id == "NSE-EQ",
+        "quote venue and listing come from the provider key");
+  Instrument signal_instrument;
+  signal_instrument.symbol = "TEST";
+  signal_instrument.provider_key = "NSE_EQ|INE002A01018";
+  signal_instrument.canonical_instrument_id = kFixtureCanonicalId;
+  Check(quote.permanent_id ==
+            ProvisionalPermanentId(signal_instrument.symbol,
+                                   signal_instrument.provider_key),
+        "signal and quote identity use the compatibility alias helper");
+  const std::vector<Instrument> master{signal_instrument};
+  const Instrument* resolved =
+      ResolveQuoteInstrument(master, "", "NSE_EQ|INE002A01018");
+  Check(resolved != nullptr &&
+            resolved->canonical_instrument_id == kFixtureCanonicalId,
+        "provider key resolves to its instrument master record");
+  const Quote attributed = NormalizeUpstoxQuote(
+      Json::ObjectValue(item), "TEST", "NSE_EQ|INE002A01018", resolved);
+  Check(attributed.canonical_instrument_id == kFixtureCanonicalId,
+        "quote copies the canonical ID from the matched instrument");
+  Instrument unidentified = signal_instrument;
+  unidentified.canonical_instrument_id.clear();
+  const Quote unknown = NormalizeUpstoxQuote(
+      Json::ObjectValue(item), "TEST", "NSE_EQ|INE002A01018", &unidentified);
+  Check(unknown.canonical_instrument_id.empty(),
+        "an unattributed instrument never yields a canonical ID");
+}
+
+void TestCanonicalIdentityContract() {
+  // Golden literal produced by python.instrument_master.derive_canonical_id.
+  Check(CanonicalInstrumentId("NSE", "NSE_EQ", "INE002A01018", "EQ") ==
+            kFixtureCanonicalId,
+        "C++ W1 derivation matches the Python golden literal");
+  Check(CanonicalInstrumentId("BSE", "NSE_EQ", "INE002A01018", "EQ").empty(),
+        "non-NSE exchange stays unknown");
+  Check(CanonicalInstrumentId("NSE", "NSE_FO", "INE002A01018", "EQ").empty(),
+        "non-cash segment stays unknown and is not re-used");
+  Check(CanonicalInstrumentId("NSE", "NSE_EQ", "", "EQ").empty(),
+        "missing ISIN fails closed");
+  Check(CanonicalInstrumentId("NSE", "NSE_EQ", "INE002A01018", "").empty(),
+        "missing trading series fails closed");
+
+  // Runtime chain: master record -> matched quote -> signal -> risk engine.
+  Instrument instrument;
+  instrument.symbol = "TEST";
+  instrument.exchange = "NSE";
+  instrument.isin = "INE002A01018";
+  instrument.provider_key = "NSE_EQ|INE002A01018";
+  instrument.canonical_instrument_id =
+      CanonicalInstrumentId("NSE", "NSE_EQ", "INE002A01018", "EQ");
+  Check(instrument.canonical_instrument_id == kFixtureCanonicalId,
+        "instrument master carries the W1 identity");
+  const int64_t now = NowMs();
+  Json::Object item;
+  item["last_price"] = Json::Number(100.0);
+  item["volume"] = Json::UInteger(1000);
+  item["timestamp"] = Json::UInteger(static_cast<uint64_t>(now));
+  item["last_trade_time"] = Json::UInteger(static_cast<uint64_t>(now));
+  Json::Object buy;
+  buy["price"] = Json::Number(99.9);
+  buy["quantity"] = Json::Integer(1000);
+  Json::Object sell;
+  sell["price"] = Json::Number(100.1);
+  sell["quantity"] = Json::Integer(1000);
+  Json::Object depth;
+  depth["buy"] = Json::Array({Json::ObjectValue(buy)});
+  depth["sell"] = Json::Array({Json::ObjectValue(sell)});
+  item["depth"] = Json::ObjectValue(depth);
+  const Quote quote = NormalizeUpstoxQuote(Json::ObjectValue(item),
+                                           instrument.symbol,
+                                           instrument.provider_key,
+                                           &instrument);
+  Check(quote.canonical_instrument_id == kFixtureCanonicalId &&
+            quote.volume_validity == VolumeValidity::kValid,
+        "matched quote carries canonical identity and verified volume");
+  Signal signal;
+  signal.symbol = instrument.symbol;
+  signal.canonical_instrument_id = instrument.canonical_instrument_id;
+  signal.permanent_id =
+      ProvisionalPermanentId(instrument.symbol, instrument.provider_key);
+  signal.venue = quote.venue;
+  signal.listing_id = quote.listing_id;
+  signal.tradable = true;
+  Config config = TestConfig();
+  config.max_participation_fraction = 1.0;
+  config.max_open_positions = 100;
+  Portfolio deep(Money::FromRupees(100000.0));
+  RiskEngine risk(config);
+  Check(risk.Evaluate(signal, quote, deep, now).approved,
+        "runtime report identity chain is approved");
+
+  Quote no_id = quote;
+  no_id.canonical_instrument_id.clear();
+  const RiskDecision unknown_quote = risk.Evaluate(signal, no_id, deep, now);
+  Check(!unknown_quote.approved &&
+            unknown_quote.reason.find("canonical") != std::string::npos,
+        "empty quote canonical ID is rejected");
+  Signal no_signal_id = signal;
+  no_signal_id.canonical_instrument_id.clear();
+  const RiskDecision unknown_signal =
+      risk.Evaluate(no_signal_id, quote, deep, now);
+  Check(!unknown_signal.approved &&
+            unknown_signal.reason.find("canonical") != std::string::npos,
+        "empty signal canonical ID is rejected");
+  Quote wrong_id = quote;
+  wrong_id.canonical_instrument_id = "NSE-CASH-OTHER";
+  const RiskDecision mismatched = risk.Evaluate(signal, wrong_id, deep, now);
+  Check(!mismatched.approved &&
+            mismatched.reason.find("canonical") != std::string::npos,
+        "mismatched canonical ID is rejected");
+
+  std::string error;
+  Journal auth_journal;
+  const std::string path = TempPath("canonical_auth.jnl");
+  std::remove(path.c_str());
+  Check(auth_journal.Open(path, &error), "canonical auth journal opens");
+  auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
+  PaperBroker broker(TestConfig(), &auth_journal, portfolio);
+  PaperOrder* order = TestIntent(
+      broker, "TEST", OrderSide::kBuy, 1, Money::FromRupees(100.0), &error);
+  Check(order != nullptr, "canonical auth order created");
+  const RiskAuthorization authorization = ApprovedAuthorization(*order);
+  Check(authorization.valid() &&
+            authorization.canonical_instrument_id() == kFixtureCanonicalId,
+        "authorization binds the canonical ID");
+  Quote snapshot = MarketQuoteFor(*order);
+  Check(authorization.VerifyMarketDataSnapshot(snapshot, &error),
+        "authorized snapshot verifies with the canonical ID");
+  snapshot.canonical_instrument_id.clear();
+  Check(!authorization.VerifyMarketDataSnapshot(snapshot, &error),
+        "snapshot with unknown canonical ID cannot satisfy authorization");
+  auth_journal.Close();
 }
 
 void TestPaperPartialAndReplay() {
@@ -3344,8 +4007,8 @@ void TestPaperPartialAndReplay() {
   config.max_participation_fraction = 0.5;
   PaperBroker broker(config, &journal, portfolio);
 
-  PaperOrder* order = broker.CreateIntent(
-      "AAA", OrderSide::kBuy, 4, Money::FromRupees(200.0), &error);
+  PaperOrder* order = TestIntent(
+      broker, "AAA", OrderSide::kBuy, 4, Money::FromRupees(200.0), &error);
   Check(order != nullptr, "partial-fill order created");
   Check(broker.RiskApprove(order->id,
                            ApprovedAuthorization(*order),
@@ -3434,8 +4097,8 @@ void TestPaperExecution() {
   config.max_participation_fraction = 0.5;
   PaperBroker broker(config, &journal, portfolio);
 
-  PaperOrder* intent = broker.CreateIntent(
-      "AAA", OrderSide::kBuy, 4, Money::FromRupees(100.0), &error);
+  PaperOrder* intent = TestIntent(
+      broker, "AAA", OrderSide::kBuy, 4, Money::FromRupees(100.0), &error);
   Check(intent != nullptr, "paper intent created");
   Check(intent->state == PaperOrderState::kIntent, "intent starts at INTENT");
   Check(broker.Submit(intent->id, &error) == false,
@@ -3493,8 +4156,8 @@ void TestPaperExecution() {
         "filled order cannot return to an earlier state");
   Check(!broker.Cancel(intent->id, &error), "filled order cannot be cancelled");
 
-  PaperOrder* rejected = broker.CreateIntent(
-      "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
+  PaperOrder* rejected = TestIntent(
+      broker, "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
   Check(rejected != nullptr, "second intent created");
   Check(broker.Reject(rejected->id, "test rejection", &error),
         "order rejected");
@@ -3503,8 +4166,8 @@ void TestPaperExecution() {
   Check(broker.Submit(rejected->id, &error) == false,
         "rejected order is terminal");
 
-  PaperOrder* cancelled = broker.CreateIntent(
-      "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
+  PaperOrder* cancelled = TestIntent(
+      broker, "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
   Check(broker.RiskApprove(cancelled->id,
                            ApprovedAuthorization(*cancelled),
                            MarketQuoteFor(*cancelled),
@@ -3517,8 +4180,8 @@ void TestPaperExecution() {
   Check(cancelled->state == PaperOrderState::kCancelled,
         "cancelled state recorded");
 
-  PaperOrder* ambiguous = broker.CreateIntent(
-      "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
+  PaperOrder* ambiguous = TestIntent(
+      broker, "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
   Check(broker.RiskApprove(ambiguous->id,
                            ApprovedAuthorization(*ambiguous),
                            MarketQuoteFor(*ambiguous),
@@ -3531,8 +4194,8 @@ void TestPaperExecution() {
         "ambiguous outcome recorded");
   Check(!broker.Reconcile(ambiguous->id, &error),
         "ambiguous order cannot be auto-reconciled");
-  PaperOrder* expiring = broker.CreateIntent(
-      "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
+  PaperOrder* expiring = TestIntent(
+      broker, "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
   Check(broker.RiskApprove(expiring->id,
                            ApprovedAuthorization(*expiring),
                            MarketQuoteFor(*expiring),
@@ -3769,12 +4432,19 @@ void TestRiskPersistence() {
   RiskEngine engine(config, shared, &decision_journal);
   Signal signal;
   signal.permanent_id = "INSTRUMENT-TEST";
+  signal.canonical_instrument_id = kFixtureCanonicalId;
   signal.symbol = "AAA";
+  signal.venue = kFixtureVenue;
+  signal.listing_id = kFixtureListingId;
   signal.tradable = false;
   signal.rejection_reason = "test";
   Quote quote;
   quote.symbol = "AAA";
   quote.permanent_id = "INSTRUMENT-TEST";
+  quote.canonical_instrument_id = kFixtureCanonicalId;
+  quote.venue = kFixtureVenue;
+  quote.listing_id = kFixtureListingId;
+  quote.source = Provider::kUpstox;
   quote.last = 100.0;
   quote.bid = 99.9;
   quote.ask = 100.1;
@@ -4109,6 +4779,10 @@ int main() {
   TestPaperPartialAndReplay();
   TestMarketDataPipeline();
   TestWallClockJournalReplay();
+  TestMarketDataSourceAdmissibility();
+  TestCanonicalIdentityContract();
+  TestRawUniverseCensus();
+  TestFullUniverseHistory();
   std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
   return g_failures == 0 ? 0 : 1;
 }

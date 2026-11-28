@@ -45,6 +45,24 @@ std::string StripComment(const std::string& line) {
   return pos == std::string::npos ? line : line.substr(0, pos);
 }
 
+// Production market data must name a concrete data provider. Synthetic
+// fixtures and unattributed observations fail closed here. Provider
+// attribution is not provenance verification; each provider feed still needs
+// its provenance checked by the ingestion and qualification gates.
+const char* InadmissibleSourceReason(Provider source) {
+  switch (source) {
+    case Provider::kFyers:
+    case Provider::kUpstox:
+    case Provider::kZerodha:
+      return nullptr;
+    case Provider::kSynthetic:
+      return "synthetic market data source is not admissible";
+    case Provider::kUnknown:
+      return "market data source is unknown";
+  }
+  return "market data source is not an allowed provider";
+}
+
 bool ParseBool(std::string_view text, bool* out) {
   if (text == "true") {
     *out = true;
@@ -475,7 +493,6 @@ ConfigResult LoadConfig(const std::string& path) {
       ParseArray(it->second, &out);
     return out;
   };
-  c.seed_symbols = find_array(uni + "SEED_SYMBOLS");
   c.index_symbols = find_array(uni + "INDEX_SYMBOLS");
 
   c.kdbx.enabled = BoolOr(values, kdb + "ENABLED", true);
@@ -518,11 +535,11 @@ std::vector<std::string> ValidateConfig(const Config& config) {
   }
   if (config.history_days == 0 || config.universe_limit == 0 ||
       config.shortlist_size == 0) {
-    errors.push_back("history, universe and shortlist sizes must be positive");
+    errors.push_back(
+        "history, display cap and shortlist sizes must be positive");
   }
-  if (config.shortlist_size > config.universe_limit) {
-    errors.push_back("SHORTLIST_SIZE cannot exceed UNIVERSE_LIMIT");
-  }
+  // UNIVERSE_LIMIT is a display cap; SHORTLIST_SIZE constrains strategy output
+  // independently and no longer depends on the display cap.
   if (!std::isfinite(config.max_spread_bps) || config.max_spread_bps < 0.0) {
     errors.push_back("MAX_SPREAD_BPS must be finite and non-negative");
   }
@@ -1165,6 +1182,11 @@ bool MarketDataPipeline::IngestQuote(const Quote& quote, std::string* error) {
       *error = "market-data journal unavailable";
     return false;
   }
+  if (quote.canonical_instrument_id.empty()) {
+    if (error)
+      *error = "canonical quote requires a canonical instrument id";
+    return false;
+  }
   if (quote.symbol.empty() || quote.provider_key.empty() ||
       !(quote.last > 0.0) || !(quote.bid > 0.0) || !(quote.ask >= quote.bid) ||
       quote.ask_qty <= 0 || quote.bid_qty <= 0 || !std::isfinite(quote.last) ||
@@ -1177,8 +1199,16 @@ bool MarketDataPipeline::IngestQuote(const Quote& quote, std::string* error) {
       *error = "canonical quote failed validation";
     return false;
   }
+  const char* source_error = InadmissibleSourceReason(quote.source);
+  if (source_error != nullptr) {
+    if (error)
+      *error = source_error;
+    return false;
+  }
   Json::Object payload;
   payload["symbol"] = Json::String(quote.symbol);
+  payload["canonical_instrument_id"] =
+      Json::String(quote.canonical_instrument_id);
   payload["provider_key"] = Json::String(quote.provider_key);
   payload["source"] = Json::Number(static_cast<int>(quote.source));
   payload["last"] = Json::Number(quote.last);
@@ -1204,10 +1234,16 @@ bool MarketDataPipeline::IngestQuote(const Quote& quote, std::string* error) {
 
 bool MarketDataPipeline::IngestBar(const Candle& candle,
                                    const std::string& symbol,
+                                   const std::string& canonical_instrument_id,
                                    std::string* error) {
   if (journal_ == nullptr || !journal_->healthy()) {
     if (error)
       *error = "market-data journal unavailable";
+    return false;
+  }
+  if (canonical_instrument_id.empty()) {
+    if (error)
+      *error = "canonical bar requires a canonical instrument id";
     return false;
   }
   if (!ValidCanonicalBar(candle, symbol)) {
@@ -1217,6 +1253,7 @@ bool MarketDataPipeline::IngestBar(const Candle& candle,
   }
   Json::Object payload;
   payload["symbol"] = Json::String(symbol);
+  payload["canonical_instrument_id"] = Json::String(canonical_instrument_id);
   payload["date"] = Json::String(candle.date);
   payload["open"] = Json::Number(candle.open);
   payload["high"] = Json::Number(candle.high);
@@ -1262,13 +1299,33 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
       result.detail = "undecodable canonical event";
       return result;
     }
+    const Json* canonical = payload.Find("canonical_instrument_id");
+    if (canonical == nullptr || canonical->type() != Json::Type::kString ||
+        canonical->as_string().empty()) {
+      result.status = PipelineStatus::kFailed;
+      result.detail = "canonical event lacks a canonical instrument id";
+      if (error)
+        *error = result.detail;
+      return result;
+    }
+    const std::string canonical_id = canonical->as_string();
     bool ok = false;
     if (event.type == EventType::kQuote) {
       Quote quote;
+      quote.canonical_instrument_id = canonical_id;
       const Json* symbol = payload.Find("symbol");
       const Json* key = payload.Find("provider_key");
       quote.symbol = symbol == nullptr ? "" : symbol->as_string();
       quote.provider_key = key == nullptr ? "" : key->as_string();
+      const Json* source = payload.Find("source");
+      const int64_t unknown_ordinal = static_cast<int64_t>(Provider::kUnknown);
+      const int64_t source_ordinal =
+          source == nullptr ? unknown_ordinal : source->as_int(unknown_ordinal);
+      quote.source =
+          source_ordinal >= static_cast<int64_t>(Provider::kFyers) &&
+                  source_ordinal <= static_cast<int64_t>(Provider::kUnknown)
+              ? static_cast<Provider>(source_ordinal)
+              : Provider::kUnknown;
       auto number = [&payload](const char* field) {
         const Json* value = payload.Find(field);
         return value == nullptr ? 0.0 : value->as_double(0.0);
@@ -1312,8 +1369,10 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
       candle.close = number("close");
       candle.volume = number("volume");
       const Json* symbol = payload.Find("symbol");
-      ok = publisher->PublishBar(
-          candle, symbol == nullptr ? "" : symbol->as_string(), error);
+      ok = publisher->PublishBar(candle,
+                                 symbol == nullptr ? "" : symbol->as_string(),
+                                 canonical_id,
+                                 error);
     }
     if (!ok) {
       result.status = PipelineStatus::kFailed;
@@ -3636,6 +3695,16 @@ RiskDecision RiskEngine::Evaluate(const Signal& signal,
       signal.listing_id.empty() || quote.listing_id.empty() ||
       signal.listing_id != quote.listing_id)
     return reject("signal and quote identity do not match");
+  // Primary identity: provider symbols, keys and permanent_id are only
+  // compatibility aliases. A decision cannot be made for an unknown or
+  // mismatched W1 canonical instrument ID.
+  if (signal.canonical_instrument_id.empty() ||
+      quote.canonical_instrument_id.empty() ||
+      signal.canonical_instrument_id != quote.canonical_instrument_id)
+    return reject("canonical instrument identity unknown or does not match");
+  const char* source_error = InadmissibleSourceReason(quote.source);
+  if (source_error != nullptr)
+    return reject(source_error);
   const std::string session = UtcSessionDate(now_ms);
   const Money equity = portfolio.equity();
   if (!equity.valid()) {
@@ -3776,6 +3845,7 @@ std::string RiskAuthorization::ComputeSignature() const {
   add(order_id_);
   add(account_id_);
   add(instrument_id_);
+  add(canonical_instrument_id_);
   add(venue_);
   add(listing_id_);
   add(std::to_string(static_cast<int>(market_data_source_)));
@@ -3831,7 +3901,14 @@ bool RiskAuthorization::VerifyMarketDataSnapshot(const Quote& quote,
   };
   if (!valid_)
     return fail("risk authorization is not valid");
+  const char* source_error = InadmissibleSourceReason(quote.source);
+  if (source_error != nullptr)
+    return fail(source_error);
+  source_error = InadmissibleSourceReason(market_data_source_);
+  if (source_error != nullptr)
+    return fail(source_error);
   if (quote.symbol != symbol_ || quote.permanent_id != instrument_id_ ||
+      quote.canonical_instrument_id != canonical_instrument_id_ ||
       quote.venue != venue_ || quote.listing_id != listing_id_ ||
       quote.source != market_data_source_ ||
       quote.sequence != market_data_version_)
@@ -3872,8 +3949,11 @@ RiskAuthorization RiskEngine::Authorize(const Signal& signal,
       signal.permanent_id.empty() || quote.permanent_id.empty() ||
       order.instrument_key.empty() ||
       signal.permanent_id != quote.permanent_id ||
-      signal.permanent_id != order.instrument_key || signal.venue.empty() ||
-      quote.venue.empty() || order.venue.empty() ||
+      signal.permanent_id != order.instrument_key ||
+      signal.canonical_instrument_id.empty() ||
+      quote.canonical_instrument_id.empty() ||
+      signal.canonical_instrument_id != quote.canonical_instrument_id ||
+      signal.venue.empty() || quote.venue.empty() || order.venue.empty() ||
       signal.venue != quote.venue || signal.venue != order.venue ||
       signal.listing_id.empty() || quote.listing_id.empty() ||
       order.listing_id.empty() || signal.listing_id != quote.listing_id ||
@@ -3887,6 +3967,7 @@ RiskAuthorization RiskEngine::Authorize(const Signal& signal,
   auth.order_id_ = order.id;
   auth.account_id_ = config_.account_id;
   auth.instrument_id_ = order.instrument_key;
+  auth.canonical_instrument_id_ = signal.canonical_instrument_id;
   auth.venue_ = order.venue;
   auth.listing_id_ = order.listing_id;
   auth.market_data_source_ = quote.source;

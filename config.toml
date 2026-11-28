@@ -26,7 +26,7 @@ HISTORY_DIR = "data/cache/history"
 HISTORY_RAW_DIR = "data/cache/raw"
 REPORT_DIR = "data/reports"
 HISTORY_DAYS = 260
-UNIVERSE_LIMIT = 60
+UNIVERSE_LIMIT = 60 # risk/report display cap; never truncates acquisition
 SHORTLIST_SIZE = 8
 STALE_QUOTE_SECONDS = 300
 HTTP_TIMEOUT_SECONDS = 30
@@ -43,22 +43,8 @@ SLIPPAGE_BPS = 10
 QUEUE_CAPACITY = 4096
 
 [universe]
-# Seed symbols are a research starting set, not a permanent mandate.
-# The eligible
-# universe itself is generated dynamically from theUpstox BOD instrument file.
-SEED_SYMBOLS = [
-  "RELIANCE","TCS","HDFCBANK","ICICIBANK","INFY","HINDUNILVR","ITC","SBIN",
-  "BHARTIARTL","KOTAKBANK","LT","AXISBANK","ASIANPAINT","MARUTI","SUNPHARMA",
-  "TITAN","ULTRACEMCO","BAJFINANCE","NESTLEIND","WIPRO","ONGC","M&M","NTPC",
-  "TATAMOTORS","POWERGRID","TECHM","HCLTECH","INDUSINDBK","ADANIPORTS",
-  "SBILIFE","BAJAJFINSV","TATASTEEL","JSWSTEEL","GRASIM","CIPLA","COALINDIA",
-  "DRREDDY","HINDALCO","BRITANNIA","DIVISLAB","EICHERMOT","APOLLOHOSP",
-  "TATACONSUM","BPCL","SHREECEM","UPL","HEROMOTOCO","VEDL","INDIANBANK",
-  "PFC","RECLTD","IDEA","JIOFIN","SUZLON","TATA POWER","NHPC","IOCL",
-  "BANKBARODA","CANBK","UNIONBANK","MUTHOOTFIN","PERSISTENT","LKOM",
-  "POLICYBZR","DMART","TRENT","VOLTAS","CROMPTON","ABB","BEL","HAL",
-  "GODREJCP","DABUR","BOSCHLTD","MCDOWELL-N","PIDILITIND","ASIANPaints"
-]
+# Market-data acquisition targets the full eligible universe from the Upstox
+# BOD instrument file. UNIVERSE_LIMIT is a risk/report display cap only.
 INDEX_SYMBOLS = ["NIFTY 50", "NIFTY BANK", "INDIA VIX"]
 
 [kdbx]
