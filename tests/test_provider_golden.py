@@ -81,7 +81,13 @@ def _raw(provider: str, file_name: str) -> bytes:
 def _collect(raw: bytes) -> tuple[list[object], list[str], list[object]]:
     """Replay one raw response through the adapter's pure validator."""
     response = upstox.HttpResponse(200, raw, {})
-    return COLLECT_RECORDS(((BATCH, response),), CONFIG, TIMEZONE)
+    return COLLECT_RECORDS(
+        ((BATCH, response),),
+        CONFIG,
+        TIMEZONE,
+        start=BATCH.start,
+        end=BATCH.end,
+    )
 
 
 def test_dynamic_load_registers_module_before_exec() -> None:

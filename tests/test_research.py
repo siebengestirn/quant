@@ -27,6 +27,25 @@ PRODUCTION_ADMISSION_ERROR = (
     "production admission requires an external verifier service and is not "
     "available in this process"
 )
+experiments = load_test_module(
+    "quant_research_experiments_bypass_test",
+    ROOT / "python" / "research_experiments.py",
+)
+
+
+class _DeceptiveClassification(str):
+    """A str subclass whose declared value disagrees with its content."""
+
+    @property
+    def value(self) -> str:
+        """Declare a synthetic classification while serializing a real one."""
+        return "SYNTHETIC_OR_UNVERIFIED"
+
+
+class _ValueOnlyClassification:
+    """An object that presents a classification-like value attribute."""
+
+    value = "SYNTHETIC_OR_UNVERIFIED"
 
 
 def _authorization(
@@ -1742,6 +1761,224 @@ def test_low_level_registry_writer_is_private(tmp_path):
         getattr(research, missing)
     assert "register_experiment" not in vars(research)
     assert not _registry(tmp_path).exists()
+
+
+def test_private_registry_writer_refuses_real_record(tmp_path):
+    """A direct persistent write cannot admit a REAL_DATA_RESEARCH record."""
+    path = tmp_path / "reg.jsonl"
+    record = {
+        "experiment_classification": "REAL_DATA_RESEARCH",
+        "data_classification": "PROVIDER_API_CAPTURE",
+        "strategy": "x",
+    }
+    with pytest.raises(ValueError) as exc:
+        experiments._append_registry_entry(
+            path, record, authorization=_authorization()
+        )
+    assert str(exc.value) == experiments.PRODUCTION_ADMISSION_ERROR
+    assert str(exc.value) == PRODUCTION_ADMISSION_ERROR
+    assert not path.exists()
+
+
+def test_private_registry_writer_refuses_real_authorization(tmp_path):
+    """A real-source authorization cannot persist any record locally."""
+    path = tmp_path / "reg.jsonl"
+    real_auth = _authorization(
+        provenance.DataClassification.PROVIDER_API_CAPTURE,
+        "pytest-private-real-1",
+    )
+    records = (
+        {
+            "experiment_classification": "REAL_DATA_RESEARCH",
+            "data_classification": "PROVIDER_API_CAPTURE",
+            "strategy": "x",
+        },
+        {
+            "experiment_classification": "SYNTHETIC_OR_UNVERIFIED",
+            "strategy": "x",
+        },
+        {"strategy": "x"},
+    )
+    for record in records:
+        with pytest.raises(ValueError) as exc:
+            experiments._append_registry_entry(
+                path, record, authorization=real_auth
+            )
+        assert str(exc.value) == PRODUCTION_ADMISSION_ERROR
+    assert not path.exists()
+
+
+@pytest.mark.parametrize(
+    "record",
+    (
+        None,
+        ["not-a-mapping"],
+        "not-a-mapping",
+        {"experiment_classification": "UNRECOGNIZED"},
+        {"experiment_classification": None},
+        {"experiment_classification": {"value": "SYNTHETIC_OR_UNVERIFIED"}},
+    ),
+)
+def test_private_registry_writer_refuses_malformed_record(tmp_path, record):
+    """Malformed records are rejected before any file is created."""
+    path = tmp_path / "malformed" / "reg.jsonl"
+    with pytest.raises(ValueError) as exc:
+        experiments._append_registry_entry(
+            path, record, authorization=_authorization()
+        )
+    assert str(exc.value) == PRODUCTION_ADMISSION_ERROR
+    assert not path.exists()
+    assert not path.parent.exists()
+
+
+def test_private_registry_writer_appends_synthetic_record(tmp_path):
+    """An ordinary synthetic record is appended without an upgrade."""
+    path = tmp_path / "reg.jsonl"
+    record = {
+        "strategy": "x",
+        "data_classification": "SIMULATED_MARKET_DATA",
+        "experiment_classification": "SYNTHETIC_OR_UNVERIFIED",
+    }
+    identifier = experiments._append_registry_entry(
+        path, record, authorization=_authorization()
+    )
+    entries = [json.loads(line) for line in path.read_text().splitlines()]
+    assert len(entries) == 1
+    assert entries[0]["id"] == identifier
+    assert entries[0]["experiment_classification"] == (
+        "SYNTHETIC_OR_UNVERIFIED"
+    )
+    assert entries[0]["authorization_classification"] == (
+        "SIMULATED_MARKET_DATA"
+    )
+    assert entries[0]["strategy"] == "x"
+
+
+def test_public_sinks_refuse_real_record(tmp_path):
+    """Every public sink still refuses a REAL_DATA_RESEARCH record."""
+    record = {
+        "experiment_classification": "REAL_DATA_RESEARCH",
+        "data_classification": "PROVIDER_API_CAPTURE",
+        "strategy": "x",
+    }
+    sinks = (
+        research.NullExperimentSink(),
+        research.InMemoryExperimentSink(),
+        research.FileExperimentSink(_registry(tmp_path), _authorization()),
+        research.FileExperimentSink(
+            _registry(tmp_path),
+            _authorization(
+                provenance.DataClassification.PROVIDER_API_CAPTURE,
+                "pytest-public-real-1",
+            ),
+        ),
+    )
+    for sink in sinks:
+        with pytest.raises(ValueError) as exc:
+            sink.append(record)
+        assert str(exc.value) == PRODUCTION_ADMISSION_ERROR
+    assert not _registry(tmp_path).exists()
+
+
+def test_deceptive_str_subclass_classification_is_refused(tmp_path):
+    """A str subclass cannot declare synthetic while persisting real."""
+    record = {
+        "strategy": "x",
+        "experiment_classification": _DeceptiveClassification(
+            "REAL_DATA_RESEARCH"
+        ),
+    }
+    path = _registry(tmp_path)
+    sinks = (
+        research.NullExperimentSink(),
+        research.InMemoryExperimentSink(),
+        research.FileExperimentSink(path, _authorization()),
+    )
+    with pytest.raises(ValueError):
+        research.classification_value(record["experiment_classification"])
+    for sink in sinks:
+        with pytest.raises(ValueError):
+            sink.append(record)
+    with pytest.raises(ValueError) as exc:
+        experiments._append_registry_entry(
+            path, record, authorization=_authorization()
+        )
+    assert str(exc.value) == PRODUCTION_ADMISSION_ERROR
+    with pytest.raises(ValueError):
+        research.experiment_record(
+            "x",
+            None,
+            {"mean_ic": 0.0, "observations": 0},
+            "SIMULATED_MARKET_DATA",
+            record["experiment_classification"],
+        )
+    with pytest.raises(ValueError):
+        research.registration_summary(
+            research.NullExperimentSink(), [record["experiment_classification"]]
+        )
+    assert not path.exists()
+    assert not path.parent.exists()
+
+
+def test_non_exact_classification_values_are_refused(tmp_path):
+    """Only exact strings and str-valued enums are classification inputs."""
+    path = tmp_path / "reg.jsonl"
+    for value in (
+        _ValueOnlyClassification(),
+        None,
+        b"SYNTHETIC_OR_UNVERIFIED",
+        _DeceptiveClassification("SYNTHETIC_OR_UNVERIFIED"),
+    ):
+        with pytest.raises(ValueError):
+            experiments.classification_value(value)
+        record = {"strategy": "x", "experiment_classification": value}
+        with pytest.raises(ValueError):
+            research.NullExperimentSink().append(record)
+        with pytest.raises(ValueError) as exc:
+            experiments._append_registry_entry(
+                path, record, authorization=_authorization()
+            )
+        assert str(exc.value) == PRODUCTION_ADMISSION_ERROR
+    assert not path.exists()
+
+
+def test_exact_str_and_enum_classifications_are_accepted(tmp_path):
+    """Exact strings and str-valued enums remain valid classification data."""
+    enum_classification = provenance.DataClassification.SIMULATED_MARKET_DATA
+    assert research.classification_value("SYNTHETIC_OR_UNVERIFIED") == (
+        "SYNTHETIC_OR_UNVERIFIED"
+    )
+    assert research.classification_value(enum_classification) == (
+        "SIMULATED_MARKET_DATA"
+    )
+    path = tmp_path / "reg.jsonl"
+    record = {
+        "strategy": "x",
+        "experiment_classification": "SYNTHETIC_OR_UNVERIFIED",
+        "data_classification": enum_classification,
+    }
+    identifier = experiments._append_registry_entry(
+        path, record, authorization=_authorization(enum_classification)
+    )
+    entry = json.loads(path.read_text())
+    assert entry["id"] == identifier
+    assert type(entry["experiment_classification"]) is str
+    assert entry["experiment_classification"] == "SYNTHETIC_OR_UNVERIFIED"
+    assert entry["authorization_classification"] == "SIMULATED_MARKET_DATA"
+    built = research.experiment_record(
+        "x",
+        None,
+        {"mean_ic": 0.0, "observations": 0},
+        enum_classification,
+        "SYNTHETIC_OR_UNVERIFIED",
+    )
+    assert type(built["data_classification"]) is str
+    assert built["data_classification"] == "SIMULATED_MARKET_DATA"
+    summary = research.registration_summary(
+        research.NullExperimentSink(),
+        ["SYNTHETIC_OR_UNVERIFIED", enum_classification],
+    )
+    assert summary["classification"] == "SYNTHETIC_OR_UNVERIFIED"
 
 
 def test_external_verifier_bypass_cannot_be_injected(tmp_path):

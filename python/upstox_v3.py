@@ -30,10 +30,14 @@ instrument key ``NSE_EQ|INE585B01010`` selects the route above. ``--unit``
 names the candle unit and ``--interval`` the interval within that unit; they
 are distinct concepts and neither is a query parameter. See ``CLI_HELP``.
 
-Outcome status is explicit: ``PARSED_NOT_RECONCILED`` for a parsed response
-without a verified caller-supplied session calendar, ``PARTIAL`` when expected
-sessions are missing, ``COMPLETE`` when every expected session is accounted
-for, and ``REJECTED`` for any rejection. Weekdays are never inferred.
+Outcome status is explicit and only a verified calendar artifact can produce
+``PARTIAL`` or ``COMPLETE``. A plain list, a callable or a caller assertion is
+not a calendar: such a response is only ``PARSED_NOT_RECONCILED``. ``PARTIAL``
+means verified sessions are missing, ``COMPLETE`` means every verified session
+is accounted for, and ``REJECTED`` means at least one explicit rejection.
+Weekdays are never inferred. A successful HTTP response is not complete
+history: no official NSE calendar artifact is shipped with this adapter, and
+any calendar used for a completeness claim must be independently verified.
 
 Transport hardening (PR #78) is fail-closed and entirely offline: requests
 are limited to two explicit host allowlists (production api.upstox.com and
@@ -81,6 +85,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 reject_duplicate_keys = importlib.import_module(
     "json_support"
 ).reject_duplicate_keys
+# Loaded through the same sibling-module path as json_support: no plain-name
+# import at module import time that would break importlib path loading.
+_verified_calendar = importlib.import_module("verified_calendar")
+VerifiedSessionCalendar = _verified_calendar.VerifiedSessionCalendar
+is_verified_calendar = _verified_calendar.is_verified_calendar
+calendar_disposition = _verified_calendar.calendar_disposition
+VERIFIED_STATUS = _verified_calendar.VERIFIED
+ABSENT_STATUS = _verified_calendar.ABSENT
+# Replay reconstructs a calendar from verified provenance fields; only the
+# verifier module's capability can stamp the reconstructed object.
+VERIFIER_TOKEN = _verified_calendar._stamp_verifier()
 
 # Official V3 hosts: the V3 candle example in the Upstox developer
 # documentation uses https://api.upstox.com/v3; the official Python SDK maps
@@ -179,6 +194,10 @@ _SIZE_REASON_RE = re.compile(r"^response exceeds \d+ bytes$")
 _MISSING = object()
 
 SessionCalendar = Callable[[str, str], Iterable[str]]
+CalendarSource = (
+    Sequence[str] | SessionCalendar | VerifiedSessionCalendar | None
+)
+CalendarEvidence = tuple[tuple[str, ...], bool, list[str]]
 KeyResolver = Callable[[str], str]
 
 
@@ -287,7 +306,7 @@ class FetchConfig:
     max_days_per_request: int = DEFAULT_MAX_DAYS
     exchange_timezone: str = DEFAULT_TIMEZONE
     require_midnight: bool = True
-    expected_sessions: Sequence[str] | SessionCalendar | None = None
+    expected_sessions: CalendarSource = None
     raw_dir: Path | None = None
     max_requests: int = DEFAULT_MAX_REQUESTS
     environment: str = DEFAULT_ENVIRONMENT
@@ -738,11 +757,10 @@ def _validate_config(config: FetchConfig) -> FetchConfig:
         raise ConfigError("invalid require_midnight")
     if config.raw_dir is not None and not isinstance(config.raw_dir, Path):
         raise ConfigError("raw_dir must be a Path")
-    if config.expected_sessions is not None and not callable(
-        config.expected_sessions
-    ):
-        if isinstance(config.expected_sessions, (str, bytes)) or not isinstance(
-            config.expected_sessions, Sequence
+    source = config.expected_sessions
+    if source is not None and not callable(source):
+        if not is_verified_calendar(source) and (
+            isinstance(source, (str, bytes)) or not isinstance(source, Sequence)
         ):
             raise ConfigError("invalid expected_sessions")
     return FetchConfig(
@@ -1120,38 +1138,64 @@ def _parse_row(
 
 
 def _resolve_expected(
-    source: Sequence[str] | SessionCalendar | None,
+    source: CalendarSource,
     start: str,
     end: str,
-) -> tuple[tuple[str, ...], list[str]]:
-    """Resolve and validate the caller's expected session calendar."""
+) -> tuple[tuple[str, ...], bool, list[str]]:
+    """Return (expected dates, calendar_verified, errors).
+
+    Only a ``VerifiedSessionCalendar`` whose verified artifact covers the
+    requested window may set ``calendar_verified=True``. A plain sequence or
+    callable is accepted for missing-date reporting only and is never a
+    completeness claim. Weekdays are never inferred.
+    """
+    if is_verified_calendar(source):
+        low, high = source.market_date_range  # type: ignore[union-attr]
+        if not low <= start <= end <= high:
+            return (), False, ["verified calendar does not cover range"]
+        try:
+            sessions = source.sessions_between(  # type: ignore[union-attr]
+                start, end
+            )
+        except (ValueError, TypeError):
+            return (), False, ["invalid verified calendar"]
+        return sessions, True, []
     if source is None:
-        return (), []
+        return (), False, []
     values = source(start, end) if callable(source) else source
     if isinstance(values, (str, bytes)) or not isinstance(values, Iterable):
-        return (), ["invalid expected sessions"]
+        return (), False, ["invalid expected sessions"]
     errors: list[str] = []
-    sessions: list[str] = []
+    sessions_list: list[str] = []
     for value in values:
         if not _is_date(value) or not start <= value <= end:
             errors.append("invalid expected session")
             continue
-        sessions.append(value)
-    if len(set(sessions)) != len(sessions):
+        sessions_list.append(value)
+    if len(set(sessions_list)) != len(sessions_list):
         errors.append("duplicate expected sessions")
-    return tuple(sorted(set(sessions))), errors
+    return tuple(sorted(set(sessions_list))), False, errors
 
 
 def _collect_records(
     responses: Sequence[tuple[DateRange, HttpResponse]],
     config: FetchConfig,
     tz: ZoneInfo,
+    *,
+    start: str,
+    end: str,
+    verified_sessions: frozenset[str] | None = None,
 ) -> tuple[list[DailyCandle], list[str], list[Rejection]]:
-    """Validate all raw responses and collect explicit rejections."""
+    """Validate all raw responses and collect explicit rejections.
+
+    A candle outside its batch window or the overall request window is never
+    accepted. With a verified calendar in effect, a candle outside the
+    verified session set is also rejected.
+    """
     records: list[DailyCandle] = []
     sessions: list[str] = []
     rejections: list[Rejection] = []
-    for batch_index, (_batch, response) in enumerate(responses):
+    for batch_index, (batch, response) in enumerate(responses):
         failure = _classify_response(response)
         if failure is not None:
             failure_class, detail = failure
@@ -1200,6 +1244,31 @@ def _collect_records(
                 if exc.session is not None:
                     sessions.append(exc.session)
                 continue
+            if not (
+                batch.start <= session <= batch.end and start <= session <= end
+            ):
+                rejections.append(
+                    Rejection(
+                        "out-of-range candle",
+                        batch_index=batch_index,
+                        row_index=index,
+                        detail=session,
+                    )
+                )
+                continue
+            if (
+                verified_sessions is not None
+                and session not in verified_sessions
+            ):
+                rejections.append(
+                    Rejection(
+                        "unexpected session",
+                        batch_index=batch_index,
+                        row_index=index,
+                        detail=session,
+                    )
+                )
+                continue
             sessions.append(session)
             records.append(candle)
     return records, sessions, rejections
@@ -1238,10 +1307,21 @@ def _assemble_outcome(
     end: str,
     config: FetchConfig,
     responses: Sequence[tuple[DateRange, HttpResponse]],
+    evidence: CalendarEvidence | None = None,
 ) -> FetchOutcome:
     """Assemble one deterministic outcome shared by fetch and replay."""
     tz = ZoneInfo(config.exchange_timezone)
-    records, sessions, rejections = _collect_records(responses, config, tz)
+    if evidence is None:
+        evidence = _resolve_expected(config.expected_sessions, start, end)
+    expected, calendar_verified, errors = evidence
+    records, sessions, rejections = _collect_records(
+        responses,
+        config,
+        tz,
+        start=start,
+        end=end,
+        verified_sessions=(frozenset(expected) if calendar_verified else None),
+    )
     counts = Counter(sessions)
     for session in sorted(counts):
         if counts[session] > 1:
@@ -1252,14 +1332,13 @@ def _assemble_outcome(
             key=lambda row: row.session,
         )
     )
-    expected, errors = _resolve_expected(config.expected_sessions, start, end)
     rejections.extend(Rejection(error) for error in errors)
     missing = tuple(sorted(set(expected) - set(sessions)))
     if rejections:
         status = OutcomeStatus.REJECTED.value
-    elif not expected:
-        # No verified calendar: a parsed response is not reconciled. Weekdays
-        # are never inferred to manufacture completion.
+    elif not calendar_verified:
+        # A plain list or callable is not a calendar. No weekday or single
+        # date assertion may ever be promoted to COMPLETE or PARTIAL.
         status = OutcomeStatus.PARSED_NOT_RECONCILED.value
     elif missing:
         status = OutcomeStatus.PARTIAL.value
@@ -1332,6 +1411,47 @@ def _read_object(root_fd: int, name: str) -> bytes:
         os.close(fd)
 
 
+def _calendar_block(source: CalendarSource, expected: tuple[str, ...]) -> dict:
+    """Record calendar provenance, or an explicit ABSENT disposition."""
+    if is_verified_calendar(source):
+        return {
+            "calendar_id": source.calendar_id,  # type: ignore[union-attr]
+            "exchange": source.exchange,  # type: ignore[union-attr]
+            "segment": source.segment,  # type: ignore[union-attr]
+            "source_artifact_digest": (
+                source.source_artifact_digest  # type: ignore[union-attr]
+            ),
+            "capture_manifest_digest": (
+                source.capture_manifest_digest  # type: ignore[union-attr]
+            ),
+            "schema_version": source.schema_version,  # type: ignore[union-attr]
+            "effective_version": (
+                source.effective_version  # type: ignore[union-attr]
+            ),
+            "market_date_range": list(
+                source.market_date_range  # type: ignore[union-attr]
+            ),
+            "timezone": source.timezone,  # type: ignore[union-attr]
+            "sessions": list(source.sessions),  # type: ignore[union-attr]
+            "expected_sessions": list(expected),
+            "verification_status": VERIFIED_STATUS,
+        }
+    return {
+        "calendar_id": None,
+        "exchange": None,
+        "segment": None,
+        "source_artifact_digest": None,
+        "capture_manifest_digest": None,
+        "schema_version": None,
+        "effective_version": None,
+        "market_date_range": None,
+        "timezone": None,
+        "sessions": [],
+        "expected_sessions": list(expected),
+        "verification_status": ABSENT_STATUS,
+    }
+
+
 def _manifest_payload(
     canonical_id: str,
     instrument_key: str,
@@ -1339,13 +1459,10 @@ def _manifest_payload(
     start: str,
     end: str,
     outcome: FetchOutcome,
+    evidence: CalendarEvidence,
 ) -> dict:
     """Build the non-secret manifest used for deterministic replay."""
-    sessions = config.expected_sessions
-    if callable(sessions):
-        stored_sessions: object = "CALLER_SUPPLIED"
-    else:
-        stored_sessions = list(sessions) if sessions is not None else None
+    expected, _verified, _errors = evidence
     return {
         "version": MANIFEST_VERSION,
         "digest_algorithm": DIGEST_ALGORITHM,
@@ -1357,8 +1474,8 @@ def _manifest_payload(
         "max_days_per_request": config.max_days_per_request,
         "exchange_timezone": config.exchange_timezone,
         "require_midnight": config.require_midnight,
-        "expected_sessions": stored_sessions,
-        SESSION_OMISSION_KEY: sessions is None,
+        "calendar": _calendar_block(config.expected_sessions, expected),
+        SESSION_OMISSION_KEY: config.expected_sessions is None,
         "max_requests": config.max_requests,
         "environment": config.environment,
         REDIRECT_POLICY_KEY: True,
@@ -1426,6 +1543,7 @@ def fetch_daily(
             cfg.raw_dir.mkdir(parents=True, exist_ok=True)
             _persist_response(cfg.raw_dir, canonical_id, index, response.body)
         responses.append((batch, response))
+    evidence = _resolve_expected(cfg.expected_sessions, start, end)
     outcome = _assemble_outcome(
         canonical_id=canonical_id,
         instrument_key=key,
@@ -1433,10 +1551,11 @@ def fetch_daily(
         end=end,
         config=cfg,
         responses=responses,
+        evidence=evidence,
     )
     if cfg.raw_dir is not None:
         manifest = _manifest_payload(
-            canonical_id, key, cfg, start, end, outcome
+            canonical_id, key, cfg, start, end, outcome, evidence
         )
         content = (
             json.dumps(manifest, sort_keys=True, indent=2) + "\n"
@@ -1449,23 +1568,82 @@ def fetch_daily(
     return outcome
 
 
+def _replay_calendar(
+    entry: Mapping[str, object],
+    expected_sessions: object,
+    start: str,
+    end: str,
+) -> tuple[CalendarSource, CalendarEvidence]:
+    """Bind replay to the stored calendar block, rejecting replacements."""
+    block = entry.get("calendar")
+    if not isinstance(block, dict):
+        raise ReplayError("invalid calendar block")
+    status = block.get("verification_status")
+    if status == VERIFIED_STATUS:
+        try:
+            stored_range = block["market_date_range"]
+            full_sessions = tuple(block["sessions"])
+            calendar = VerifiedSessionCalendar(
+                calendar_id=block["calendar_id"],
+                exchange=block["exchange"],
+                segment=block["segment"],
+                timezone=block["timezone"],
+                market_date_range=(stored_range[0], stored_range[1]),
+                sessions=full_sessions,
+                source_artifact_digest=block["source_artifact_digest"],
+                capture_manifest_digest=block["capture_manifest_digest"],
+                schema_version=block["schema_version"],
+                effective_version=block["effective_version"],
+                verification_status=VERIFIED_STATUS,
+                verification_token=VERIFIER_TOKEN,
+            )
+        except (KeyError, TypeError, ValueError, IndexError) as exc:
+            raise ReplayError("invalid calendar block") from exc
+        evidence = _resolve_expected(calendar, start, end)
+        if not evidence[1] or tuple(block["expected_sessions"]) != evidence[0]:
+            raise ReplayError("stored calendar does not match replay range")
+        if expected_sessions is not None:
+            if is_verified_calendar(expected_sessions):
+                same = (
+                    expected_sessions.calendar_id == calendar.calendar_id
+                    and expected_sessions.source_artifact_digest
+                    == calendar.source_artifact_digest
+                    and expected_sessions.capture_manifest_digest
+                    == calendar.capture_manifest_digest
+                    and expected_sessions.timezone == calendar.timezone
+                    and expected_sessions.sessions == calendar.sessions
+                )
+            else:
+                caller_dates, _verified, caller_errors = _resolve_expected(
+                    expected_sessions, start, end
+                )
+                same = not caller_errors and caller_dates == evidence[0]
+            if not same:
+                raise ReplayError("calendar mismatch")
+        return calendar, evidence
+    if status == ABSENT_STATUS:
+        if is_verified_calendar(expected_sessions):
+            raise ReplayError("calendar mismatch")
+        evidence = (
+            _resolve_expected(expected_sessions, start, end)
+            if expected_sessions is not None
+            else ((), False, [])
+        )
+        return expected_sessions, evidence
+    raise ReplayError("invalid calendar disposition")
+
+
 def _config_from_manifest(
-    entry: object, raw_dir: Path, expected_sessions: object
-) -> FetchConfig:
+    entry: object,
+    raw_dir: Path,
+    expected_sessions: object,
+    start: str,
+    end: str,
+) -> tuple[FetchConfig, CalendarEvidence]:
     """Reconstruct validation parameters from a verified manifest."""
     if not isinstance(entry, dict):
         raise ReplayError("invalid manifest")
-    stored = entry.get("expected_sessions")
-    if stored == "CALLER_SUPPLIED":
-        if expected_sessions is None:
-            raise ReplayError("expected_sessions is required for this replay")
-        resolved = expected_sessions
-    elif stored is None:
-        # Omission is recorded as evidence; a caller-supplied calendar is
-        # honoured instead of silently disabling gap detection.
-        resolved = expected_sessions
-    else:
-        resolved = tuple(stored) if isinstance(stored, list) else None
+    resolved, evidence = _replay_calendar(entry, expected_sessions, start, end)
     try:
         config = FetchConfig(
             base_url=entry["base_url"],
@@ -1487,14 +1665,14 @@ def _config_from_manifest(
         )
     except (KeyError, TypeError) as exc:
         raise ReplayError("incomplete manifest") from exc
-    return _validate_config(config)
+    return _validate_config(config), evidence
 
 
 def replay_daily(
     raw_dir: Path,
     *,
     canonical_id: str,
-    expected_sessions: Sequence[str] | SessionCalendar | None = None,
+    expected_sessions: CalendarSource = None,
 ) -> FetchOutcome:
     """Replay validated raw responses with digest verification."""
     if not isinstance(raw_dir, Path):
@@ -1519,7 +1697,16 @@ def replay_daily(
             or manifest.get("canonical_id") != canonical_id
         ):
             raise ReplayError("manifest identity mismatch")
-        config = _config_from_manifest(manifest, raw_dir, expected_sessions)
+        try:
+            start = _validate_date(
+                manifest.get("requested_start"), "requested_start"
+            )
+            end = _validate_date(manifest.get("requested_end"), "requested_end")
+        except ConfigError as exc:
+            raise ReplayError("invalid requested dates") from exc
+        config, evidence = _config_from_manifest(
+            manifest, raw_dir, expected_sessions, start, end
+        )
         entries = manifest.get("batches")
         if not isinstance(entries, list):
             raise ReplayError("invalid manifest batches")
@@ -1531,10 +1718,11 @@ def replay_daily(
     return _assemble_outcome(
         canonical_id=canonical_id,
         instrument_key=str(manifest.get("instrument_key", "")),
-        start=str(manifest.get("requested_start", "")),
-        end=str(manifest.get("requested_end", "")),
+        start=start,
+        end=end,
         config=config,
         responses=responses,
+        evidence=evidence,
     )
 
 
