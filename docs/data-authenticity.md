@@ -80,6 +80,26 @@ NOT_ACCEPTED_AS_RESEARCH. Every record is retained in the labelled quarantine
 document written by `scripts/quarantine_experiments.py`; no record is deleted.
 The release bundle stages that labelled document, never the raw registry.
 
+## Research admission boundary
+
+A declared field containing a SHA-256 string is not evidence. Real-data
+research admission requires a `VerifiedArtifact` produced only by a verifier
+that reads the actual captured bytes under the governed trust root and checks
+their digests and byte counts against the capture manifest. A verifier-issued
+capability token and the fixed production trust root are checked at the final
+append-only write path; dataclass construction alone cannot manufacture them.
+
+At admission the dataset digest is recomputed from the data actually being
+analysed. Universe and calendar digests must match separately verified
+artifacts, and a derived dataset inherits the weakest classification of all
+its parents. Synthetic, reference-only and unverified parents cannot be
+promoted. Approval is a separate, independently verifiable record; the default
+approval verifier fails closed.
+
+No production capture trust root is populated in this release. Consequently
+no experiment in this release can obtain `REAL_DATA_RESEARCH` admission, and
+no live provider qualification is claimed.
+
 ## Honest limits
 
 - Provider golden fixtures are SYNTHETIC_TEST_FIXTURE values for parser tests
@@ -87,6 +107,12 @@ The release bundle stages that labelled document, never the raw registry.
 - Instrument masters are digest-pinned OFFICIAL_PUBLIC_REFERENCE_SNAPSHOT
   values; their origin is NOT independently authenticated.
 - The historical price dataset is NOT supplied.
+- Upstox V3 historical route is corrected to `/days/1/` offline; no
+  authenticated V3 capture exists.
+- The FYERS historical adapter is offline only; no authenticated capture
+  exists. It is separate from the live Data Socket.
+- REAL_DATA_RESEARCH admission is fail closed; no production trust root is
+  populated.
 - Live provider evidence is NOT supplied.
 - The research registry is QUARANTINED / NOT_ACCEPTED_AS_RESEARCH.
 - No alpha acceptance is claimed.
