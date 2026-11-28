@@ -15,6 +15,11 @@ Persistent experiment registration is opt-in only: ``analyze`` uses a null
 sink unless a caller supplies a sink explicitly. No live qualification is
 claimed by any registration.
 
+Production REAL_DATA_RESEARCH admission is performed by a separate external
+verifier service. No token, trust root, evidence flag or approval callback in
+this process can qualify data here: analysis emits only SYNTHETIC_OR_UNVERIFIED
+records. NO TRADE.
+
 Usage:
     python3 python/research.py [--data data/cache/history] [--out data/reports]
     python3 python/research.py --self-test
@@ -51,14 +56,14 @@ REFERENCE_ONLY_CLASSES = _provenance.REFERENCE_ONLY_CLASSES
 require_real_source = _provenance.require_real_source
 configuration_digest = _provenance.configuration_digest
 is_sha256_hex = _provenance.is_sha256_hex
-fail_closed_approval = _provenance.fail_closed_approval
 weakest_classification = _provenance.weakest_classification
 CLASSIFICATION_RANK = _provenance.CLASSIFICATION_RANK
+# Offline library types are re-exported for provenance tooling and tests only;
+# they are not an in-process admission path.
 BoundDatasetEvidence = _provenance_research.BoundDatasetEvidence
 VerifiedArtifact = _provenance_research.VerifiedArtifact
 verify_capture_artifact = _provenance_research.verify_capture_artifact
 bind_dataset_evidence = _provenance_research.bind_dataset_evidence
-admission_errors = _provenance_research.admission_errors
 is_production_trust_root = _provenance_research.is_production_trust_root
 PRODUCTION_TRUST_ROOT = _provenance_research.PRODUCTION_TRUST_ROOT
 
@@ -1195,23 +1200,18 @@ def analyze(
     dataset: ValidatedDataset | None = None,
     *,
     experiment_sink: ExperimentSink | None = None,
-    approval_verifier: Callable[[str], bool] = fail_closed_approval,
 ) -> dict:
     """Produce a research report from a validated dataset.
 
-    Registration is opt-in: the default sink performs no I/O. A real
-    classification needs bound, byte-verified evidence, a production trust
-    root and a verifiable approval. ``approval_verifier`` is a test-only
-    injection point and is NOT a production approval path: the default
-    verifier refuses every reference in this release.
+    Registration is opt-in: the default sink performs no I/O. All registered
+    records are labelled SYNTHETIC_OR_UNVERIFIED; production real-data
+    admission belongs to an external verifier service and is unavailable here.
     """
     sink: ExperimentSink = (
         NullExperimentSink() if experiment_sink is None else experiment_sink
     )
     evidence = None if dataset is None else dataset.evidence
     binding = evidence if isinstance(evidence, BoundDatasetEvidence) else None
-    if binding is not None and callable(getattr(sink, "bind_evidence", None)):
-        sink.bind_evidence(binding, approval_verifier)
     registered: list[str] = []
     if dataset is not None and dataset.status in (
         "BLOCKED",
@@ -1343,40 +1343,14 @@ def analyze(
             else "UNVERIFIED"
         )
     )
-    real_ready = (
-        dataset is not None
-        and dataset.status == "COMPLETE"
-        and binding is not None
-        and binding.trust_root_is_production
-        and binding.effective_classification in REAL_SOURCE_CLASSES
-        and canonical_digest(history) == binding.dataset_digest
-        and getattr(sink, "authorization", None) is not None
-    )
-    if real_ready:
-        probe = _experiments.experiment_record(
-            "admission_probe",
-            dataset,
-            {"mean_ic": 0.0, "observations": 0},
-            data_classification,
-            "REAL_DATA_RESEARCH",
-        )
-        real_ready = not admission_errors(
-            record=probe,
-            evidence=binding,
-            authorization=getattr(sink, "authorization", None),
-            approval_verifier=approval_verifier,
-        )
     if (
         binding is None
         and dataset is not None
         and classification_value(dataset.provenance.data_classification)
         in REAL_SOURCE_CLASSES
-        and not real_ready
     ):
         data_classification = "UNVERIFIED"
-    experiment_classification = (
-        "REAL_DATA_RESEARCH" if real_ready else "SYNTHETIC_OR_UNVERIFIED"
-    )
+    experiment_classification = "SYNTHETIC_OR_UNVERIFIED"
 
     for name, score_fn in STRATEGIES.items():
         stats = daily_cross_sectional_ic(usable, score_fn, eligible=eligibility)

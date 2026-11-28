@@ -300,6 +300,8 @@ class ValidatedDataset:
     calendar_digest: str = ""
     code_version: str = ""
     provenance: DatasetProvenance = field(default_factory=DatasetProvenance)
+    # An unsigned offline draft. It never upgrades a classification or grants
+    # production admission in this process.
     evidence: Any = None
 
     @property
@@ -363,8 +365,9 @@ def load_history_validated(
 ) -> ValidatedDataset:
     """Fail-closed dataset contract with mandatory PIT and calendar gates.
 
-    ``evidence`` is optional verified binding evidence; it never upgrades a
-    classification on its own and is checked again at admission time.
+    ``evidence`` is an optional unsigned offline draft. It never upgrades a
+    classification on its own; production admission is external to this
+    process and is not part of dataset loading.
     """
     raw_history, parse_errors, _detail = load_history_with_errors(directory)
     verified_files: dict[str, dict] = {}

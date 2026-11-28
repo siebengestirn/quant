@@ -19,6 +19,14 @@ provenance = load_test_module(
     "quant_data_provenance_for_research",
     ROOT / "python" / "data_provenance.py",
 )
+research_provenance = load_test_module(
+    "quant_research_provenance_for_research",
+    ROOT / "python" / "research_provenance.py",
+)
+PRODUCTION_ADMISSION_ERROR = (
+    "production admission requires an external verifier service and is not "
+    "available in this process"
+)
 
 
 def _authorization(
@@ -1415,14 +1423,16 @@ def _bound_dataset(
 
 
 def _real_record(dataset, evidence, classification="REAL_DATA_RESEARCH"):
-    """Build a real-looking record so admission can be checked directly."""
-    return research.experiment_record(
+    """Build a real-looking mapping for offline admission checks only."""
+    record = research.experiment_record(
         "momentum_5_20_60_120",
         dataset,
         {"mean_ic": 0.0, "observations": 0},
         evidence.effective_classification,
-        classification,
+        "SYNTHETIC_OR_UNVERIFIED",
     )
+    record["experiment_classification"] = classification
+    return record
 
 
 def test_synthetic_history_with_fake_hex_hashes_never_real():
@@ -1494,13 +1504,12 @@ def test_provider_class_without_verified_source_artifact_never_real():
         ROOT,
         dataset,
         experiment_sink=sink,
-        approval_verifier=lambda _reference: True,
     )
     assert all(
         record["experiment_classification"] == "SYNTHETIC_OR_UNVERIFIED"
         for record in sink.records()
     )
-    errors = research.admission_errors(
+    errors = research_provenance.admission_errors(
         record={
             "experiment_classification": "REAL_DATA_RESEARCH",
             "dataset_digest": "a" * 64,
@@ -1513,7 +1522,6 @@ def test_provider_class_without_verified_source_artifact_never_real():
             provenance.DataClassification.PROVIDER_API_CAPTURE,
             "pytest-real-1",
         ),
-        approval_verifier=lambda _reference: True,
     )
     assert any("bound dataset evidence" in error for error in errors)
 
@@ -1534,7 +1542,6 @@ def test_derived_dataset_with_synthetic_parent_never_real(tmp_path):
         ROOT,
         fixture.dataset,
         experiment_sink=sink,
-        approval_verifier=lambda _reference: True,
     )
     assert all(
         record["experiment_classification"] == "SYNTHETIC_OR_UNVERIFIED"
@@ -1556,7 +1563,6 @@ def test_derived_dataset_with_unknown_parent_never_real(tmp_path):
         ROOT,
         fixture.dataset,
         experiment_sink=sink,
-        approval_verifier=lambda _reference: True,
     )
     assert all(
         record["experiment_classification"] == "SYNTHETIC_OR_UNVERIFIED"
@@ -1583,7 +1589,6 @@ def test_artifact_changed_after_validation_never_real(tmp_path):
         ROOT,
         fixture.dataset,
         experiment_sink=sink,
-        approval_verifier=lambda _reference: True,
     )
     assert all(
         record["experiment_classification"] == "SYNTHETIC_OR_UNVERIFIED"
@@ -1602,7 +1607,6 @@ def test_dataset_changed_after_loading_never_real(tmp_path):
         ROOT,
         fixture.dataset,
         experiment_sink=sink,
-        approval_verifier=lambda _reference: True,
     )
     assert report["experiment_registration"]["classification"] == (
         "SYNTHETIC_OR_UNVERIFIED"
@@ -1637,7 +1641,6 @@ def test_universe_hash_changed_after_binding_never_real(tmp_path):
         ROOT,
         fixture.dataset,
         experiment_sink=sink,
-        approval_verifier=lambda _reference: True,
     )
     assert all(
         record["experiment_classification"] == "SYNTHETIC_OR_UNVERIFIED"
@@ -1666,7 +1669,6 @@ def test_calendar_hash_changed_after_binding_never_real(tmp_path):
         ROOT,
         fixture.dataset,
         experiment_sink=sink,
-        approval_verifier=lambda _reference: True,
     )
     assert all(
         record["experiment_classification"] == "SYNTHETIC_OR_UNVERIFIED"
@@ -1693,7 +1695,6 @@ def test_classification_inconsistent_with_manifest_never_real(tmp_path):
         ROOT,
         fixture.dataset,
         experiment_sink=sink,
-        approval_verifier=lambda _reference: True,
     )
     assert all(
         record["experiment_classification"] == "SYNTHETIC_OR_UNVERIFIED"
@@ -1703,21 +1704,20 @@ def test_classification_inconsistent_with_manifest_never_real(tmp_path):
 
 
 def test_unauthorized_approval_identity_never_real(tmp_path):
-    """11/12: fail-closed approval rejects every authorization identity."""
+    """11/12: no in-process approval capability admits an identity."""
     fixture = _bound_dataset(tmp_path, lineage=_LINEAGE)
-    assert fixture.evidence.verification_status == "VERIFIED"
-    assert fixture.evidence.trust_root_is_production is False
-    errors = research.admission_errors(
+    assert not hasattr(research_provenance, "_VERIFIER_TOKEN")
+    assert not hasattr(fixture.evidence, "verification_tokens")
+    assert research.is_production_trust_root(fixture.trust_root) is False
+    errors = research_provenance.admission_errors(
         record=_real_record(fixture.dataset, fixture.evidence),
         evidence=fixture.evidence,
         authorization=_authorization(
             provenance.DataClassification.PROVIDER_API_CAPTURE,
             "pytest-real-1",
         ),
-        approval_verifier=research.fail_closed_approval,
     )
-    assert any("approval verifier rejected" in error for error in errors)
-    assert any("production trust root" in error for error in errors)
+    assert any("external attestation key is unavailable" in e for e in errors)
     sink = research.InMemoryExperimentSink()
     research.analyze(
         fixture.dataset.history, ROOT, fixture.dataset, experiment_sink=sink
@@ -1744,6 +1744,82 @@ def test_low_level_registry_writer_is_private(tmp_path):
     assert not _registry(tmp_path).exists()
 
 
+def test_external_verifier_bypass_cannot_be_injected(tmp_path):
+    """A readable token, fabricated evidence and permissive verifier fail."""
+    fabricated = research.BoundDatasetEvidence(
+        dataset_digest="a" * 64,
+        universe_digest="b" * 64,
+        calendar_digest="c" * 64,
+        source_artifact_id="forged",
+        source_artifact_digest="d" * 64,
+        parent_artifact_ids=("forged",),
+        parent_classifications=("PROVIDER_API_CAPTURE",),
+        effective_classification="PROVIDER_API_CAPTURE",
+        lineage_digests=tuple(sorted(_LINEAGE.items())),
+        trust_roots=(str(tmp_path / "trust"),) * 3,
+        manifest_digests=("f" * 64,) * 3,
+    )
+    assert not hasattr(research_provenance, "_VERIFIER_TOKEN")
+    assert not hasattr(fabricated, "verification_token")
+    assert not hasattr(fabricated, "trust_root_is_production")
+    auth = _authorization(
+        provenance.DataClassification.PROVIDER_API_CAPTURE,
+        "pytest-forged-1",
+    )
+    with pytest.raises(TypeError):
+        research.FileExperimentSink(
+            _registry(tmp_path),
+            auth,
+            evidence=fabricated,
+            approval_verifier=lambda _: True,
+        )
+    dataset = _synthetic_dataset(
+        evidence=fabricated,
+        dataset_digest="a" * 64,
+        universe_digest="b" * 64,
+        calendar_digest="c" * 64,
+        **_LINEAGE,
+    )
+    with pytest.raises(TypeError):
+        research.analyze(
+            dataset.history,
+            ROOT,
+            dataset,
+            approval_verifier=lambda _: True,
+        )
+    assert not _registry(tmp_path).exists()
+
+    record = {
+        "strategy": "forged",
+        "experiment_classification": "REAL_DATA_RESEARCH",
+        "dataset_digest": "a" * 64,
+        "universe_digest": "b" * 64,
+        "calendar_digest": "c" * 64,
+        "source_artifact_digest": "d" * 64,
+    }
+    sink = research.FileExperimentSink(_registry(tmp_path), _authorization())
+    with pytest.raises(ValueError) as exc:
+        sink.append(record)
+    assert str(exc.value) == PRODUCTION_ADMISSION_ERROR
+    with pytest.raises(ValueError) as memory_exc:
+        research.InMemoryExperimentSink().append(record)
+    assert str(memory_exc.value) == PRODUCTION_ADMISSION_ERROR
+    assert not _registry(tmp_path).exists()
+
+    memory_sink = research.InMemoryExperimentSink()
+    report = research.analyze(
+        dataset.history, ROOT, dataset, experiment_sink=memory_sink
+    )
+    assert len(memory_sink.records()) == 4
+    assert all(
+        item["experiment_classification"] == "SYNTHETIC_OR_UNVERIFIED"
+        for item in memory_sink.records()
+    )
+    assert report["experiment_registration"]["classification"] == (
+        "SYNTHETIC_OR_UNVERIFIED"
+    )
+
+
 def test_temporary_trust_root_verification_is_mechanics_only(tmp_path):
     """Real bytes verify and recompute digests, but cannot grant production."""
     fixture = _bound_dataset(tmp_path, lineage=_LINEAGE)
@@ -1765,7 +1841,6 @@ def test_temporary_trust_root_verification_is_mechanics_only(tmp_path):
         ROOT,
         fixture.dataset,
         experiment_sink=sink,
-        approval_verifier=lambda _reference: True,
     )
     assert report["experiment_registration"]["classification"] == (
         "SYNTHETIC_OR_UNVERIFIED"
@@ -1781,13 +1856,12 @@ def test_temporary_trust_root_verification_is_mechanics_only(tmp_path):
         and all(record[key] == value for key, value in _LINEAGE.items())
         for record in sink.records()
     )
-    errors = research.admission_errors(
+    errors = research_provenance.admission_errors(
         record=_real_record(fixture.dataset, fixture.evidence),
         evidence=fixture.evidence,
         authorization=_authorization(
             provenance.DataClassification.PROVIDER_API_CAPTURE,
             "pytest-real-1",
         ),
-        approval_verifier=lambda _reference: True,
     )
-    assert errors == ["REAL_DATA_RESEARCH requires a production trust root"]
+    assert any("external attestation key is unavailable" in e for e in errors)
