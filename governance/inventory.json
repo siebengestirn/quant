@@ -116,7 +116,14 @@
       "class": "canonical-doc",
       "owner": "Governance",
       "path": "docs/r9-architecture-map.md",
-      "purpose": "PLANNING: declared policy versus actual production call paths with source line references",
+      "purpose": "HISTORICAL PRE-implementation planning map, retained as source-audit evidence and superseded by docs/r9-current-architecture.md",
+      "retention": "historical"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "Governance",
+      "path": "docs/r9-current-architecture.md",
+      "purpose": "AUTHORITATIVE CURRENT R9.0 architecture after PR #101 with PR #103 planned: source authority, seed removal, census, V3 route, canonical ID scope, q schema and open gaps",
       "retention": "current"
     },
     {
@@ -138,6 +145,13 @@
       "owner": "QA",
       "path": "docs/risk-authorization-model.md",
       "purpose": "In-process authorization capability and boundary",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "Governance",
+      "path": "docs/working-standard.md",
+      "purpose": "Permanent working standard recording the user's verbatim quality bar and concrete operating rules for every change",
       "retention": "current"
     },
     {

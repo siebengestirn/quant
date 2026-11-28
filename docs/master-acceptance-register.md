@@ -14,8 +14,9 @@ offline tests, a bitemporal registry and ADR present; W1-D live read-only
 consistency and exchange status PENDING, no full W1 exit. W5 is PARTIAL
 with calendar/PIT modules offline; W6 IMPLEMENTED MODULES; W2/W3 adapters
 IMPLEMENTED OFFLINE / NOT QUALIFIED. W9 NOT QUALIFIED; W13-W15 FUTURE;
-W16/W18 PENDING; W19/W20 PROPOSED. R8.4.2 / PR #66 and the intermediate
-PR #64 work are HISTORICAL, no longer the current product baseline.
+W16/W18 PENDING; W19/W20 PROPOSED; W21 PARTIAL; W22/W23 NOT IMPLEMENTED.
+R8.4.2 / PR #66 and the intermediate PR #64 work are HISTORICAL, no longer
+the current product baseline.
 
 This is the authoritative definition of "complete" for the platform
 programme. A capability is complete only when requirement, implementation,
@@ -227,6 +228,9 @@ accepted.
 | W6 corporate actions | IMPLEMENTED MODULES / NOT ACCEPTED: event ledger and versioned adjustment engine offline; no real action data | Offline tests with provenanced synthetic events | Pending: real action data and adjustment parity | W1; W5; real action data |
 | W12 Durability | Partial | Process/crash evidence only | Pending | W4, fault rig |
 | W16 Independent acceptance | Documented merge controls | Register present; exact-head CI evidence | NOT RECORDED (external) | defined high-risk release gates |
+| W21 Full-universe coverage | PARTIAL: cash-equity identity v1 offline; Python class schemas authored | Source inspection; no per-record disposition ledger or raw byte archive | Pending: class conformance and ledger acceptance | W1, W5; R9-018, R9-019, R9-023 |
+| W22 Full-universe historical platform | NOT IMPLEMENTED: no resumable batch scheduler; requested-window validation absent | Fail-closed unverified-calendar status only | Pending: authoritative calendar and reconciliation evidence | W1, W2, W5; R9-020 |
+| W23 Universal feature framework | NOT IMPLEMENTED as a universal registry: offline q feature contract only | Offline q feature contract; no class-aware production registry | Pending: signed per-class parity matrix | W1, W5, W11; R9-023 |
 
 Every workstream row below inherits these three separate fields. A failed
 upstream workstream blocks every dependent release decision; `Blocked by`
@@ -255,13 +259,16 @@ contains requirement IDs from the same register.
 | W16 | Independent acceptance | PENDING (external, NOT RECORDED) | all relevant gates | Required merge controls: zero GitHub approvals, self-review checklist and exact-head CI. External technical review is optional. Independent acceptance is mandatory only for defined high-risk release gates | No for routine merges; yes for defined high-risk gates |
 | W17 | Live execution authorisation | DISABLED | W7, W10, W12, W16, compliance | Written broker and compliance approval; separate release decision | Yes for any live route |
 | W18 | Independent release assurance and security remediation | PENDING (independent reviewer) | W16 and all defined high-risk release gates | This row is the authoritative W18 definition. Exit evidence: disposition of each security finding by an independent reviewer and recorded external acceptance. Local checks and CI are not acceptance; acceptance NOT RECORDED | Yes for release acceptance |
+| W21 | Full-universe instrument and contract coverage | PARTIAL: W1 cash-equity identity v1 offline; ten Python class schemas authored; production importers and the eight-value C++ enum are not aligned; no per-record disposition ledger or raw byte archive | W1, W5; R9-018, R9-019, R9-023 | Class-aware identity schemas in production, a per-record disposition ledger reconciled to the census, and a raw byte digest bound to the contract | Yes for full-universe data release |
+| W22 | Full-universe historical platform | NOT IMPLEMENTED: no resumable batch scheduler; requested-window validation absent; an unverified calendar fails closed to partial | W1, W2, W5; R9-020 | Resumable full-universe batching, deterministic reconciliation and an authoritative verified calendar | Yes for historical platform |
+| W23 | Universal feature framework | NOT IMPLEMENTED as a universal registry: an offline q feature contract exists; production class-aware definitions are absent | W1, W5, W11; R9-023 | Versioned instrument-class-aware feature registry with C++, Python and q parity | Yes for strategy work |
 
 CI evidence is an automated gate, not a human independent review. Required
 merge controls are zero GitHub approvals, the self-review checklist and
 exact-head CI. External technical review is optional; independent acceptance
 is mandatory only for defined high-risk release gates, not every merge.
 
-## Authoritative gate dashboard (W0–W18)
+## Authoritative gate dashboard (W0–W23)
 
 This is the single authoritative dashboard. Statuses and blocked-by edges
 are derived from the Workstreams table above and from
@@ -291,6 +298,9 @@ of the current final release bundle (external artifact).
 | W16 | NOT RECORDED (external) | all relevant gates |
 | W17 | DISABLED | W7, W10, W12, W16, compliance |
 | W18 | PENDING (independent reviewer) | W16 and all defined high-risk release gates |
+| W21 | PARTIAL: cash-equity identity v1 offline; class schemas in Python only; no disposition ledger | W1, W5; R9-018, R9-019, R9-023 |
+| W22 | NOT IMPLEMENTED: no batch scheduler; unverified calendar fails closed | W1, W2, W5; R9-020 |
+| W23 | NOT IMPLEMENTED as universal registry: offline q feature contract only | W1, W5, W11; R9-023 |
 
 No row above claims full W1 exit, independently accepted status, live
 execution authorisation or `READY FOR TRADE`.

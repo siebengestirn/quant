@@ -208,6 +208,10 @@ int FreeLoopbackPort() {
 }
 
 bool StartIsolatedQ(const Config& config, IsolatedQ* out, std::string* error) {
+  // This instance is strictly isolated: a fresh loopback port, a private
+  // temporary HDB/log/pid namespace and a unique instance id. No normal q
+  // store path is inherited, so self-test and benchmark writes cannot touch
+  // it. Clients additionally verify the instance id before enabling test mode.
   const int port = FreeLoopbackPort();
   if (port < 1) {
     *error = "cannot allocate a loopback port";
@@ -227,6 +231,8 @@ bool StartIsolatedQ(const Config& config, IsolatedQ* out, std::string* error) {
   out->config = config.kdbx;
   out->config.port = port;
   out->config.hdb_dir = out->directory + "/hdb";
+  out->config.log_path = out->directory + "/q-client.log";
+  out->config.pid_path = out->directory + "/q-client.pid";
   out->instance_id =
       "quant-test-" + std::to_string(getpid()) + "-" +
       std::to_string(

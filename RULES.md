@@ -39,3 +39,8 @@ QUANT DEVELOPMENT DIRECTIVE — FULL-UNIVERSE FIRST
 12. No live execution until research, accounting,
     operational risk, independent acceptance and
     compliance gates have passed.
+
+13. The permanent working standard is recorded in
+    `docs/working-standard.md`; apply it to every change.
+    The authoritative current architecture map is
+    `docs/r9-current-architecture.md`.

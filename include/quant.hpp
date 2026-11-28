@@ -463,6 +463,21 @@ struct Quote {
   std::string quality;  // ok | stale | missing_depth | cross_provider_mismatch
 };
 
+// The one admissibility gate shared by every C++ market-data boundary. A
+// provider enum is metadata carried by an observation, NOT proof of its
+// provenance. Trusted ingestion must bind observations to immutable raw
+// payload evidence; this gate alone does not establish source authenticity.
+//
+// isolated_test_admission defaults to false and is the only narrow exception:
+// it admits kSynthetic solely for a SELFTEST-marked quote whose canonical id
+// carries an explicit test prefix. It is NOT a production relaxation; only an
+// isolated q instance in verified test mode may set the private client flag
+// that enables it.
+bool IsolatedTestAdmissibleQuote(const Quote& source);
+bool SourceAdmissible(const Quote& source,
+                      std::string* reason,
+                      bool isolated_test_admission = false);
+
 struct Candle {
   std::string date;  // YYYY-MM-DD, session date IST.
   double open = 0.0;
@@ -1171,6 +1186,7 @@ class MarketDataPipeline {
   bool IngestBar(const Candle& candle,
                  const std::string& symbol,
                  const std::string& canonical_instrument_id,
+                 Provider source,
                  std::string* error);
   PipelineResult Publish(const KdbxCheckpoint& checkpoint,
                          MarketDataPublisher* publisher,
@@ -1651,6 +1667,10 @@ class KdbxClient {
 
  private:
   struct Impl;
+  // Artificial fixtures are only accepted by the isolated q instance after
+  // its test-only mode is enabled with .quant.setTestMode[].
+  bool EnableIsolatedTestMode(std::string* error);
+  bool DisableIsolatedTestMode(std::string* error);
   std::unique_ptr<Impl> impl_;
 };
 

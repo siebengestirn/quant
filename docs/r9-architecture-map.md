@@ -1,5 +1,11 @@
 # R9.0 architecture map — declared policy against production paths
 
+> HISTORICAL PLANNING EVIDENCE — SUPERSEDED as the authoritative current
+> map. This is the PRE-implementation source audit written before the R9.0
+> code changes. Do not read its line coordinates or dispositions as current
+> state. The authoritative current map is `docs/r9-current-architecture.md`;
+> defect dispositions are in `governance/r9-defects-register.csv`.
+
 Status: Quantitative Research and Trading Infrastructure — under
 development; portable research scope; no trading authorization.
 

@@ -103,6 +103,7 @@ Quote GoodQuote(double price = 100.0) {
   quote.exchange_timestamp_ms = now;
   quote.provider_timestamp_ms = now;
   quote.last_trade_timestamp_ms = now;
+  quote.receive_timestamp_ms = now;
   // This helper constructs trusted quote fixtures explicitly.
   quote.volume_validity = VolumeValidity::kValid;
   return quote;
@@ -3182,7 +3183,67 @@ void TestKdbxGate() {
         "kdbx write fails closed when disabled");
   Check(!client.QueryJson("1+1", &output, &error),
         "arbitrary q expressions are not exposed");
+
+  Quote synthetic = GoodQuote();
+  synthetic.source = Provider::kSynthetic;
+  std::string source_error;
+  Check(!client.IngestQuote(synthetic, 2, "synthetic", &source_error) &&
+            source_error.find("synthetic") != std::string::npos &&
+            !client.connected(),
+        "kdbx rejects synthetic source before connecting to q");
+  Quote unknown = GoodQuote();
+  unknown.source = Provider::kUnknown;
+  Check(!client.IngestQuote(unknown, 3, "unknown", &source_error) &&
+            source_error.find("unknown") != std::string::npos &&
+            !client.connected(),
+        "kdbx rejects unknown source before connecting to q");
+  Quote out_of_range = GoodQuote();
+  out_of_range.source = static_cast<Provider>(99);
+  Check(!client.IngestQuote(out_of_range, 4, "out-of-range", &source_error) &&
+            source_error.find("not an allowed provider") != std::string::npos &&
+            !client.connected(),
+        "kdbx rejects out-of-range provider before connecting to q");
+  Quote no_identity = GoodQuote();
+  no_identity.canonical_instrument_id.clear();
+  Check(!client.IngestQuote(no_identity, 5, "no-id", &source_error) &&
+            source_error.find("canonical") != std::string::npos &&
+            !client.connected(),
+        "kdbx rejects missing canonical id before connecting to q");
 }
+
+#ifdef QUANT_HAS_KDBX
+void TestKdbxIsolatedAdmission() {
+  // Compiled regression probe for native KDBX builds. Point QUANT_TEST_Q_PORT
+  // (and optionally QUANT_TEST_Q_HOST) at an isolated q instance whose id
+  // starts with "quant-test-". Without one, report NOT_OBSERVED rather than
+  // claiming a runtime result that portable CI cannot supply.
+  const char* port_text = std::getenv("QUANT_TEST_Q_PORT");
+  if (port_text == nullptr || std::atoi(port_text) <= 0) {
+    std::cout << "KDBX isolated admission probe: NOT_OBSERVED "
+                 "(QUANT_TEST_Q_PORT not set)\n";
+    return;
+  }
+  KdbxConfig config;
+  const char* host_text = std::getenv("QUANT_TEST_Q_HOST");
+  config.host = host_text == nullptr ? "127.0.0.1" : host_text;
+  config.port = std::atoi(port_text);
+  KdbxClient client(config);
+  Quote synthetic = GoodQuote();
+  synthetic.source = Provider::kSynthetic;
+  synthetic.canonical_instrument_id = "NSE-CASH-SELFTEST";
+  synthetic.quality = "SELFTEST";
+  std::string error;
+  Check(!client.IngestQuote(synthetic, 1, "probe-before", &error) &&
+            error.find("synthetic") != std::string::npos,
+        "native kdbx refuses synthetic before isolated test mode");
+  std::string report;
+  Check(client.SelfTest(&report, &error),
+        "isolated self-test enables test mode and ingests synthetic fixtures");
+  Check(!client.IngestQuote(synthetic, 2, "probe-after", &error) &&
+            error.find("synthetic") != std::string::npos,
+        "native kdbx refuses synthetic after self-test resets test mode");
+}
+#endif
 
 void TestCsv() {
   const std::string path = TempPath("candles.csv");
@@ -3274,6 +3335,241 @@ class RecordingPublisher : public MarketDataPublisher {
   bool saw_quote = false;
 };
 
+void TestSourceAdmissibleGate() {
+  std::string reason;
+  const Quote quote = GoodQuote();
+  Check(SourceAdmissible(quote, &reason), "trusted quote is admissible");
+  for (Provider source :
+       {Provider::kFyers, Provider::kUpstox, Provider::kZerodha}) {
+    Quote allowed = quote;
+    allowed.source = source;
+    Check(SourceAdmissible(allowed, &reason), "allowed provider is admissible");
+  }
+  Quote synthetic = quote;
+  synthetic.source = Provider::kSynthetic;
+  Check(!SourceAdmissible(synthetic, &reason) &&
+            reason.find("synthetic") != std::string::npos,
+        "synthetic source is refused with a precise reason");
+  Quote unknown = quote;
+  unknown.source = Provider::kUnknown;
+  Check(!SourceAdmissible(unknown, &reason) &&
+            reason.find("unknown") != std::string::npos,
+        "unknown source is refused with a precise reason");
+  Quote out_of_range = quote;
+  out_of_range.source = static_cast<Provider>(99);
+  Check(!SourceAdmissible(out_of_range, &reason) &&
+            reason.find("not an allowed provider") != std::string::npos,
+        "out-of-range provider enum is refused with a precise reason");
+  Quote no_id = quote;
+  no_id.canonical_instrument_id.clear();
+  Check(!SourceAdmissible(no_id, &reason) &&
+            reason.find("canonical") != std::string::npos,
+        "missing canonical identity is refused with a precise reason");
+  for (VolumeValidity validity : {VolumeValidity::kMissing,
+                                  VolumeValidity::kInvalid,
+                                  VolumeValidity::kUnknown}) {
+    Quote unverified = quote;
+    unverified.volume_validity = validity;
+    Check(!SourceAdmissible(unverified, &reason) &&
+              reason.find("volume") != std::string::npos,
+          "unverified volume is refused with a precise reason");
+  }
+  Quote bad_last = quote;
+  bad_last.last = std::numeric_limits<double>::quiet_NaN();
+  Check(!SourceAdmissible(bad_last, &reason) &&
+            reason.find("last price") != std::string::npos,
+        "non-finite last price is refused with a precise reason");
+  Quote zero_bid = quote;
+  zero_bid.bid = 0.0;
+  Check(!SourceAdmissible(zero_bid, &reason) &&
+            reason.find("bid price") != std::string::npos,
+        "non-positive bid price is refused with a precise reason");
+  Quote bad_ask = quote;
+  bad_ask.ask = -1.0;
+  Check(!SourceAdmissible(bad_ask, &reason) &&
+            reason.find("ask price") != std::string::npos,
+        "non-positive ask price is refused with a precise reason");
+  Quote bad_exchange_time = quote;
+  bad_exchange_time.exchange_timestamp_ms = 0;
+  Check(!SourceAdmissible(bad_exchange_time, &reason) &&
+            reason.find("timestamp") != std::string::npos,
+        "missing exchange timestamp is refused with a precise reason");
+  Quote bad_provider_time = quote;
+  bad_provider_time.provider_timestamp_ms = 0;
+  Check(!SourceAdmissible(bad_provider_time, &reason) &&
+            reason.find("freshness unknown") != std::string::npos,
+        "missing provider timestamp is refused with a precise reason");
+  Quote bad_receive_time = quote;
+  bad_receive_time.receive_timestamp_ms = 0;
+  Check(!SourceAdmissible(bad_receive_time, &reason) &&
+            reason.find("receive timestamp") != std::string::npos,
+        "missing receive timestamp is refused with a precise reason");
+  Quote inverted = quote;
+  inverted.ask = inverted.bid - 0.01;
+  Check(!SourceAdmissible(inverted, &reason) &&
+            reason.find("at least the bid") != std::string::npos,
+        "inverted book is refused with a precise reason");
+  Quote bad_volume = quote;
+  bad_volume.volume = -1.0;
+  Check(!SourceAdmissible(bad_volume, &reason) &&
+            reason.find("volume") != std::string::npos,
+        "negative volume is refused with a precise reason");
+  Quote nan_volume = quote;
+  nan_volume.volume = std::numeric_limits<double>::quiet_NaN();
+  Check(!SourceAdmissible(nan_volume, &reason) &&
+            reason.find("volume") != std::string::npos,
+        "non-finite volume is refused with a precise reason");
+
+  // Isolated test admission is narrow and never a production relaxation.
+  Quote fixture = quote;
+  fixture.source = Provider::kSynthetic;
+  fixture.canonical_instrument_id = "NSE-CASH-SELFTEST";
+  fixture.quality = "SELFTEST";
+  Check(!SourceAdmissible(fixture, &reason),
+        "SELFTEST-marked synthetic quote is refused by the production gate");
+  Check(IsolatedTestAdmissibleQuote(fixture),
+        "SELFTEST fixture satisfies the narrow predicate");
+  Check(SourceAdmissible(fixture, &reason, true),
+        "isolated test mode admits a marked synthetic fixture");
+  Quote benchmark_fixture = fixture;
+  benchmark_fixture.canonical_instrument_id = "NSE-CASH-BENCHMARK";
+  Check(SourceAdmissible(benchmark_fixture, &reason, true),
+        "isolated test mode admits a marked benchmark fixture");
+  Quote unmarked = fixture;
+  unmarked.quality = "ok";
+  Check(!SourceAdmissible(unmarked, &reason, true),
+        "missing SELFTEST marker defeats isolated admission");
+  Quote wrong_id = fixture;
+  wrong_id.canonical_instrument_id = kFixtureCanonicalId;
+  Check(!SourceAdmissible(wrong_id, &reason, true),
+        "production canonical id defeats isolated admission");
+  Quote test_unknown = fixture;
+  test_unknown.source = Provider::kUnknown;
+  Check(!SourceAdmissible(test_unknown, &reason, true),
+        "unknown source stays refused in isolated test mode");
+  Quote test_out_of_range = fixture;
+  test_out_of_range.source = static_cast<Provider>(99);
+  Check(!SourceAdmissible(test_out_of_range, &reason, true),
+        "invalid provider enum stays refused in isolated test mode");
+  Quote test_bad_volume = fixture;
+  test_bad_volume.volume = std::numeric_limits<double>::quiet_NaN();
+  Check(!SourceAdmissible(test_bad_volume, &reason, true),
+        "bad volume stays refused in isolated test mode");
+  Quote test_bad_time = fixture;
+  test_bad_time.provider_timestamp_ms = 0;
+  Check(!SourceAdmissible(test_bad_time, &reason, true),
+        "bad timestamp stays refused in isolated test mode");
+}
+
+void TestJournalReplaySourceBoundary() {
+  const int64_t now = NowMs();
+  const auto quote_payload = [now](Provider source,
+                                   bool include_source,
+                                   bool include_validity = true) {
+    Json::Object payload;
+    payload["symbol"] = Json::String("AAA");
+    payload["canonical_instrument_id"] = Json::String(kFixtureCanonicalId);
+    payload["provider_key"] = Json::String("UPSTOX:AAA");
+    if (include_source)
+      payload["source"] = Json::Number(static_cast<int64_t>(source));
+    payload["last"] = Json::Number(100.0);
+    payload["bid"] = Json::Number(99.9);
+    payload["ask"] = Json::Number(100.1);
+    payload["volume"] = Json::Number(1000.0);
+    if (include_validity) {
+      payload["volume_validity"] =
+          Json::Integer(static_cast<int64_t>(VolumeValidity::kValid));
+    }
+    payload["exchange_timestamp_ms"] = Json::Integer(now - 1000);
+    payload["provider_timestamp_ms"] = Json::Integer(now - 900);
+    payload["receive_timestamp_ms"] = Json::Integer(now - 800);
+    payload["quality"] = Json::String("ok");
+    return Json::ObjectValue(payload).Dump();
+  };
+  const auto candle_payload = [](Provider source, bool include_source = true) {
+    Json::Object payload;
+    payload["symbol"] = Json::String("AAA");
+    payload["canonical_instrument_id"] = Json::String(kFixtureCanonicalId);
+    if (include_source)
+      payload["source"] = Json::Number(static_cast<int64_t>(source));
+    payload["date"] = Json::String("2026-11-26");
+    payload["open"] = Json::Number(100.0);
+    payload["high"] = Json::Number(102.0);
+    payload["low"] = Json::Number(99.0);
+    payload["close"] = Json::Number(101.0);
+    payload["volume"] = Json::Number(1000.0);
+    return Json::ObjectValue(payload).Dump();
+  };
+  const auto expect_blocked = [](const std::string& label,
+                                 const std::string& payload,
+                                 EventType type,
+                                 int64_t timestamp_ms,
+                                 const std::string& reason_fragment) {
+    const std::string path = TempPath("replay_boundary_" + label + ".jnl");
+    std::remove(path.c_str());
+    std::string error;
+    Journal journal;
+    Check(journal.Open(path, &error), label + " journal opens");
+    Event event;
+    event.type = type;
+    event.timestamp_ms = timestamp_ms;
+    event.payload = payload;
+    // Bypass IngestQuote here: a hand-appended journal entry must not become
+    // publishable by skipping the ingestion boundary.
+    Check(journal.Append(&event, &error), label + " event appended directly");
+    MarketDataPipeline pipeline(&journal);
+    RecordingPublisher publisher;
+    const PipelineResult result =
+        pipeline.Publish(KdbxCheckpoint(), &publisher, &error);
+    Check(result.status == PipelineStatus::kFailed && publisher.quotes == 0 &&
+              publisher.bars == 0 && !publisher.saw_quote &&
+              error.find(reason_fragment) != std::string::npos,
+          label + " refused before reaching the publisher");
+    journal.Close();
+    std::remove(path.c_str());
+  };
+  expect_blocked("quote_synthetic",
+                 quote_payload(Provider::kSynthetic, true),
+                 EventType::kQuote,
+                 now,
+                 "synthetic");
+  expect_blocked("quote_unknown",
+                 quote_payload(Provider::kUnknown, true),
+                 EventType::kQuote,
+                 now,
+                 "unknown");
+  expect_blocked("quote_out_of_range",
+                 quote_payload(static_cast<Provider>(99), true),
+                 EventType::kQuote,
+                 now,
+                 "not an allowed provider");
+  expect_blocked("quote_missing_source",
+                 quote_payload(Provider::kUnknown, false),
+                 EventType::kQuote,
+                 now,
+                 "unknown");
+  expect_blocked("quote_missing_volume_validity",
+                 quote_payload(Provider::kUpstox, true, false),
+                 EventType::kQuote,
+                 now,
+                 "volume");
+  expect_blocked("candle_synthetic",
+                 candle_payload(Provider::kSynthetic),
+                 EventType::kCandle,
+                 now,
+                 "synthetic");
+  expect_blocked("candle_unknown",
+                 candle_payload(Provider::kUnknown),
+                 EventType::kCandle,
+                 now,
+                 "unknown");
+  expect_blocked("candle_missing_source",
+                 candle_payload(Provider::kUpstox, false),
+                 EventType::kCandle,
+                 now,
+                 "no source attribution");
+}
+
 void TestMarketDataPipeline() {
   const std::string path = TempPath("market_pipeline.jnl");
   std::remove(path.c_str());
@@ -3308,25 +3604,40 @@ void TestMarketDataPipeline() {
   candle.low = 99.0;
   candle.close = 101.0;
   candle.volume = 1000.0;
-  Check(pipeline.IngestBar(candle, "AAA", kFixtureCanonicalId, &error),
+  candle.timestamp_ms = 1795754730000;
+  Check(pipeline.IngestBar(
+            candle, "AAA", kFixtureCanonicalId, Provider::kUpstox, &error),
         "canonical bar journalled");
   Candle bad_open = candle;
   bad_open.open = 90.0;  // below low of 99.
-  Check(!pipeline.IngestBar(bad_open, "AAA", kFixtureCanonicalId, &error),
+  Check(!pipeline.IngestBar(
+            bad_open, "AAA", kFixtureCanonicalId, Provider::kUpstox, &error),
         "open outside high/low range rejected");
   Candle bad_date = candle;
   bad_date.date = "26/11/2026";
-  Check(!pipeline.IngestBar(bad_date, "AAA", kFixtureCanonicalId, &error),
+  Check(!pipeline.IngestBar(
+            bad_date, "AAA", kFixtureCanonicalId, Provider::kUpstox, &error),
         "non-exchange date rejected");
   Candle impossible_date = candle;
   impossible_date.date = "2026-02-31";
-  Check(
-      !pipeline.IngestBar(impossible_date, "AAA", kFixtureCanonicalId, &error),
-      "impossible calendar date rejected");
+  Check(!pipeline.IngestBar(impossible_date,
+                            "AAA",
+                            kFixtureCanonicalId,
+                            Provider::kUpstox,
+                            &error),
+        "impossible calendar date rejected");
   Candle leap_date = candle;
   leap_date.date = "2024-02-29";
-  Check(pipeline.IngestBar(leap_date, "AAA", kFixtureCanonicalId, &error),
+  Check(pipeline.IngestBar(
+            leap_date, "AAA", kFixtureCanonicalId, Provider::kUpstox, &error),
         "leap day accepted");
+  Candle synthetic_bar = candle;
+  Check(!pipeline.IngestBar(synthetic_bar,
+                            "AAA",
+                            kFixtureCanonicalId,
+                            Provider::kSynthetic,
+                            &error),
+        "synthetic source cannot enter the durable bar pipeline");
 
   Check(journal.Replay(&error).size() == 3,
         "journal holds exactly the committed market events");
@@ -3351,7 +3662,7 @@ void TestMarketDataPipeline() {
   Check(!pipeline.IngestQuote(unidentified, &error) &&
             error.find("canonical") != std::string::npos,
         "quote without a canonical id is rejected at ingestion");
-  Check(!pipeline.IngestBar(candle, "AAA", "", &error) &&
+  Check(!pipeline.IngestBar(candle, "AAA", "", Provider::kUpstox, &error) &&
             error.find("canonical") != std::string::npos,
         "bar without a canonical id is rejected at ingestion");
 
@@ -3428,9 +3739,11 @@ void TestWallClockJournalReplay() {
   payload["ask"] = Json::Number(100.1);
   payload["bid_qty"] = Json::Integer(1000);
   payload["ask_qty"] = Json::Integer(1000);
-  // Legacy events could contain zero as a substitute for a missing provider
-  // count; that zero must not be promoted to a verified observation.
+  // A legacy zero count is only replayable when the payload explicitly marks
+  // the count verified; missing validity is refused at publication.
   payload["volume"] = Json::Number(0.0);
+  payload["volume_validity"] =
+      Json::Integer(static_cast<int64_t>(VolumeValidity::kValid));
   payload["exchange_timestamp_ms"] = Json::Integer(1795754730000);
   payload["provider_timestamp_ms"] = Json::Integer(1795754731000);
   payload["last_trade_timestamp_ms"] = Json::Integer(1795754730000);
@@ -3453,11 +3766,12 @@ void TestWallClockJournalReplay() {
         "legacy quote still replays");
   Check(legacy_publisher.last_quote.receive_wall_clock_ms == 0,
         "legacy event restores unknown wall clock as zero");
-  Check(legacy_publisher.last_quote.volume_validity == VolumeValidity::kUnknown,
-        "legacy zero volume is not promoted to a verified observation");
+  Check(legacy_publisher.last_quote.volume_validity == VolumeValidity::kValid &&
+            legacy_publisher.last_quote.volume == 0.0,
+        "explicitly verified zero volume survives replay unchanged");
   Check(legacy_publisher.last_quote.last == 100.0 &&
             legacy_publisher.last_quote.bid == 99.9,
-        "legacy price information survives unknown-volume replay");
+        "legacy price information survives replay");
   Check(legacy_publisher.last_quote.source == Provider::kUpstox,
         "legacy replay retains the recorded provider source");
   Check(legacy_publisher.last_quote.canonical_instrument_id ==
@@ -4453,6 +4767,7 @@ void TestRiskPersistence() {
   quote.exchange_timestamp_ms = 100000;
   quote.provider_timestamp_ms = 100000;
   quote.receive_timestamp_ms = 100000;
+  quote.volume_validity = VolumeValidity::kValid;
   quote.quality = "ok";
   Portfolio portfolio(Money::FromRupees(500.0));
   (void)engine.Evaluate(signal, quote, portfolio, 100000);
@@ -4773,10 +5088,15 @@ int main() {
   TestSizingConstraints();
   TestExecutionSemantics();
   TestKdbxGate();
+#ifdef QUANT_HAS_KDBX
+  TestKdbxIsolatedAdmission();
+#endif
   TestKdbxCheckpointContract();
   TestExactIntegerPersistence();
   TestPaperExecution();
   TestPaperPartialAndReplay();
+  TestSourceAdmissibleGate();
+  TestJournalReplaySourceBoundary();
   TestMarketDataPipeline();
   TestWallClockJournalReplay();
   TestMarketDataSourceAdmissibility();

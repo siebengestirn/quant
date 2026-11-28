@@ -49,7 +49,7 @@ std::string StripComment(const std::string& line) {
 // fixtures and unattributed observations fail closed here. Provider
 // attribution is not provenance verification; each provider feed still needs
 // its provenance checked by the ingestion and qualification gates.
-const char* InadmissibleSourceReason(Provider source) {
+const char* InadmissibleProviderReason(Provider source) {
   switch (source) {
     case Provider::kFyers:
     case Provider::kUpstox:
@@ -62,6 +62,65 @@ const char* InadmissibleSourceReason(Provider source) {
   }
   return "market data source is not an allowed provider";
 }
+
+}  // namespace
+
+bool IsolatedTestAdmissibleQuote(const Quote& source) {
+  if (source.quality != "SELFTEST")
+    return false;
+  return source.canonical_instrument_id.rfind("NSE-CASH-SELFTEST", 0) == 0 ||
+         source.canonical_instrument_id.rfind("NSE-CASH-BENCHMARK", 0) == 0;
+}
+
+bool SourceAdmissible(const Quote& source,
+                      std::string* reason,
+                      bool isolated_test_admission) {
+  auto fail = [reason](const std::string& text) {
+    if (reason)
+      *reason = text;
+    return false;
+  };
+  // An accepted provider enum is metadata, not proof of provenance. Trusted
+  // ingestion must bind observations to immutable raw payload evidence.
+  if (source.source == Provider::kSynthetic) {
+    if (!isolated_test_admission)
+      return fail(
+          "synthetic market data source is not admissible outside isolated "
+          "test mode");
+    if (!IsolatedTestAdmissibleQuote(source))
+      return fail(
+          "synthetic test fixtures require a SELFTEST marker and test "
+          "canonical id");
+  } else if (const char* provider_reason =
+                 InadmissibleProviderReason(source.source)) {
+    return fail(provider_reason);
+  }
+  if (source.canonical_instrument_id.empty())
+    return fail("admissible market data requires a canonical instrument id");
+  if (source.volume_validity != VolumeValidity::kValid)
+    return fail("admissible market data requires a verified volume count");
+  if (!std::isfinite(source.last) || !(source.last > 0.0))
+    return fail("last price must be finite and positive");
+  if (!std::isfinite(source.bid) || !(source.bid > 0.0))
+    return fail("bid price must be finite and positive");
+  if (!std::isfinite(source.ask) || !(source.ask > 0.0))
+    return fail("ask price must be finite and positive");
+  if (!(source.ask >= source.bid))
+    return fail("ask price must be at least the bid price");
+  if (!std::isfinite(source.volume) || !(source.volume >= 0.0))
+    return fail("volume must be finite and non-negative");
+  if (!(source.exchange_timestamp_ms > 0))
+    return fail(
+        "provider freshness unknown: exchange timestamp must be positive");
+  if (!(source.provider_timestamp_ms > 0))
+    return fail(
+        "provider freshness unknown: provider timestamp must be positive");
+  if (!(source.receive_timestamp_ms > 0))
+    return fail("receive timestamp must be positive");
+  return true;
+}
+
+namespace {
 
 bool ParseBool(std::string_view text, bool* out) {
   if (text == "true") {
@@ -1182,27 +1241,16 @@ bool MarketDataPipeline::IngestQuote(const Quote& quote, std::string* error) {
       *error = "market-data journal unavailable";
     return false;
   }
-  if (quote.canonical_instrument_id.empty()) {
+  std::string admissibility_error;
+  if (!SourceAdmissible(quote, &admissibility_error)) {
     if (error)
-      *error = "canonical quote requires a canonical instrument id";
+      *error = admissibility_error;
     return false;
   }
   if (quote.symbol.empty() || quote.provider_key.empty() ||
-      !(quote.last > 0.0) || !(quote.bid > 0.0) || !(quote.ask >= quote.bid) ||
-      quote.ask_qty <= 0 || quote.bid_qty <= 0 || !std::isfinite(quote.last) ||
-      !std::isfinite(quote.bid) || !std::isfinite(quote.ask) ||
-      !std::isfinite(quote.volume) || quote.volume < 0.0 ||
-      quote.volume_validity != VolumeValidity::kValid ||
-      quote.exchange_timestamp_ms <= 0 || quote.provider_timestamp_ms <= 0 ||
-      quote.receive_timestamp_ms <= 0) {
+      quote.ask_qty <= 0 || quote.bid_qty <= 0) {
     if (error)
       *error = "canonical quote failed validation";
-    return false;
-  }
-  const char* source_error = InadmissibleSourceReason(quote.source);
-  if (source_error != nullptr) {
-    if (error)
-      *error = source_error;
     return false;
   }
   Json::Object payload;
@@ -1235,6 +1283,7 @@ bool MarketDataPipeline::IngestQuote(const Quote& quote, std::string* error) {
 bool MarketDataPipeline::IngestBar(const Candle& candle,
                                    const std::string& symbol,
                                    const std::string& canonical_instrument_id,
+                                   Provider source,
                                    std::string* error) {
   if (journal_ == nullptr || !journal_->healthy()) {
     if (error)
@@ -1251,10 +1300,29 @@ bool MarketDataPipeline::IngestBar(const Candle& candle,
       *error = "canonical bar failed OHLCV validation";
     return false;
   }
+  Quote observed;
+  observed.canonical_instrument_id = canonical_instrument_id;
+  observed.source = source;
+  observed.last = candle.close;
+  observed.bid = std::min(candle.open, candle.close);
+  observed.ask = std::max(candle.open, candle.close);
+  observed.volume = candle.volume;
+  observed.volume_validity = VolumeValidity::kValid;
+  observed.exchange_timestamp_ms = candle.timestamp_ms;
+  observed.provider_timestamp_ms = candle.timestamp_ms;
+  observed.receive_timestamp_ms = candle.timestamp_ms;
+  std::string admissibility_error;
+  if (!SourceAdmissible(observed, &admissibility_error)) {
+    if (error)
+      *error = admissibility_error;
+    return false;
+  }
   Json::Object payload;
   payload["symbol"] = Json::String(symbol);
   payload["canonical_instrument_id"] = Json::String(canonical_instrument_id);
+  payload["source"] = Json::Number(static_cast<int>(source));
   payload["date"] = Json::String(candle.date);
+  payload["timestamp_ms"] = Json::Integer(candle.timestamp_ms);
   payload["open"] = Json::Number(candle.open);
   payload["high"] = Json::Number(candle.high);
   payload["low"] = Json::Number(candle.low);
@@ -1321,11 +1389,16 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
       const int64_t unknown_ordinal = static_cast<int64_t>(Provider::kUnknown);
       const int64_t source_ordinal =
           source == nullptr ? unknown_ordinal : source->as_int(unknown_ordinal);
-      quote.source =
-          source_ordinal >= static_cast<int64_t>(Provider::kFyers) &&
-                  source_ordinal <= static_cast<int64_t>(Provider::kUnknown)
-              ? static_cast<Provider>(source_ordinal)
-              : Provider::kUnknown;
+      // Preserve an out-of-range ordinal as an out-of-range enum so the
+      // authoritative gate reports it explicitly instead of relabelling it.
+      const int bounded_source =
+          source_ordinal <
+                      static_cast<int64_t>(std::numeric_limits<int>::min()) ||
+                  source_ordinal >
+                      static_cast<int64_t>(std::numeric_limits<int>::max())
+              ? std::numeric_limits<int>::max()
+              : static_cast<int>(source_ordinal);
+      quote.source = static_cast<Provider>(bounded_source);
       auto number = [&payload](const char* field) {
         const Json* value = payload.Find(field);
         return value == nullptr ? 0.0 : value->as_double(0.0);
@@ -1354,6 +1427,15 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
           static_cast<int64_t>(number("receive_wall_clock_ms"));
       const Json* quality = payload.Find("quality");
       quote.quality = quality == nullptr ? "" : quality->as_string();
+      std::string admissibility_error;
+      if (!SourceAdmissible(quote, &admissibility_error)) {
+        result.status = PipelineStatus::kFailed;
+        result.detail =
+            "replayed quote has an inadmissible source: " + admissibility_error;
+        if (error)
+          *error = result.detail;
+        return result;
+      }
       ok = publisher->PublishQuote(quote, event.sequence, event.id, error);
     } else {
       Candle candle;
@@ -1369,6 +1451,56 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
       candle.close = number("close");
       candle.volume = number("volume");
       const Json* symbol = payload.Find("symbol");
+      const Json* source = payload.Find("source");
+      // A candle without source attribution is inadmissible. A hand-appended
+      // event must not become publishable when this field is omitted.
+      if (source == nullptr || source->is_null()) {
+        result.status = PipelineStatus::kFailed;
+        result.detail = "replayed candle has no source attribution";
+        if (error)
+          *error = result.detail;
+        return result;
+      }
+      // Source metadata is gated by the same authoritative rule as quotes.
+      {
+        Quote observed;
+        observed.canonical_instrument_id = canonical_id;
+        observed.symbol = symbol == nullptr ? "" : symbol->as_string();
+        const int64_t raw_source =
+            source->as_int(static_cast<int64_t>(Provider::kUnknown));
+        const int bounded_source =
+            raw_source <
+                        static_cast<int64_t>(std::numeric_limits<int>::min()) ||
+                    raw_source >
+                        static_cast<int64_t>(std::numeric_limits<int>::max())
+                ? std::numeric_limits<int>::max()
+                : static_cast<int>(raw_source);
+        observed.source = static_cast<Provider>(bounded_source);
+        observed.last = candle.close;
+        observed.bid = std::min(candle.open, candle.close);
+        observed.ask = std::max(candle.open, candle.close);
+        observed.volume = candle.volume;
+        observed.volume_validity =
+            std::isfinite(candle.volume) && candle.volume >= 0.0
+                ? VolumeValidity::kValid
+                : VolumeValidity::kUnknown;
+        const int64_t recorded_time =
+            static_cast<int64_t>(number("timestamp_ms"));
+        const int64_t observed_time =
+            recorded_time > 0 ? recorded_time : event.timestamp_ms;
+        observed.exchange_timestamp_ms = observed_time;
+        observed.provider_timestamp_ms = observed_time;
+        observed.receive_timestamp_ms = observed_time;
+        std::string admissibility_error;
+        if (!SourceAdmissible(observed, &admissibility_error)) {
+          result.status = PipelineStatus::kFailed;
+          result.detail = "replayed candle has an inadmissible source: " +
+                          admissibility_error;
+          if (error)
+            *error = result.detail;
+          return result;
+        }
+      }
       ok = publisher->PublishBar(candle,
                                  symbol == nullptr ? "" : symbol->as_string(),
                                  canonical_id,
@@ -3702,8 +3834,8 @@ RiskDecision RiskEngine::Evaluate(const Signal& signal,
       quote.canonical_instrument_id.empty() ||
       signal.canonical_instrument_id != quote.canonical_instrument_id)
     return reject("canonical instrument identity unknown or does not match");
-  const char* source_error = InadmissibleSourceReason(quote.source);
-  if (source_error != nullptr)
+  std::string source_error;
+  if (!SourceAdmissible(quote, &source_error))
     return reject(source_error);
   const std::string session = UtcSessionDate(now_ms);
   const Money equity = portfolio.equity();
@@ -3790,9 +3922,6 @@ RiskDecision RiskEngine::Evaluate(const Signal& signal,
   }
   if (IsStaleProviderUpdate(quote, now_ms, config_.stale_quote_seconds)) {
     return reject("stale market data");
-  }
-  if (!(quote.last > 0.0) || !(quote.bid > 0.0) || !(quote.ask >= quote.bid)) {
-    return reject("invalid or missing quote depth");
   }
   if (SpreadBps(quote) > config_.max_spread_bps) {
     return reject("spread exceeds limit");
@@ -3894,19 +4023,19 @@ bool RiskAuthorization::Verify(const PaperOrder& order,
 
 bool RiskAuthorization::VerifyMarketDataSnapshot(const Quote& quote,
                                                  std::string* error) const {
-  auto fail = [error](const char* reason) {
+  auto fail = [error](const std::string& reason) {
     if (error)
       *error = reason;
     return false;
   };
   if (!valid_)
     return fail("risk authorization is not valid");
-  const char* source_error = InadmissibleSourceReason(quote.source);
-  if (source_error != nullptr)
+  std::string source_error;
+  if (!SourceAdmissible(quote, &source_error))
     return fail(source_error);
-  source_error = InadmissibleSourceReason(market_data_source_);
-  if (source_error != nullptr)
-    return fail(source_error);
+  if (const char* authorized_reason =
+          InadmissibleProviderReason(market_data_source_))
+    return fail(authorized_reason);
   if (quote.symbol != symbol_ || quote.permanent_id != instrument_id_ ||
       quote.canonical_instrument_id != canonical_instrument_id_ ||
       quote.venue != venue_ || quote.listing_id != listing_id_ ||
