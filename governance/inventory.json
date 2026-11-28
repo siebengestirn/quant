@@ -114,6 +114,20 @@
     },
     {
       "class": "canonical-doc",
+      "owner": "Governance",
+      "path": "docs/r9-architecture-map.md",
+      "purpose": "PLANNING: declared policy versus actual production call paths with source line references",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "Governance",
+      "path": "docs/r9-integration-plan.md",
+      "purpose": "PLANNING: dependency plan and integration-focused R9.0 PR sequence with exit criteria",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
       "owner": "release coordinator",
       "path": "docs/release-status.md",
       "purpose": "Final integrated state and verification results",
@@ -187,6 +201,13 @@
       "owner": "maintainer",
       "path": "governance/inventory.json",
       "purpose": "Authoritative allowlist of tracked authored files",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "QA",
+      "path": "governance/r9-defects-register.csv",
+      "purpose": "PLANNING register of audited R9.0 integration defects with OPEN_PLANNED status",
       "retention": "current"
     },
     {
