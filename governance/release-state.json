@@ -90,7 +90,7 @@
   ],
   "independent_acceptance": "PENDING",
   "latest_branch_protection_captured": true,
-  "latest_source_revision": "PR #93",
+  "latest_source_revision": "PR #94",
   "main_captured_basis": "captured at PR #68; product release baseline pin retained for R8.4.3 / PR #67; not claimed as the latest source commit",
   "main_commit": "1c63da9ed08418b9160a1445d9080422e17e8fda",
   "manifest_basis": "captured from the R8.4.3 product release manifest; verified against the current bundle; product baseline PR #67 is unchanged by later source revisions",
@@ -121,7 +121,7 @@
     "w1"
   ],
   "runner_attestation_mechanism": "CHECKED",
-  "source_commit": "a5bf0a7bb6ad6b63db6899b178a32f60c1591420",
+  "source_commit": "e53d281d30c643d271813f0fb476716992a8328f",
   "source_commit_basis": "captured at PR #70; verified against git HEAD and the generated assurance report by scripts/check_release_state.py",
   "test_inventory": {
     "audit_disposition_tests": 38,
@@ -139,5 +139,5 @@
     "live_execution": "DISABLED"
   },
   "verification_captured_basis": "captured from data/assurance/verification-report.json at PR #70; verified byte for byte",
-  "verification_report_sha256": "9e8149485823d9a21ec4783b18c83e4edacce760c3c88305005f3b0963f3198d"
+  "verification_report_sha256": "be82e6781f1d758ca11dc3969058dc28e70493b7a92d195ae41864845e5941a9"
 }
