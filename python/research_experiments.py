@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Fail-closed experiment registration sinks for offline research.
+"""Fail-closed experiment registration sinks for offline synthetic research.
 
 Registration is opt-in: sinks never derive their own path and never claim
-live qualification. Every sink checks a record's classification against
-verified evidence before accepting it; real-source records additionally
-require byte-backed artifacts, a production trust root and verifiable human
-approval. There is no public low-level registry writer.
+live qualification. Production REAL_DATA_RESEARCH admission runs in a separate
+external verifier service; no sink in this process can accept such a record,
+and no evidence or approval callback can be injected to change that. There is
+no public low-level registry writer.
 """
 
 from __future__ import annotations
@@ -27,10 +27,13 @@ _git = importlib.import_module("research_git")
 ExperimentAuthorization = _provenance.ExperimentAuthorization
 REAL_SOURCE_CLASSES = _provenance.REAL_SOURCE_CLASSES
 configuration_digest = _provenance.configuration_digest
-fail_closed_approval = _provenance.fail_closed_approval
 admission_errors = _provenance_research.admission_errors
 BoundDatasetEvidence = _provenance_research.BoundDatasetEvidence
 
+PRODUCTION_ADMISSION_ERROR = (
+    "production admission requires an external verifier service and is not "
+    "available in this process"
+)
 SEED = 20261125
 TRIALS = 8
 _LINEAGE_KEYS = (
@@ -52,34 +55,20 @@ def classification_value(value: Any) -> str:
 
 
 def _validate_admission(
-    record: dict,
-    *,
-    evidence: Any,
-    authorization: ExperimentAuthorization,
-    approval_verifier: Any,
+    record: dict, *, authorization: ExperimentAuthorization
 ) -> None:
-    """Apply the one authoritative admission check before accepting a record.
+    """Apply the one admission check before accepting a record.
 
-    ``admission_errors`` is called for every record, including synthetic ones.
-    A real record needs an empty error list; a synthetic record is refused when
-    it contradicts a real authorization or carries evidence that would itself
-    admit a real record.
+    A real record is refused unconditionally: no local evidence, verifier or
+    trust declaration can substitute for the external service. Synthetic
+    records are still checked against a real authorization and against any
+    offline evidence that would look admissible.
     """
-    errors = admission_errors(
-        record=record,
-        evidence=evidence,
-        authorization=authorization,
-        approval_verifier=approval_verifier,
-    )
     experiment_class = classification_value(
         record.get("experiment_classification", "SYNTHETIC_OR_UNVERIFIED")
     )
     if experiment_class == "REAL_DATA_RESEARCH":
-        if errors:
-            raise ValueError(
-                "REAL_DATA_RESEARCH record refused: " + "; ".join(errors)
-            )
-        return
+        raise ValueError(PRODUCTION_ADMISSION_ERROR)
     if (
         classification_value(authorization.classification)
         in REAL_SOURCE_CLASSES
@@ -91,10 +80,7 @@ def _validate_admission(
     candidate = dict(record)
     candidate["experiment_classification"] = "REAL_DATA_RESEARCH"
     if not admission_errors(
-        record=candidate,
-        evidence=evidence,
-        authorization=authorization,
-        approval_verifier=approval_verifier,
+        record=candidate, evidence=None, authorization=authorization
     ):
         raise ValueError(
             "SYNTHETIC_OR_UNVERIFIED record has admissible real evidence"
@@ -161,12 +147,7 @@ class NullExperimentSink:
 
     def append(self, record: dict) -> str:
         """Discard the record; registration is opt-in."""
-        _validate_admission(
-            record,
-            evidence=None,
-            authorization=_SYNTHETIC_AUTHORIZATION,
-            approval_verifier=fail_closed_approval,
-        )
+        _validate_admission(record, authorization=_SYNTHETIC_AUTHORIZATION)
         return "NOT_REGISTERED"
 
     def records(self) -> tuple[dict, ...]:
@@ -183,12 +164,7 @@ class InMemoryExperimentSink:
 
     def append(self, record: dict) -> str:
         """Copy an admitted record into memory and return a local outcome."""
-        _validate_admission(
-            record,
-            evidence=None,
-            authorization=_SYNTHETIC_AUTHORIZATION,
-            approval_verifier=fail_closed_approval,
-        )
+        _validate_admission(record, authorization=_SYNTHETIC_AUTHORIZATION)
         self._records.append(dict(record))
         return f"IN_MEMORY_{len(self._records)}"
 
@@ -201,35 +177,15 @@ class FileExperimentSink:
     """Explicit, authorized append-only JSONL registry sink."""
 
     def __init__(
-        self,
-        path: Path,
-        authorization: ExperimentAuthorization,
-        *,
-        evidence: Any = None,
-        approval_verifier: Any = fail_closed_approval,
+        self, path: Path, authorization: ExperimentAuthorization
     ) -> None:
-        """Bind the sink to one registry file, authorization and evidence."""
+        """Bind the sink to one registry file and one authorization."""
         self.path = Path(path)
         self.authorization = authorization
-        self.evidence = evidence
-        self.approval_verifier = approval_verifier
-
-    def bind_evidence(
-        self, evidence: Any, approval_verifier: Any = None
-    ) -> None:
-        """Attach verified evidence and, for tests, an approval verifier."""
-        self.evidence = evidence
-        if approval_verifier is not None:
-            self.approval_verifier = approval_verifier
 
     def append(self, record: dict) -> str:
         """Validate admission before any persistent write."""
-        _validate_admission(
-            record,
-            evidence=self.evidence,
-            authorization=self.authorization,
-            approval_verifier=self.approval_verifier,
-        )
+        _validate_admission(record, authorization=self.authorization)
         return _append_registry_entry(
             self.path, record, authorization=self.authorization
         )
@@ -290,11 +246,13 @@ def experiment_record(
     data_classification: str,
     experiment_classification: str,
 ) -> dict:
-    """Build one fully attributed, digestible experiment record.
+    """Build one fully attributed, digestible synthetic research record.
 
-    When the dataset carries bound evidence, the evidence's recomputed digests
-    replace every declared digest string, including lineage digests.
+    An unsigned evidence draft may supply recomputed digests, but it cannot
+    make the record admissible as real research in this process.
     """
+    if classification_value(experiment_classification) == "REAL_DATA_RESEARCH":
+        raise ValueError(PRODUCTION_ADMISSION_ERROR)
     provenance = None if dataset is None else dataset.provenance
     evidence = getattr(dataset, "evidence", None)
     bound = isinstance(evidence, BoundDatasetEvidence)

@@ -23,9 +23,12 @@ research_provenance = load_test_module(
 
 def _digest(value: object) -> str:
     """Return a canonical SHA-256 digest for test records."""
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    return hashlib.sha256(_canonical_bytes(value)).hexdigest()
+
+
+def _canonical_bytes(value: object) -> bytes:
+    """Serialize one test record as canonical UTF-8 JSON bytes."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
 def _write_manifest(path: Path, manifest: dict) -> None:
@@ -96,7 +99,8 @@ def test_verifier_accepts_a_byte_matched_manifest(capture):
     """Only recomputed bytes, not declarations, produce a verified artifact."""
     artifact = _verify(capture)
     assert artifact.classification == "PROVIDER_API_CAPTURE"
-    assert artifact.verification_status == "VERIFIED"
+    assert not hasattr(artifact, "verification_token")
+    assert artifact.trust_root == str(capture["trust_root"])
     assert artifact.raw_sha256 == hashlib.sha256(capture["raw"]).hexdigest()
     assert (
         artifact.decoded_sha256
@@ -187,11 +191,11 @@ def test_verifier_rejects_symlink_escape_from_artifact_root(capture, tmp_path):
         ),
         (
             "https://api.upstox.com/v2?token=secret",
-            "must not contain a query or fragment",
+            "credential-like key",
         ),
         (
             "https://api.upstox.com/v2#fragment",
-            "must not contain a query or fragment",
+            "must not contain a fragment",
         ),
         ("https://evil.example/v2", "host is not allowlisted"),
     ],
@@ -202,6 +206,45 @@ def test_verifier_rejects_untrusted_source_urls(capture, url, expected):
     manifest["source_url"] = url
     _write_manifest(capture["manifest_path"], manifest)
     with pytest.raises(ValueError, match=expected):
+        _verify(capture)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://api-t1.fyers.in/v2/history",
+        "https://api-t1.fyers.in/v2/history?limit=100&symbol=AAA",
+        "https://api.upstox.com/v2/historical?interval=day&fields=close",
+    ],
+)
+def test_verifier_accepts_documented_host_and_clean_query(capture, url):
+    """Clean query parameters and the documented FYERS host are accepted."""
+    manifest = dict(capture["manifest"])
+    manifest["source_url"] = url
+    _write_manifest(capture["manifest_path"], manifest)
+    assert _verify(capture).source_url == url
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "token",
+        "access_token",
+        "app_id",
+        "key",
+        "secret",
+        "password",
+        "auth",
+        "TOKEN",
+        "%61ccess_token",
+    ],
+)
+def test_verifier_rejects_credential_query_keys(capture, key):
+    """Credential-like keys are refused even when percent-encoded."""
+    manifest = dict(capture["manifest"])
+    manifest["source_url"] = f"https://api.upstox.com/v2?{key}=value"
+    _write_manifest(capture["manifest_path"], manifest)
+    with pytest.raises(ValueError, match="credential-like key"):
         _verify(capture)
 
 
@@ -355,7 +398,14 @@ def verified_inputs(tmp_path):
     }
 
 
-def _bind_verified(inputs, *, lineage=None, overrides=None):
+def _bind_verified(
+    inputs,
+    *,
+    lineage=None,
+    overrides=None,
+    normalise=None,
+    raw_bytes=None,
+):
     """Bind verifier-produced artifacts with optional tampered replacements."""
     artifacts = dict(
         source_artifact=inputs["source"],
@@ -370,8 +420,48 @@ def _bind_verified(inputs, *, lineage=None, overrides=None):
         calendar_records=inputs["calendar_records"],
         canonical_digest=_digest,
         lineage=lineage,
+        normalise=normalise,
+        raw_bytes=raw_bytes,
         **artifacts,
     )
+
+
+def test_bind_without_normalise_leaves_transformation_unverified(
+    verified_inputs,
+):
+    """No supplied normalisation means no raw-to-canonical claim."""
+    evidence = _bind_verified(verified_inputs)
+    assert evidence.transformation_verified is False
+
+
+def test_bind_marks_matching_transformation_chain_verified(verified_inputs):
+    """Matching raw bytes and dataset digest record a verified chain."""
+    evidence = _bind_verified(
+        verified_inputs,
+        normalise=lambda value: value,
+        raw_bytes=_canonical_bytes(verified_inputs["history"]),
+    )
+    assert evidence.transformation_verified is True
+    assert evidence.dataset_digest == _digest(verified_inputs["history"])
+
+
+def test_bind_marks_unrelated_raw_payload_unverified(verified_inputs):
+    """An unrelated raw payload cannot verify the analysed dataset."""
+    evidence = _bind_verified(
+        verified_inputs,
+        lineage=_lineage(),
+        normalise=lambda value: value,
+        raw_bytes=b'{"unrelated":true}',
+    )
+    assert evidence.transformation_verified is False
+    assert evidence.dataset_digest == _digest(verified_inputs["history"])
+    assert evidence.effective_classification == "PROVIDER_API_CAPTURE"
+
+
+def test_bind_requires_raw_bytes_when_normalise_is_supplied(verified_inputs):
+    """A chain check without raw bytes fails closed."""
+    with pytest.raises(ValueError, match="raw_bytes is required"):
+        _bind_verified(verified_inputs, normalise=lambda value: value)
 
 
 def _bind(
@@ -505,11 +595,6 @@ def _authorization(classification="PROVIDER_API_CAPTURE"):
     )
 
 
-def _approve(reference):
-    """Approve only the explicit test reference; everything else fails."""
-    return reference == "approval-1"
-
-
 def _record(evidence, classification="REAL_DATA_RESEARCH"):
     """Build a real-looking record from recomputed evidence values."""
     return {
@@ -534,73 +619,85 @@ def _lineage():
     }
 
 
-def _admit(evidence, record, authorization=None, verifier=None):
-    """Run admission with explicit dependency injection."""
-    return research_provenance.admission_errors(
+def _admit(
+    evidence, record, authorization=None, *, attestation=None, signature=None
+):
+    """Run the offline draft helper with no in-process verifier."""
+    return research_provenance.offline_admission_draft_errors(
         record=record,
         evidence=evidence,
         authorization=authorization or _authorization(),
-        approval_verifier=_approve if verifier is None else verifier,
+        attestation=attestation,
+        signature=signature,
+    )
+
+
+def _attestation_payload(record, evidence, authorization=None):
+    """Shape one external decision payload bound to the supplied data."""
+    authorization = authorization or _authorization()
+    return {
+        "decision": "ADMIT_REAL_DATA_RESEARCH",
+        "approval_reference": authorization.approval_reference,
+        "record_digest": _digest(record),
+        "dataset_digest": (
+            evidence.dataset_digest if evidence is not None else "UNKNOWN"
+        ),
+        "source_artifact_digest": (
+            evidence.source_artifact_digest
+            if evidence is not None
+            else "UNKNOWN"
+        ),
+    }
+
+
+def test_admission_alias_is_offline_only(verified_inputs):
+    """The legacy name delegates to the draft helper and grants nothing."""
+    evidence = _bind_verified(verified_inputs, lineage=_lineage())
+    record = _record(evidence)
+    authorization = _authorization()
+    assert "empty result is NOT admission" in (
+        research_provenance.admission_errors.__doc__
+    )
+    assert research_provenance.admission_errors(
+        record=record, evidence=evidence, authorization=authorization
+    ) == research_provenance.offline_admission_draft_errors(
+        record=record, evidence=evidence, authorization=authorization
     )
 
 
 def test_fabricated_production_evidence_is_refused(verified_inputs):
-    """Rewriting evidence flags cannot supply the verifier's capability."""
+    """No evidence field can declare production trust in-process."""
     evidence = _bind_verified(verified_inputs, lineage=_lineage())
-    assert evidence.trust_root_is_production is False
+    assert not hasattr(evidence, "trust_root_is_production")
+    assert not hasattr(evidence, "verification_status")
+    assert not hasattr(evidence, "verification_tokens")
     forged = replace(
         evidence,
-        trust_root_is_production=True,
-        verification_status="VERIFIED",
-        verification_tokens=("fabricated",) * 3,
+        source_artifact_id="forged",
+        source_artifact_digest="f" * 64,
+        manifest_digests=("f" * 64,) * 3,
     )
-    errors = _admit(forged, _record(forged))
-    assert any(
-        "verification tokens are not from the trusted verifier" in error
-        for error in errors
-    )
-    assert errors
+    record = _record(forged)
+    record["source_artifact_digest"] = "e" * 64
+    errors = _admit(forged, record)
+    assert any("source_artifact_digest mismatch" in e for e in errors)
+    assert any("external attestation key is unavailable" in e for e in errors)
 
 
 def test_publicly_constructed_artifact_cannot_admit_real_research():
     """A dataclass-built artifact has no token and grants no trust."""
     history, universe_records, calendar_records = _sample_data()
+    source = _artifact(_digest(history), artifact_id="source")
+    assert not hasattr(source, "verification_token")
     evidence = _bind(
         history,
         universe_records,
         calendar_records,
+        source=source,
         lineage=_lineage(),
     )
-    assert evidence.verification_status == "UNVERIFIED"
-    assert evidence.verification_tokens == ("", "", "")
     errors = _admit(evidence, _record(evidence))
-    assert any(
-        "verification status is 'UNVERIFIED'" in error for error in errors
-    )
-    assert any(
-        "verification tokens are not from the trusted verifier" in error
-        for error in errors
-    )
-
-
-@pytest.mark.parametrize("name", ["source", "universe", "calendar"])
-def test_changed_verification_token_invalidates_admission(
-    verified_inputs, name
-):
-    """Changing any one artifact's token destroys the evidence capability."""
-    artifact = replace(verified_inputs[name], verification_token="tampered")
-    evidence = _bind_verified(
-        verified_inputs,
-        lineage=_lineage(),
-        overrides={f"{name}_artifact": artifact},
-    )
-    assert evidence.verification_status == "UNVERIFIED"
-    assert "tampered" in evidence.verification_tokens
-    errors = _admit(evidence, _record(evidence))
-    assert any(
-        "verification tokens are not from the trusted verifier" in error
-        for error in errors
-    )
+    assert any("external attestation key is unavailable" in e for e in errors)
 
 
 def test_mutated_artifact_bytes_fail_reverification(verified_inputs):
@@ -617,21 +714,93 @@ def test_mutated_artifact_bytes_fail_reverification(verified_inputs):
         )
 
 
-def test_admission_fails_closed_without_external_approval(verified_inputs):
-    """The shipped approval verifier refuses even a byte-backed record."""
-    evidence = _bind_verified(verified_inputs, lineage=_lineage())
-    errors = _admit(
-        evidence, _record(evidence), verifier=provenance.fail_closed_approval
+def test_attestation_key_is_environment_only(monkeypatch):
+    """A key is read from the environment and never from the repository."""
+    env = research_provenance.ATTESTATION_KEY_ENV
+    assert not hasattr(research_provenance, "_VERIFIER_TOKEN")
+    monkeypatch.delenv(env, raising=False)
+    assert research_provenance.load_attestation_key() is None
+    monkeypatch.setenv(env, "not-a-hex-key")
+    assert research_provenance.load_attestation_key() is None
+    monkeypatch.setenv(env, "ab" * 32)
+    assert research_provenance.load_attestation_key() == bytes.fromhex(
+        "ab" * 32
     )
-    assert any("approval verifier rejected" in error for error in errors)
+
+
+def test_hmac_sign_and_verify_round_trip(monkeypatch):
+    """Canonical JSON is signed and verified with the same external key."""
+    monkeypatch.setenv(research_provenance.ATTESTATION_KEY_ENV, "cd" * 32)
+    key = research_provenance.load_attestation_key()
+    assert key is not None
+    payload = {"decision": "ADMIT_REAL_DATA_RESEARCH", "fold": 3}
+    signature = research_provenance.sign_attestation(payload, key)
+    assert provenance.is_sha256_hex(signature)
+    assert research_provenance.verify_attestation(payload, signature, key)
+    other_key = bytes.fromhex("ef" * 32)
+    assert (
+        research_provenance.verify_attestation(payload, signature, other_key)
+        is False
+    )
+
+
+def test_no_attestation_key_fails_closed(monkeypatch, verified_inputs):
+    """An absent key blocks admission and verification."""
+    monkeypatch.delenv(research_provenance.ATTESTATION_KEY_ENV, raising=False)
+    evidence = _bind_verified(verified_inputs, lineage=_lineage())
+    assert research_provenance.load_attestation_key() is None
+    errors = _admit(evidence, _record(evidence))
+    assert any("external attestation key is unavailable" in e for e in errors)
+    payload = _attestation_payload(_record(evidence), evidence)
+    signature = research_provenance.sign_attestation(
+        payload, bytes.fromhex("ab" * 32)
+    )
+    assert (
+        research_provenance.verify_attestation(payload, signature, None)
+        is False
+    )
+    with pytest.raises(ValueError, match="attestation key"):
+        research_provenance.sign_attestation(payload, None)
+
+
+def test_tampered_attestation_is_rejected(monkeypatch, verified_inputs):
+    """Neither a changed payload nor a changed signature verifies."""
+    monkeypatch.setenv(research_provenance.ATTESTATION_KEY_ENV, "12" * 32)
+    key = research_provenance.load_attestation_key()
+    assert key is not None
+    evidence = _bind_verified(verified_inputs, lineage=_lineage())
+    record = _record(evidence)
+    payload = _attestation_payload(record, evidence)
+    signature = research_provenance.sign_attestation(payload, key)
+    assert research_provenance.verify_attestation(payload, signature, key)
+    tampered = dict(payload, decision="ALLOW_WITHOUT_VERIFICATION")
+    assert (
+        research_provenance.verify_attestation(tampered, signature, key)
+        is False
+    )
+    errors = _admit(evidence, record, attestation=tampered, signature=signature)
+    assert any("signature is invalid" in e for e in errors)
+    signed_tampered = research_provenance.sign_attestation(tampered, key)
+    errors = _admit(
+        evidence, record, attestation=tampered, signature=signed_tampered
+    )
+    assert any("decision mismatch" in e for e in errors)
+    assert (
+        research_provenance.verify_attestation(payload, "0" * 64, key) is False
+    )
+    errors = _admit(evidence, record, attestation=payload, signature="0" * 64)
+    assert any("signature is invalid" in e for e in errors)
 
 
 def test_admission_rejects_a_temporary_trust_root(verified_inputs):
-    """Governed production origin is a requirement, not a label."""
+    """Trust-root paths are facts for an external verifier, not flags."""
     evidence = _bind_verified(verified_inputs, lineage=_lineage())
-    assert evidence.trust_root_is_production is False
+    assert all(
+        research_provenance.is_production_trust_root(root) is False
+        for root in evidence.trust_roots
+    )
     errors = _admit(evidence, _record(evidence))
-    assert any("production trust root" in error for error in errors)
+    assert any("external attestation key is unavailable" in e for e in errors)
 
 
 def test_admission_rejects_a_mismatched_recomputed_digest(verified_inputs):
@@ -694,25 +863,79 @@ def test_synthetic_and_unverified_records_cannot_be_promoted(verified_inputs):
 
 
 def test_temporary_trust_root_can_never_grant_production_real_admission(
-    verified_inputs,
+    verified_inputs, monkeypatch
 ):
-    """A test trust root is not a governed root under any verifier."""
+    """A test trust root and an environment key cannot qualify bytes here."""
+    monkeypatch.setenv(research_provenance.ATTESTATION_KEY_ENV, "34" * 32)
     evidence = _bind_verified(verified_inputs, lineage=_lineage())
-    assert evidence.verification_status == "VERIFIED"
-    assert evidence.trust_root_is_production is False
-    for verifier in (_approve, provenance.fail_closed_approval):
-        errors = _admit(evidence, _record(evidence), verifier=verifier)
-        assert any("production trust root" in error for error in errors)
-        assert errors
+    record = _record(evidence)
+    errors = _admit(evidence, record)
+    assert any("external attestation signature is missing" in e for e in errors)
+    assert errors
+    assert all(
+        research_provenance.is_production_trust_root(root) is False
+        for root in evidence.trust_roots
+    )
 
 
 def test_permissive_verifier_alone_never_admits_temporary_evidence(
     verified_inputs,
 ):
-    """Approval injection cannot replace governed provenance capability."""
+    """No boolean callback or injected verifier can replace an attestation."""
     evidence = _bind_verified(verified_inputs, lineage=_lineage())
-    errors = _admit(
-        evidence, _record(evidence), verifier=lambda _reference: True
-    )
-    assert any("production trust root" in error for error in errors)
+    record = _record(evidence)
+    assert not hasattr(research_provenance, "admit_with_verifier")
+    errors = _admit(evidence, record)
+    assert any("external attestation key is unavailable" in e for e in errors)
     assert errors
+
+
+def _canonical_payload_bytes(value: bytes) -> bytes:
+    """Canonicalize one decoded JSON payload for digest tests."""
+    return json.dumps(
+        json.loads(value), sort_keys=True, separators=(",", ":")
+    ).encode()
+
+
+def _chain_digest(value: bytes) -> str:
+    """Digest the canonical JSON representation of one byte payload."""
+    return hashlib.sha256(_canonical_payload_bytes(value)).hexdigest()
+
+
+def _strip_json_spaces(value: bytes) -> bytes:
+    """Apply a deterministic normalization that removes JSON whitespace."""
+    return value.replace(b" ", b"")
+
+
+def test_transformation_chain_accepts_declared_normalisation():
+    """Matching raw bytes, canonical bytes and digest prove the chain."""
+    raw = b'{ "close": 10.0 }'
+    canonical = b'{"close":10.0}'
+    expected = _chain_digest(canonical)
+    result = research_provenance.verify_transformation_chain(
+        raw, canonical, _strip_json_spaces, _chain_digest, expected
+    )
+    assert result == expected
+
+
+def test_transformation_chain_rejects_unrelated_raw_bytes():
+    """Unrelated raw bytes cannot borrow a valid-looking dataset digest."""
+    raw = b'{"unrelated":true}'
+    canonical = b'{"close":10.0}'
+    expected = _chain_digest(canonical)
+    with pytest.raises(ValueError, match="transformation chain mismatch"):
+        research_provenance.verify_transformation_chain(
+            raw, canonical, lambda value: value, _chain_digest, expected
+        )
+    with pytest.raises(ValueError, match="digest mismatch"):
+        research_provenance.verify_transformation_chain(
+            raw, raw, lambda value: value, _chain_digest, expected
+        )
+    with pytest.raises(ValueError, match="digest mismatch"):
+        research_provenance.verify_transformation_chain(
+            raw, raw, lambda value: value, _chain_digest, "f" * 64
+        )
+    with pytest.raises(ValueError, match="must be bytes"):
+        research_provenance.verify_transformation_chain(
+            raw.decode(), raw, lambda value: value, _chain_digest, expected
+        )

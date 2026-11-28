@@ -1,36 +1,41 @@
 #!/usr/bin/env python3
-"""Fail-closed binding of verified capture artifacts to research evidence.
+"""Offline provenance verification and a future external attestation library.
+
+This module is OFFLINE verification only. It cannot grant REAL_DATA_RESEARCH;
+production admission is external and unavailable in this build.
 
 A declared hash is not evidence. SHA-256 proves integrity, not origin: a
 matching digest only shows that bytes are identical to a previously stored
-artifact. No production REAL_DATA_RESEARCH artifact exists in this release,
-and temporary test trust roots cannot grant production status. Real research
-admission therefore requires byte-backed manifests under the governed trust
-root, the weakest parent classification, and an approval verifier that fails
-closed when no external approval system is available. Verification capability
-is an import-time secret: artifacts cannot assert it by construction, and no
-caller may override the governed production root.
+artifact. Production REAL_DATA_RESEARCH admission runs in a separate external
+verifier service; this module holds no token, trust root or approval capability
+an in-process caller could present. ``verify_capture_artifact`` and
+``bind_dataset_evidence`` build unsigned, offline drafts. The HMAC helpers below
+are for a future service that holds its key in the environment, never in the
+repository. ``verify_transformation_chain`` proves that the analysed bytes came
+from the captured raw bytes through a deterministic normalisation.
 """
 
 from __future__ import annotations
 
 import hashlib
+import hmac
 import importlib
 import json
-import secrets
+import os
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 _provenance = importlib.import_module("data_provenance")
 
 ROOT = Path(__file__).resolve().parent.parent
 PRODUCTION_TRUST_ROOT = ROOT / "reference-data" / "capture-trust"
-_VERIFIER_TOKEN = secrets.token_hex(16)
+ATTESTATION_KEY_ENV = "QUANT_RESEARCH_ATTESTATION_KEY"
+_ATTESTATION_DECISION = "ADMIT_REAL_DATA_RESEARCH"
 
 UNKNOWN = _provenance.UNKNOWN
 MANDATORY_PROVENANCE_FIELDS = _provenance.MANDATORY_PROVENANCE_FIELDS
@@ -48,6 +53,18 @@ ALLOWED_SOURCE_HOSTS = frozenset(
         "public.fyers.in",
         "www.nseindia.in",
         "nseindia.com",
+        "api-t1.fyers.in",
+    }
+)
+_CREDENTIAL_QUERY_KEYS = frozenset(
+    {
+        "token",
+        "access_token",
+        "app_id",
+        "key",
+        "secret",
+        "password",
+        "auth",
     }
 )
 _PATH_FIELDS = ("raw_path", "decoded_path")
@@ -71,6 +88,95 @@ _LINEAGE_KEYS = frozenset(
         "instrument_registry_digest",
     }
 )
+
+
+def load_attestation_key() -> bytes | None:
+    """Read a 64-hex HMAC key from the environment; fail closed otherwise."""
+    value = os.environ.get(ATTESTATION_KEY_ENV, "")
+    if not is_sha256_hex(value):
+        return None
+    return bytes.fromhex(value)
+
+
+def _attestation_key(key: bytes) -> bytes:
+    """Require the 32 raw bytes produced by ``load_attestation_key``."""
+    if isinstance(key, bytes) and len(key) == 32:
+        return key
+    raise ValueError("attestation key must be 32 bytes from the environment")
+
+
+def _canonical_bytes(payload: Any) -> bytes:
+    """Serialize one payload as strict canonical UTF-8 JSON bytes."""
+    try:
+        return json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise ValueError("payload is not canonical JSON") from exc
+
+
+def sign_attestation(payload: Any, key: bytes) -> str:
+    """Sign canonical JSON with HMAC-SHA256 using an environment-held key."""
+    return hmac.new(
+        _attestation_key(key), _canonical_bytes(payload), hashlib.sha256
+    ).hexdigest()
+
+
+def verify_attestation(payload: Any, signature: str, key: bytes | None) -> bool:
+    """Verify one signature in constant time; a missing key cannot verify."""
+    if key is None:
+        return False
+    if not isinstance(signature, str) or not is_sha256_hex(signature):
+        return False
+    try:
+        expected = sign_attestation(payload, key)
+    except ValueError:
+        return False
+    return hmac.compare_digest(expected, signature.lower())
+
+
+def _payload_digest(payload: Any) -> str:
+    """Return the canonical SHA-256 digest binding an attestation to data."""
+    return hashlib.sha256(_canonical_bytes(payload)).hexdigest()
+
+
+def verify_transformation_chain(
+    raw_bytes: bytes,
+    canonical_bytes: bytes,
+    normalise: Callable[[bytes], bytes],
+    canonical_digest: Callable[[bytes], str],
+    expected_digest: str,
+) -> str:
+    """Recompute a digest through the declared raw-to-canonical transform.
+
+    The supplied normalisation must reproduce the analysed canonical bytes
+    from the captured raw bytes before their digest can match the expectation.
+    Unrelated raw bytes therefore cannot inherit a dataset's digest.
+    """
+    if not isinstance(raw_bytes, bytes) or not isinstance(
+        canonical_bytes, bytes
+    ):
+        raise ValueError("raw_bytes and canonical_bytes must be bytes")
+    transformed = normalise(raw_bytes)
+    if not isinstance(transformed, bytes):
+        raise ValueError("normalise must return bytes")
+    if transformed != canonical_bytes:
+        raise ValueError(
+            "transformation chain mismatch: normalised raw bytes do not "
+            "match canonical bytes"
+        )
+    computed = canonical_digest(canonical_bytes)
+    if not is_sha256_hex(computed):
+        raise ValueError("canonical digest is not a SHA-256 hex digest")
+    if computed != expected_digest:
+        raise ValueError(
+            f"transformation chain digest mismatch: computed {computed}, "
+            f"expected {expected_digest}"
+        )
+    return computed
 
 
 @dataclass(frozen=True)
@@ -105,14 +211,18 @@ class VerifiedArtifact(_CapturedFields):
     parent_classifications: tuple[str, ...]
     licensing_and_retention_status: str
     manifest_digest: str
-    verification_token: str = ""
     trust_root: str = ""
-    verification_status: str = "VERIFIED"
 
 
 @dataclass(frozen=True)
 class BoundDatasetEvidence:
-    """Evidence recomputed from the data actually presented for analysis."""
+    """Unsigned offline draft recomputed from the data presented for analysis.
+
+    No field in this draft is an admission capability. The
+    ``transformation_verified`` flag reports raw-to-canonical lineage only;
+    trust-root paths and manifest digests are facts for an external verifier,
+    not flags that promote a record here.
+    """
 
     dataset_digest: str
     universe_digest: str
@@ -123,9 +233,9 @@ class BoundDatasetEvidence:
     parent_classifications: tuple[str, ...]
     effective_classification: str
     lineage_digests: tuple[tuple[str, str], ...]
-    trust_root_is_production: bool
-    verification_tokens: tuple[str, ...]
-    verification_status: str
+    trust_roots: tuple[str, ...]
+    manifest_digests: tuple[str, ...]
+    transformation_verified: bool = False
 
 
 def is_production_trust_root(
@@ -190,7 +300,7 @@ def _required_integer(record: Mapping[str, Any], key: str) -> int:
 
 
 def _validated_source_url(value: str) -> str:
-    """Require HTTPS, an allowlisted host, and no credentials/query/fragment."""
+    """Require HTTPS, an allowlisted host and a credential-free query."""
     parts = urlsplit(value)
     if parts.scheme != "https":
         raise ValueError(f"source_url must use HTTPS: {value!r}")
@@ -200,8 +310,17 @@ def _validated_source_url(value: str) -> str:
         )
     if parts.username is not None or parts.password is not None:
         raise ValueError("source_url must not contain credentials")
-    if parts.query or parts.fragment:
-        raise ValueError("source_url must not contain a query or fragment")
+    if parts.fragment:
+        raise ValueError("source_url must not contain a fragment")
+    if parts.query:
+        for pair in parts.query.split("&"):
+            key = unquote_plus(pair.split("=", maxsplit=1)[0]).strip().lower()
+            if not key:
+                raise ValueError("source_url query contains an empty key")
+            if key in _CREDENTIAL_QUERY_KEYS:
+                raise ValueError(
+                    f"source_url query contains a credential-like key: {key!r}"
+                )
     return value
 
 
@@ -342,7 +461,6 @@ def verify_capture_artifact(
             record, "licensing_and_retention_status"
         ),
         manifest_digest=hashlib.sha256(manifest_bytes).hexdigest(),
-        verification_token=_VERIFIER_TOKEN,
         trust_root=str(resolved_root),
     )
 
@@ -375,8 +493,16 @@ def bind_dataset_evidence(
     calendar_records: Any,
     canonical_digest: Callable[[Any], str],
     lineage: Mapping[str, str] | None = None,
+    normalise: Callable[[bytes], bytes] | None = None,
+    raw_bytes: bytes | None = None,
 ) -> BoundDatasetEvidence:
-    """Bind the actual history and records to byte-verified artifacts."""
+    """Build an unsigned draft binding analysed data to verified artifacts.
+
+    An optional deterministic ``normalise`` checks raw-to-canonical lineage;
+    a failed chain only marks the draft unverified. The result carries no
+    admission status: an external verifier must re-check the manifests, trust
+    roots and signed attestation.
+    """
     dataset_digest = canonical_digest(history)
     universe_digest = canonical_digest(universe_records)
     calendar_digest = canonical_digest(calendar_records)
@@ -399,12 +525,27 @@ def bind_dataset_evidence(
         [artifact.classification for artifact in artifacts]
         + list(parent_classes)
     )
-    production_root = str(PRODUCTION_TRUST_ROOT.resolve())
-    verified = all(
-        artifact.verification_status == "VERIFIED"
-        and artifact.verification_token == _VERIFIER_TOKEN
-        for artifact in artifacts
-    )
+    transformation_verified = False
+    if normalise is not None:
+        if not isinstance(raw_bytes, bytes):
+            raise ValueError("raw_bytes is required when normalise is supplied")
+
+        def _chain_digest(value: bytes) -> str:
+            """Digest canonical bytes with the caller's digest function."""
+            return canonical_digest(json.loads(value))
+
+        try:
+            verify_transformation_chain(
+                raw_bytes,
+                _canonical_bytes(history),
+                normalise,
+                _chain_digest,
+                dataset_digest,
+            )
+        except ValueError:
+            transformation_verified = False
+        else:
+            transformation_verified = True
     return BoundDatasetEvidence(
         dataset_digest=dataset_digest,
         universe_digest=universe_digest,
@@ -417,15 +558,11 @@ def bind_dataset_evidence(
         parent_classifications=parent_classes,
         effective_classification=effective,
         lineage_digests=_lineage_pairs(lineage),
-        trust_root_is_production=all(
-            artifact.trust_root == production_root
-            and artifact.verification_token == _VERIFIER_TOKEN
-            for artifact in artifacts
+        trust_roots=tuple(artifact.trust_root for artifact in artifacts),
+        manifest_digests=tuple(
+            artifact.manifest_digest for artifact in artifacts
         ),
-        verification_tokens=tuple(
-            artifact.verification_token for artifact in artifacts
-        ),
-        verification_status="VERIFIED" if verified else "UNVERIFIED",
+        transformation_verified=transformation_verified,
     )
 
 
@@ -447,14 +584,52 @@ def _record_lineage(record: Mapping[str, Any]) -> dict[str, str]:
     return lineage
 
 
-def admission_errors(
+def _attestation_binding_errors(
+    record: Mapping[str, Any],
+    evidence: BoundDatasetEvidence | None,
+    reference: Any,
+    attestation: Mapping[str, Any],
+) -> list[str]:
+    """Check that a verified attestation binds this exact submission."""
+    try:
+        record_digest = _payload_digest(record)
+    except ValueError:
+        record_digest = UNKNOWN
+    bound_reference = reference if isinstance(reference, str) else UNKNOWN
+    expected = {
+        "decision": _ATTESTATION_DECISION,
+        "approval_reference": bound_reference,
+        "record_digest": record_digest,
+        "dataset_digest": (
+            evidence.dataset_digest if evidence is not None else UNKNOWN
+        ),
+        "source_artifact_digest": (
+            evidence.source_artifact_digest if evidence is not None else UNKNOWN
+        ),
+    }
+    return [
+        f"external attestation {field} mismatch"
+        for field, value in expected.items()
+        if attestation.get(field) != value
+    ]
+
+
+def offline_admission_draft_errors(
     *,
     record: Mapping[str, Any],
     evidence: BoundDatasetEvidence | None,
     authorization: Any,
-    approval_verifier: Callable[[str], bool],
+    attestation: Mapping[str, Any] | None = None,
+    signature: str | None = None,
 ) -> list[str]:
-    """Return sorted, precise reasons a record is not admissible as real."""
+    """Collect offline draft defects for a future external verifier.
+
+    An empty result is NOT admission: this module cannot grant
+    REAL_DATA_RESEARCH and no sink or analysis path uses this helper to admit
+    a record. No boolean verifier or declared trust flag is accepted; a key is
+    read only from the environment and is absent in this process. The
+    attestation binds an external decision to the exact record and evidence.
+    """
     errors: list[str] = []
     experiment_class = _value(record.get("experiment_classification", UNKNOWN))
     if experiment_class != "REAL_DATA_RESEARCH":
@@ -465,20 +640,6 @@ def admission_errors(
     if evidence is None:
         errors.append("REAL_DATA_RESEARCH requires bound dataset evidence")
     else:
-        if evidence.verification_status != "VERIFIED":
-            errors.append(
-                "evidence verification status is "
-                f"{evidence.verification_status!r}, not VERIFIED"
-            )
-        tokens = evidence.verification_tokens
-        if len(tokens) != 3 or any(
-            token != _VERIFIER_TOKEN for token in tokens
-        ):
-            errors.append(
-                "evidence verification tokens are not from the trusted verifier"
-            )
-        if not evidence.trust_root_is_production:
-            errors.append("REAL_DATA_RESEARCH requires a production trust root")
         if evidence.effective_classification not in REAL_SOURCE_CLASSES:
             errors.append(
                 "evidence classification is not a real source: "
@@ -512,6 +673,27 @@ def admission_errors(
     reference = getattr(authorization, "approval_reference", UNKNOWN)
     if not isinstance(reference, str) or not reference.strip():
         errors.append("approval_reference must be a non-empty string")
-    elif approval_verifier(reference) is not True:
-        errors.append(f"approval verifier rejected reference {reference!r}")
+    key = load_attestation_key()
+    if key is None:
+        errors.append("external attestation key is unavailable")
+    elif attestation is None or signature is None:
+        errors.append("external attestation signature is missing")
+    elif not verify_attestation(attestation, signature, key):
+        errors.append("external attestation signature is invalid")
+    else:
+        errors.extend(
+            _attestation_binding_errors(
+                record, evidence, reference, attestation
+            )
+        )
     return sorted(errors)
+
+
+def admission_errors(**kwargs: Any) -> list[str]:
+    """Backwards-compatible alias; an empty result is NOT admission.
+
+    Use ``offline_admission_draft_errors`` directly. This alias exists only for
+    callers that still check draft defects under the older name and grants no
+    in-process REAL_DATA_RESEARCH capability.
+    """
+    return offline_admission_draft_errors(**kwargs)
