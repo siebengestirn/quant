@@ -89,8 +89,8 @@ their digests and byte counts against the capture manifest. A verifier-issued
 capability token and the fixed production trust root are checked at the final
 append-only write path; dataclass construction alone cannot manufacture them.
 
-At admission the dataset digest is recomputed from the data actually being
-analysed. Universe and calendar digests must match separately verified
+At admission the dataset digest is recomputed from the analysed data itself.
+Universe and calendar digests must match separately verified
 artifacts, and a derived dataset inherits the weakest classification of all
 its parents. Synthetic, reference-only and unverified parents cannot be
 promoted. Approval is a separate, independently verifiable record; the default
