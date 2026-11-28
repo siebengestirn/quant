@@ -99,9 +99,11 @@ def test_authorization_validation_fails_closed():
         classification=provenance.DataClassification.SIMULATED_MARKET_DATA,
         approved_by="tester",
         reason="offline synthetic fixture",
+        approval_reference="test-approval-1",
     )
     assert auth.classification == "SIMULATED_MARKET_DATA"
     assert auth.approved_by == "tester"
+    assert auth.approval_reference == "test-approval-1"
     for classification in (
         "UNVERIFIED",
         "RESEARCH_OUTPUT",
@@ -114,6 +116,7 @@ def test_authorization_validation_fails_closed():
                 classification=classification,
                 approved_by="tester",
                 reason="offline synthetic fixture",
+                approval_reference="test-approval-1",
             )
     for approved_by, reason in (
         ("", "offline synthetic fixture"),
@@ -128,6 +131,7 @@ def test_authorization_validation_fails_closed():
                 classification="SIMULATED_MARKET_DATA",
                 approved_by=approved_by,
                 reason=reason,
+                approval_reference="test-approval-1",
             )
 
 
@@ -153,3 +157,87 @@ def test_require_real_source_refuses_every_non_real_class():
         "DERIVED_DATASET",
     ):
         assert provenance.require_real_source(classification, "a" * 64) is None
+
+
+def test_authorization_requires_non_blank_approval_reference():
+    """An approval reference is an attestation, not an optional label."""
+    authorization = provenance.ExperimentAuthorization(
+        classification=provenance.DataClassification.PROVIDER_API_CAPTURE,
+        approved_by="tester",
+        reason="offline provenance test",
+        approval_reference="approval-42",
+    )
+    assert authorization.approval_reference == "approval-42"
+
+
+@pytest.mark.parametrize("reference", ["", "   ", None, 42])
+def test_authorization_rejects_invalid_approval_reference(reference):
+    """Blank, missing and non-string references cannot authorize anything."""
+    with pytest.raises(ValueError, match="approval_reference"):
+        provenance.ExperimentAuthorization(
+            classification="SIMULATED_MARKET_DATA",
+            approved_by="tester",
+            reason="offline provenance test",
+            approval_reference=reference,
+        )
+
+
+def test_classification_rank_is_exact():
+    """The rank vocabulary records the documented trust ordering."""
+    assert provenance.CLASSIFICATION_RANK == {
+        "SYNTHETIC_TEST_FIXTURE": 0,
+        "SIMULATED_MARKET_DATA": 0,
+        "UNVERIFIED": 0,
+        "RESEARCH_OUTPUT": 0,
+        "OFFICIAL_PUBLIC_REFERENCE_SNAPSHOT": 1,
+        "DERIVED_DATASET": 2,
+        "PROVIDER_API_CAPTURE": 3,
+        "PROVIDER_STREAM_CAPTURE": 3,
+        "EXCHANGE_OFFICIAL_CAPTURE": 3,
+    }
+
+
+def test_weakest_classification_inherits_the_weakest_parent():
+    """A derived result is only as trustworthy as its weakest input."""
+    enum = provenance.DataClassification
+    assert provenance.weakest_classification([]) == "UNVERIFIED"
+    assert (
+        provenance.weakest_classification(
+            [enum.PROVIDER_API_CAPTURE, enum.EXCHANGE_OFFICIAL_CAPTURE]
+        )
+        == "PROVIDER_API_CAPTURE"
+    )
+    assert (
+        provenance.weakest_classification(
+            [
+                enum.DERIVED_DATASET,
+                enum.SIMULATED_MARKET_DATA,
+                enum.PROVIDER_API_CAPTURE,
+            ]
+        )
+        == "SIMULATED_MARKET_DATA"
+    )
+    assert (
+        provenance.weakest_classification(
+            [enum.PROVIDER_API_CAPTURE, enum.OFFICIAL_PUBLIC_REFERENCE_SNAPSHOT]
+        )
+        == "OFFICIAL_PUBLIC_REFERENCE_SNAPSHOT"
+    )
+    assert (
+        provenance.weakest_classification(
+            [enum.PROVIDER_API_CAPTURE, enum.UNVERIFIED]
+        )
+        == "UNVERIFIED"
+    )
+    assert (
+        provenance.weakest_classification(
+            [enum.PROVIDER_API_CAPTURE, "UNKNOWN"]
+        )
+        == "UNKNOWN"
+    )
+
+
+def test_fail_closed_approval_refuses_every_reference():
+    """No external approval system exists, so no reference is approved."""
+    for reference in ("", "approval-1", "anything"):
+        assert provenance.fail_closed_approval(reference) is False
