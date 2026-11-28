@@ -16,6 +16,7 @@ import importlib.util
 import json
 import stat
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -145,7 +146,7 @@ def test_valid_seven_field_candle_is_accepted() -> None:
     """A canonical seven-field candle validates with a raw SHA-256 digest."""
     response = _success([_row()])
     outcome = _fetch(client=FakeClient([response]))
-    assert outcome.status == "OK"
+    assert outcome.status == "PARSED_NOT_RECONCILED"
     assert outcome.rejections == ()
     assert len(outcome.records) == 1
     candle = outcome.records[0]
@@ -201,7 +202,7 @@ def test_open_interest_sentinel_contract() -> None:
     """OI accepts -1, zero and large exact ints below 2**63 only."""
     for value in (-1, 0, 2**62 + 1):
         outcome = _fetch([_row(oi=value)])
-        assert outcome.status == "OK"
+        assert outcome.status == "PARSED_NOT_RECONCILED"
         assert outcome.rejections == ()
         assert outcome.records[0].open_interest == value
 
@@ -235,16 +236,16 @@ def test_out_of_order_rows_are_sorted_deterministically() -> None:
         "2024-01-03",
         "2024-01-04",
     ]
-    assert first.status == "OK"
+    assert first.status == "PARSED_NOT_RECONCILED"
 
 
 def test_missing_session_gap_is_detected() -> None:
-    """An injected expected calendar detects absent sessions explicitly."""
+    """An injected verified calendar makes an absent session PARTIAL."""
     config = upstox.FetchConfig(expected_sessions=["2024-01-02", "2024-01-03"])
     outcome = _fetch(config=config, end="2024-01-03")
-    assert outcome.status == "REJECTED"
+    assert outcome.status == "PARTIAL"
     assert outcome.missing_dates == ("2024-01-03",)
-    assert outcome.rejections[0].reason == "missing sessions"
+    assert outcome.rejections == ()
 
 
 def test_rate_limit_error_is_classified() -> None:
@@ -283,7 +284,7 @@ def test_batching_and_authenticated_url_contract() -> None:
     outcome = _fetch(
         client=client, config=config, start="2024-01-01", end="2024-01-05"
     )
-    assert outcome.status == "OK"
+    assert outcome.status == "PARSED_NOT_RECONCILED"
     assert [batch.start for batch in outcome.batches] == [
         "2024-01-01",
         "2024-01-03",
@@ -333,7 +334,7 @@ def test_official_route_exact_contract() -> None:
         config=config,
         enable_network=True,
     )
-    assert outcome.status == "OK"
+    assert outcome.status == "PARSED_NOT_RECONCILED"
     assert outcome.instrument_key == OFFICIAL_KEY
     assert client.calls == [OFFICIAL_URL]
     assert client.headers == [
@@ -436,7 +437,7 @@ def test_raw_persistence_and_replay_parity(tmp_path: Path) -> None:
     fetched = _fetch(client=client, config=config)
     replayed = upstox.replay_daily(tmp_path, canonical_id=CANONICAL_ID)
     assert fetched == replayed
-    assert fetched.status == "OK"
+    assert fetched.status == "COMPLETE"
 
     raw_path = tmp_path / fetched.batches[0].file_name
     assert raw_path.read_bytes() == response.body
@@ -681,7 +682,7 @@ def test_same_host_redirect_is_followed(location: str) -> None:
     """An allowlisted same-host HTTPS redirect is followed with the token."""
     client = FakeClient([_redirect(location), _success([_row()])])
     outcome = _fetch(client=client)
-    assert outcome.status == "OK"
+    assert outcome.status == "PARSED_NOT_RECONCILED"
     assert outcome.records[0].session == "2024-01-02"
     assert len(client.seen()) == 2
     assert all(
@@ -832,14 +833,17 @@ def test_bounded_timeout_is_passed_to_supporting_clients() -> None:
             return tuple(self.calls)
 
     client = TimeoutClient()
-    assert _fetch(client=client).status == "OK"
+    assert _fetch(client=client).status == "PARSED_NOT_RECONCILED"
     assert client.timeouts == [upstox.DEFAULT_TIMEOUT_SECONDS]
     assert 0 < client.timeouts[0] <= upstox.MAX_TIMEOUT_SECONDS
     assert len(client.seen()) == 1
 
     configured = TimeoutClient()
     config = upstox.FetchConfig(timeout_seconds=2.5)
-    assert _fetch(client=configured, config=config).status == "OK"
+    assert (
+        _fetch(client=configured, config=config).status
+        == "PARSED_NOT_RECONCILED"
+    )
     assert configured.timeouts == [2.5]
     for timeout in (0, -1, upstox.MAX_TIMEOUT_SECONDS + 1):
         with pytest.raises(upstox.ConfigError):
@@ -855,7 +859,10 @@ def test_rate_limit_retries_are_bounded_and_classified() -> None:
         max_rate_limit_retries=upstox.MAX_RATE_LIMIT_RETRIES
     )
     recovered = FakeClient([limited, limited, limited, _success([_row()])])
-    assert _fetch(client=recovered, config=config).status == "OK"
+    assert (
+        _fetch(client=recovered, config=config).status
+        == "PARSED_NOT_RECONCILED"
+    )
     assert len(recovered.seen()) == 4
 
     exhausted = FakeClient([limited] * (upstox.MAX_RATE_LIMIT_RETRIES + 1))
@@ -1018,7 +1025,7 @@ def test_configurable_auto_follow_flag_is_disabled(attribute: str) -> None:
     assert upstox.enforce_transport_policy(client) == "manual"
     assert getattr(client, attribute) is False
     assert not client.calls
-    assert _fetch(client=client).status == "OK"
+    assert _fetch(client=client).status == "PARSED_NOT_RECONCILED"
     assert getattr(client, attribute) is False
     assert len(client.seen()) == 1
 
@@ -1040,7 +1047,7 @@ def test_call_level_redirect_controls_are_forced_off() -> None:
     same = _request_url()
     explicit = ExplicitRedirectClient([_redirect(same), _success([_row()])])
     assert upstox.enforce_transport_policy(explicit) == "follow_redirects"
-    assert _fetch(client=explicit).status == "OK"
+    assert _fetch(client=explicit).status == "PARSED_NOT_RECONCILED"
     assert explicit.options == [
         {"follow_redirects": False, "timeout": upstox.DEFAULT_TIMEOUT_SECONDS},
         {"follow_redirects": False, "timeout": upstox.DEFAULT_TIMEOUT_SECONDS},
@@ -1048,7 +1055,7 @@ def test_call_level_redirect_controls_are_forced_off() -> None:
 
     keyword = KeywordRedirectClient([_success([_row()])])
     assert upstox.enforce_transport_policy(keyword) == "allow_redirects"
-    assert _fetch(client=keyword).status == "OK"
+    assert _fetch(client=keyword).status == "PARSED_NOT_RECONCILED"
     assert keyword.options == [
         {
             "allow_redirects": False,
@@ -1079,7 +1086,7 @@ def test_redirect_budget_is_reduced_to_zero_when_writable() -> None:
     writable = BudgetClient([_success([_row()])], writable=True)
     assert upstox.enforce_transport_policy(writable) == "manual"
     assert writable.max_redirects == 0
-    assert _fetch(client=writable).status == "OK"
+    assert _fetch(client=writable).status == "PARSED_NOT_RECONCILED"
 
     stubborn = BudgetClient([])
     with pytest.raises(upstox.TransportError) as caught:
@@ -1121,7 +1128,7 @@ def test_credentials_are_reapplied_only_to_approved_destinations() -> None:
     """Each hop gets fresh credentials only after destination validation."""
     same = _request_url()
     client = ExplicitRedirectClient([_redirect(same), _success([_row()])])
-    assert _fetch(client=client).status == "OK"
+    assert _fetch(client=client).status == "PARSED_NOT_RECONCILED"
     assert client.seen() == (same, same)
     assert all(
         url.startswith("https://api.upstox.com/v3/historical-candle/")
@@ -1188,7 +1195,9 @@ def test_limits_and_retries_hold_with_explicit_redirect_control(
     limited = upstox.HttpResponse(429, b"", {"Retry-After": "1"})
     config = upstox.FetchConfig(max_rate_limit_retries=1)
     client = ExplicitRedirectClient([limited, _success([_row()])])
-    assert _fetch(client=client, config=config).status == "OK"
+    assert (
+        _fetch(client=client, config=config).status == "PARSED_NOT_RECONCILED"
+    )
     assert len(client.seen()) == 2
     assert all(option["follow_redirects"] is False for option in client.options)
     assert all(
@@ -1210,7 +1219,7 @@ def test_raw_manifest_records_enforced_redirect_policy(tmp_path: Path) -> None:
     """Raw evidence states that the transport policy was checked."""
     config = upstox.FetchConfig(raw_dir=tmp_path)
     outcome = _fetch(config=config)
-    assert outcome.status == "OK"
+    assert outcome.status == "PARSED_NOT_RECONCILED"
     manifest_path = next(tmp_path.glob("*.manifest.json"))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest[upstox.REDIRECT_POLICY_KEY] is True
@@ -1227,7 +1236,10 @@ def test_historical_session_omission_is_explicit_in_raw_evidence(
         _row(),
         _row(stamp="2024-01-03T00:00:00+05:30"),
     ]
-    assert _fetch(rows, config=config, end="2024-01-04").status == "OK"
+    assert (
+        _fetch(rows, config=config, end="2024-01-04").status
+        == "PARSED_NOT_RECONCILED"
+    )
     manifest = json.loads(
         next(tmp_path.glob("*.manifest.json")).read_text(encoding="utf-8")
     )
@@ -1239,9 +1251,55 @@ def test_historical_session_omission_is_explicit_in_raw_evidence(
         canonical_id=CANONICAL_ID,
         expected_sessions=["2024-01-02", "2024-01-03", "2024-01-04"],
     )
-    assert replayed.status == "REJECTED"
+    assert replayed.status == "PARTIAL"
     assert replayed.missing_dates == ("2024-01-04",)
-    assert replayed.rejections[0].reason == "missing sessions"
+    assert replayed.rejections == ()
+
+
+def test_completeness_statuses_are_explicit_and_never_inferred() -> None:
+    """Three explicit statuses follow only from parsed and calendar evidence."""
+    one = _fetch([_row()])
+    assert one.status == "PARSED_NOT_RECONCILED"
+    assert one.missing_dates == ()
+
+    config = upstox.FetchConfig(expected_sessions=["2024-01-02"])
+    complete = _fetch([_row()], config=config)
+    assert complete.status == "COMPLETE"
+    assert complete.missing_dates == ()
+
+    rejected = _fetch([_row(volume=-1)])
+    assert rejected.status == "REJECTED"
+    assert rejected.rejections[0].reason == "invalid volume"
+
+    invalid = _fetch(
+        [_row()],
+        config=upstox.FetchConfig(expected_sessions=["not-a-date"]),
+    )
+    assert invalid.status == "REJECTED"
+
+
+def test_replay_without_expected_sessions_is_not_reconciled(
+    tmp_path: Path,
+) -> None:
+    """Replay of a calendar-free fetch never claims COMPLETE."""
+    config = upstox.FetchConfig(raw_dir=tmp_path)
+    _fetch(config=config)
+    replayed = upstox.replay_daily(tmp_path, canonical_id=CANONICAL_ID)
+    assert replayed.status == "PARSED_NOT_RECONCILED"
+    assert replayed.records[0].session == "2024-01-02"
+
+
+def test_fetch_outcome_rejects_unknown_status() -> None:
+    """Only the four documented outcome statuses are constructible."""
+    assert tuple(item.value for item in upstox.OutcomeStatus) == (
+        "PARSED_NOT_RECONCILED",
+        "PARTIAL",
+        "COMPLETE",
+        "REJECTED",
+    )
+    fetched = _fetch([_row()])
+    with pytest.raises(ValueError, match="invalid outcome status"):
+        replace(fetched, status="OK")
 
 
 def test_websocket_market_feed_policy_is_documented_as_separate() -> None:
