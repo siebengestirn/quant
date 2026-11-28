@@ -437,7 +437,8 @@ PR #71 merges.
 These modules are present in the current working source after the release
 baseline. They are offline Python code with injected I/O and mocked tests;
 they are not a product release and do not change the R8.4.3 / PR #67
-baseline or the PR #70 latest-source distinction.
+baseline or the current latest-source distinction recorded in the release
+status document.
 
 - `python/instrument_master.py` adds an append-only bitemporal Observation
   registry with `as_of`, `resolve`, canonical-ID/provider-alias resolution
@@ -455,7 +456,13 @@ baseline or the PR #70 latest-source distinction.
 - `python/upstox_v3.py` is a read-only V3 historical daily adapter with
   injected HTTP and network disabled by default; `python/fyers_socket.py`
   is a read-only Data Socket adapter with an injected transport and the
-  General Socket explicitly forbidden. Both are NOT QUALIFIED.
+  General Socket explicitly forbidden. Both are NOT QUALIFIED. The V3
+  historical route uses the documented `days/1` path and is still offline.
+  `python/fyers_history.py` is a separate read-only FYERS historical candle
+  adapter with injected transport; it makes no live request and performs no
+  trading. `python/research_provenance.py` verifies source bytes, binds
+  dataset digests and fails closed on real-data admission; no production
+  trust root is populated.
 
 No live provider qualification, exchange status source, real NSE calendar
 or corporate-action data, research acceptance or full W1 exit is claimed.
@@ -479,8 +486,9 @@ is permitted until the corresponding exit evidence above is recorded.
 
 ## Current source record
 
- Current source record — PR #90; release PR #67; W1 71 tests;
+ Current source record — PR #93; release PR #67; W1 71 tests;
  4 required checks; PORTABLE_RESEARCH;
  GATED_NOT_RUN; NOT_OBSERVED;
  CHECKED; R8.4.3 COMPLETE.
+ Research admission fail closed; no live qualification.
  Research evidence quarantined; no live qualification.

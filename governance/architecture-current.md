@@ -272,8 +272,9 @@ the prior captures are retained in `governance/branch-protection-capture.json`.
 
 ## Current source record
 
- Current source record — PR #90; release PR #67; W1 71 tests;
+ Current source record — PR #93; release PR #67; W1 71 tests;
  4 required checks; PORTABLE_RESEARCH;
  GATED_NOT_RUN; NOT_OBSERVED;
  CHECKED; R8.4.3 COMPLETE.
+ Research admission fail closed; no live qualification.
  Research evidence quarantined; no live qualification.
