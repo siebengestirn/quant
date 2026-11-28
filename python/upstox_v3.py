@@ -2,18 +2,33 @@
 """Read-only Upstox V3 historical daily candle adapter.
 
 Live provider qualification remains PENDING: no credentials are bundled and
-no test in this module contacts the provider. HTTP transport is injected and
-``fetch_daily`` refuses to run unless the caller explicitly sets
+no test in this module contacts the provider.
+No authenticated or live request is made by default. HTTP transport is
+injected and ``fetch_daily`` refuses to run unless the caller explicitly sets
 ``enable_network=True``. Tokens are supplied per call, are never stored,
-logged or written to the raw-response manifest.
+logged or written to the raw-response manifest. Historical REST qualification
+does NOT qualify the live WebSocket feed; that is a separate authenticated
+transport.
 
-The official V3 REST contract implemented here is
-``GET {base_url}/historical-candle/{instrument_key}/day/{to}/{from}`` with
-``Authorization: Bearer <token>`` and a JSON body of
+The official V3 REST route implemented here is
+``GET /v3/historical-candle/{instrument_key}/days/1/{to_date}/{from_date}``.
+The candle UNIT (``days``) is a separate path segment from the INTERVAL
+(``1``): ``UNIT = "days"`` and ``INTERVAL = "1"``, with ``DEFAULT_UNIT`` and
+``DEFAULT_INTERVAL`` as their defaults. ``FetchConfig(unit="days",
+interval="1")`` is the only accepted configuration. The instrument key is
+percent-encoded with ``quote(key, safe="")``, so ``NSE_EQ|INE585B01010``
+becomes ``NSE_EQ%7CINE585B01010``. No query parameters are appended. Requests
+carry ``Authorization: Bearer <token>`` and return a JSON body of
 ``{"status":"success","data":{"candles":[[ts,o,h,l,c,v,oi], ...]}}``.
 Timestamps are exchange-local ISO-8601 values with an explicit UTC offset.
 Open interest follows the canonical sentinel contract: -1 is unavailable,
 >= 0 is available, < -1 is invalid and values must be below 2**63.
+
+CLI/help contract (documentation only; this module ships no command line):
+``--unit days --interval 1 --to-date 2026-11-27 --from-date 2026-11-13`` with
+instrument key ``NSE_EQ|INE585B01010`` selects the route above. ``--unit``
+names the candle unit and ``--interval`` the interval within that unit; they
+are distinct concepts and neither is a query parameter. See ``CLI_HELP``.
 
 Transport hardening (PR #78) is fail-closed and entirely offline: requests
 are limited to two explicit host allowlists (production api.upstox.com and
@@ -76,7 +91,12 @@ SANDBOX_BASE_URL = "https://api-sandbox.upstox.com/v3"
 DEFAULT_BASE_URL = PRODUCTION_BASE_URL
 
 HISTORICAL_PATH = "/historical-candle"
-DEFAULT_INTERVAL = "day"
+# The official route separates the candle UNIT from the INTERVAL within it:
+# /historical-candle/{instrument_key}/days/1/{to_date}/{from_date}.
+UNIT = "days"
+INTERVAL = "1"
+DEFAULT_UNIT = UNIT
+DEFAULT_INTERVAL = INTERVAL
 DEFAULT_MAX_DAYS = 365
 DEFAULT_TIMEZONE = "Asia/Kolkata"
 DEFAULT_MAX_REQUESTS = 1000
@@ -116,7 +136,21 @@ MAX_OPEN_INTEREST = 2**63
 DIGEST_ALGORITHM = "sha256"
 MANIFEST_VERSION = 1
 
-VALID_INTERVALS = frozenset({"day"})
+# Help text for callers documenting the official route and the separate
+# unit/interval concepts. No command line interface is implemented here.
+CLI_HELP = (
+    "usage: --unit days --interval 1 --to-date YYYY-MM-DD "
+    "--from-date YYYY-MM-DD --key INSTRUMENT_KEY\n"
+    "  --unit       candle unit path segment; only 'days' is accepted\n"
+    "  --interval   interval within the unit; only '1' is accepted\n"
+    "route: GET /v3/historical-candle/{instrument_key}/days/1/"
+    "{to_date}/{from_date}\n"
+    "No authenticated or live request is made by default.\n"
+    "Historical REST qualification does NOT qualify the live WebSocket feed."
+)
+
+VALID_UNITS = frozenset({"days"})
+VALID_INTERVALS = frozenset({"1"})
 RATE_LIMIT_CODES = frozenset(
     {"UDAPI100026", "UDAPI100027", "TOO_MANY_REQUESTS", "RATE_LIMIT_EXCEEDED"}
 )
@@ -222,9 +256,19 @@ class DateRange:
 
 @dataclass(frozen=True)
 class FetchConfig:
-    """Non-secret configuration for a fetch or replay."""
+    """Non-secret configuration for a fetch or replay.
+
+    Official daily-candle example::
+
+        FetchConfig(unit="days", interval="1")
+        # GET /v3/historical-candle/{key}/days/1/{to_date}/{from_date}
+
+    ``unit`` and ``interval`` are distinct path segments: the first is the
+    candle unit, the second the interval within that unit.
+    """
 
     base_url: str = DEFAULT_BASE_URL
+    unit: str = DEFAULT_UNIT
     interval: str = DEFAULT_INTERVAL
     max_days_per_request: int = DEFAULT_MAX_DAYS
     exchange_timezone: str = DEFAULT_TIMEZONE
@@ -622,6 +666,16 @@ def _auth_headers(secret: str) -> dict[str, str]:
     }
 
 
+def _validate_candle_shape(config: FetchConfig) -> None:
+    """Validate the separate candle unit and interval path segments."""
+    for name, value, allowed in (
+        ("unit", config.unit, VALID_UNITS),
+        ("interval", config.interval, VALID_INTERVALS),
+    ):
+        if not isinstance(value, str) or value not in allowed:
+            raise ConfigError(f"invalid {name}")
+
+
 def _validate_config(config: FetchConfig) -> FetchConfig:
     """Validate configuration and return its normalised copy."""
     if not isinstance(config, FetchConfig):
@@ -629,8 +683,7 @@ def _validate_config(config: FetchConfig) -> FetchConfig:
     if config.environment not in ENVIRONMENTS:
         raise ConfigError("invalid environment")
     base_url = _validate_base_url(config.base_url, config.environment)
-    if config.interval not in VALID_INTERVALS:
-        raise ConfigError("invalid interval")
+    _validate_candle_shape(config)
     for name in ("max_days_per_request", "max_requests"):
         value = getattr(config, name)
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
@@ -670,6 +723,7 @@ def _validate_config(config: FetchConfig) -> FetchConfig:
             raise ConfigError("invalid expected_sessions")
     return FetchConfig(
         base_url=base_url,
+        unit=config.unit,
         interval=config.interval,
         max_days_per_request=config.max_days_per_request,
         exchange_timezone=config.exchange_timezone,
@@ -734,9 +788,12 @@ def _validate_token(token: object) -> str:
 
 
 def _build_url(config: FetchConfig, key: str, batch: DateRange) -> str:
-    """Build the official V3 historical daily candle URL."""
+    """Build the official V3 URL with separate unit and interval segments."""
+    _validate_candle_shape(config)
     encoded = quote(key, safe="")
-    tail = f"{encoded}/{config.interval}/{batch.end}/{batch.start}"
+    tail = (
+        f"{encoded}/{config.unit}/{config.interval}/{batch.end}/{batch.start}"
+    )
     return f"{config.base_url}{HISTORICAL_PATH}/{tail}"
 
 
@@ -1265,6 +1322,7 @@ def _manifest_payload(
         "canonical_id": canonical_id,
         "instrument_key": instrument_key,
         "base_url": config.base_url,
+        "unit": config.unit,
         "interval": config.interval,
         "max_days_per_request": config.max_days_per_request,
         "exchange_timezone": config.exchange_timezone,
@@ -1305,7 +1363,12 @@ def fetch_daily(
     config: FetchConfig | None = None,
     enable_network: bool = False,
 ) -> FetchOutcome:
-    """Fetch and validate daily candles through an injected HTTP client."""
+    """Fetch and validate daily candles through an injected HTTP client.
+
+    The default configuration documents the official route:
+    ``FetchConfig(unit="days", interval="1")`` produces
+    ``GET /v3/historical-candle/{key}/days/1/{to_date}/{from_date}``.
+    """
     if enable_network is not True:
         raise NetworkDisabledError(
             "network access is disabled; set enable_network=True"
@@ -1376,6 +1439,7 @@ def _config_from_manifest(
     try:
         config = FetchConfig(
             base_url=entry["base_url"],
+            unit=entry.get("unit", DEFAULT_UNIT),
             interval=entry["interval"],
             max_days_per_request=entry["max_days_per_request"],
             exchange_timezone=entry["exchange_timezone"],
