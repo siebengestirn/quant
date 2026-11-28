@@ -1380,7 +1380,7 @@ def show_report(path: Path) -> int:
     return 0 if overall == PASS else 1
 
 
-def self_test() -> bool:
+def check_root_normalization() -> bool:
     """Check root normalization without running any gate."""
     sample = f"cmd {ROOT}/build-ci/quant_contract out {ROOT}/build-san"
     expected = "cmd <ROOT>/build-ci/quant_contract out <ROOT>/build-san"
@@ -1424,7 +1424,7 @@ def main(argv: list[str] | None = None) -> int:
     """Dispatch the requested command."""
     raw = sys.argv[1:] if argv is None else argv
     if "--self-test" in raw:
-        passed = self_test()
+        passed = check_root_normalization()
         print("self-test: PASS" if passed else "self-test: FAIL")
         return 0 if passed else 1
     args = parse_args(raw)
