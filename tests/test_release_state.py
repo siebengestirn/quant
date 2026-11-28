@@ -89,6 +89,7 @@ CSV_HEADERS = {
         "verification",
         "gated_by",
         "acceptance_evidence",
+        "release_metadata",
     ),
     "governance/technical-debt-register.csv": (
         "id",
@@ -99,6 +100,7 @@ CSV_HEADERS = {
         "status",
         "blocked_by",
         "exit_evidence",
+        "release_metadata",
     ),
     "governance/security-findings.csv": (
         "id",
@@ -109,6 +111,7 @@ CSV_HEADERS = {
         "status",
         "mitigation",
         "residual_risk",
+        "release_metadata",
     ),
     "governance/research-report-registry.csv": (
         "report_id",
@@ -124,6 +127,7 @@ CSV_HEADERS = {
         "cost_model",
         "report_digest",
         "provenance_status",
+        "release_metadata",
     ),
 }
 CURRENT_RECORD = (
@@ -541,7 +545,7 @@ def test_bad_csv_field_count_fails(sandbox: Path) -> None:
     with path.open("a", encoding="utf-8", newline="") as handle:
         csv.writer(handle).writerow(["short", "row"])
     errors = CHECK.check(sandbox)
-    assert any("expected 8" in e for e in errors)
+    assert any("expected 9" in e for e in errors)
 
 
 def test_noncanonical_json_fails(sandbox: Path) -> None:

@@ -39,10 +39,10 @@ DOC_PATHS = (
     "governance/architecture-current.md",
 )
 CSV_FIELDS = {
-    "governance/requirements-traceability.csv": 8,
-    "governance/technical-debt-register.csv": 8,
-    "governance/security-findings.csv": 8,
-    "governance/research-report-registry.csv": 13,
+    "governance/requirements-traceability.csv": 9,
+    "governance/technical-debt-register.csv": 9,
+    "governance/security-findings.csv": 9,
+    "governance/research-report-registry.csv": 14,
 }
 REQUIRED_FIELDS = (
     "branch_protection",

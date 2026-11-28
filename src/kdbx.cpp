@@ -90,6 +90,9 @@ struct KdbxClient::Impl {
   KdbxConfig config;
   int handle = -1;
   bool connected = false;
+  // Narrow, private state. Only a verified isolated q instance in test mode
+  // may set this; it never becomes a production admission path.
+  bool isolated_test_admission_ = false;
 
   explicit Impl(KdbxConfig cfg) : config(std::move(cfg)) {
   }
@@ -246,7 +249,61 @@ bool KdbxClient::connected() const {
   return impl_->connected;
 }
 
+bool KdbxClient::EnableIsolatedTestMode(std::string* error) {
+#ifdef QUANT_HAS_KDBX
+  if (!Connect(error))
+    return false;
+  std::string instance;
+  if (!QueryJson(".quant.instanceJson", &instance, error))
+    return false;
+  Json parsed;
+  if (!Json::Parse(instance, &parsed, error))
+    return false;
+  const Json* id = parsed.Find("instanceId");
+  if (id == nullptr || id->as_string().rfind("quant-test-", 0) != 0) {
+    if (error)
+      *error = "test-only q mode requires an isolated q instance";
+    return false;
+  }
+  if (!impl_->CallOk(".quant.setTestMode", static_cast<K>(0), error)) {
+    if (error)
+      *error =
+          "isolated q does not provide .quant.setTestMode[] "
+          "(parallel q package unavailable): " +
+          *error;
+    return false;
+  }
+  impl_->isolated_test_admission_ = true;
+  return true;
+#else
+  if (error)
+    *error = "KDB-X C API unavailable; isolated q test mode cannot be enabled";
+  return false;
+#endif
+}
+
+bool KdbxClient::DisableIsolatedTestMode(std::string* error) {
+  impl_->isolated_test_admission_ = false;
+#ifdef QUANT_HAS_KDBX
+  if (!impl_->connected) {
+    if (error)
+      *error = "isolated q is not connected";
+    return false;
+  }
+  if (impl_->CallOk(".quant.clearTestMode", static_cast<K>(0), error))
+    return true;
+  if (error)
+    error->clear();
+  return impl_->CallOk(".quant.setTestMode", kb(0), error);
+#else
+  if (error)
+    *error = "KDB-X C API unavailable; isolated q test mode cannot be reset";
+  return false;
+#endif
+}
+
 bool KdbxClient::Reset(std::string* error) {
+  impl_->isolated_test_admission_ = false;
 #ifdef QUANT_HAS_KDBX
   if (!Connect(error))
     return false;
@@ -262,15 +319,19 @@ bool KdbxClient::IngestQuote(const Quote& quote,
                              uint64_t sequence,
                              const std::string& event_id,
                              std::string* error) {
+  // This client is a public write boundary: the authoritative gate runs before
+  // any connection attempt, in both KDBX and non-KDBX builds.
+  std::string admissibility_error;
+  if (!SourceAdmissible(
+          quote, &admissibility_error, impl_->isolated_test_admission_)) {
+    if (error)
+      *error = admissibility_error;
+    return false;
+  }
 #ifdef QUANT_HAS_KDBX
   // q has no volume-validity column. Only a proven count may enter its
   // volume-dependent tables and features; do not rely on the pipeline guard
   // because callers can also reach this client directly.
-  if (quote.volume_validity != VolumeValidity::kValid) {
-    if (error)
-      *error = "unverified volume cannot enter q";
-    return false;
-  }
   if (!Connect(error))
     return false;
   // Typed KX IPC: 64-bit sequences and nanosecond timestamps remain integers.
@@ -387,14 +448,18 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
   std::ostringstream oss;
   if (!Reset(error))
     return false;
+  // Artificial quotes are explicitly synthetic and carry a SELFTEST marker.
+  // They are admitted only by the isolated q instance with test mode enabled.
+  if (!EnableIsolatedTestMode(error))
+    return false;
   const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::system_clock::now().time_since_epoch())
                           .count();
   auto make_quote = [now](int64_t seq, double price) {
     Quote quote;
-    quote.symbol = "TEST";
+    quote.symbol = "SELFTEST";
     quote.canonical_instrument_id = "NSE-CASH-SELFTEST";
-    quote.source = Provider::kUpstox;
+    quote.source = Provider::kSynthetic;
     quote.last = price;
     quote.bid = price - 0.05;
     quote.ask = price + 0.05;
@@ -403,14 +468,14 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
     quote.exchange_timestamp_ms = now - 60000 + seq;
     quote.provider_timestamp_ms = quote.exchange_timestamp_ms;
     quote.receive_timestamp_ms = now;
-    quote.quality = "ok";
+    quote.quality = "SELFTEST";
     return quote;
   };
-  if (!IngestQuote(make_quote(1, 100.0), 1, "evt-1", error))
-    return false;
+  // q rejects non-positive sequences. Exercise out-of-order with a positive
+  // sequence below the established watermark (2), then replay the duplicate.
   if (!IngestQuote(make_quote(2, 101.0), 2, "evt-2", error))
     return false;
-  if (!IngestQuote(make_quote(0, 99.0), 0, "evt-0", error))
+  if (!IngestQuote(make_quote(1, 100.0), 1, "evt-1", error))
     return false;  // out of order.
   if (!IngestQuote(make_quote(2, 101.0), 2, "evt-2", error))
     return false;  // duplicate.
@@ -446,7 +511,7 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
   bar.low = 99.5;
   bar.close = 100.5;
   bar.volume = 1000000.0;
-  if (!IngestBar(bar, "TEST", "NSE-CASH-SELFTEST", error))
+  if (!IngestBar(bar, "SELFTEST", "NSE-CASH-SELFTEST", error))
     return false;
   std::string features;
   if (!QueryJson(".quant.featuresJson", &features, error))
@@ -467,6 +532,11 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
     return false;
   }
   oss << "historical_tables=" << historical.substr(0, 160) << "\n";
+  std::string restore_error;
+  const bool restored = DisableIsolatedTestMode(&restore_error);
+  oss << "test_mode=enabled restored=" << (restored ? "true" : "false") << "\n";
+  if (!restored)
+    oss << "note=test mode reset unavailable: " << restore_error << "\n";
   *report = oss.str();
   return true;
 }
@@ -474,6 +544,10 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
 bool KdbxClient::Benchmark(std::string* report, std::string* error) {
   std::ostringstream oss;
   if (!Reset(error))
+    return false;
+  // Benchmark fixtures are synthetic only inside the isolated test-mode q
+  // instance; production ingestion never accepts them.
+  if (!EnableIsolatedTestMode(error))
     return false;
   const size_t count = 1000;
   const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -484,8 +558,9 @@ bool KdbxClient::Benchmark(std::string* report, std::string* error) {
   for (size_t i = 0; i < count; ++i) {
     Quote quote;
     quote.symbol = "BENCH";
-    // Synthetic benchmark fixture, explicitly attributed rather than posing as
-    // a cash-equity instrument with an invented canonical ID.
+    // Synthetic benchmark fixture: explicitly attributed and admitted only by
+    // test-mode q, never posing as a provider-sourced observation.
+    quote.canonical_instrument_id = "NSE-CASH-BENCHMARK";
     quote.source = Provider::kSynthetic;
     quote.last = 100.0 + static_cast<double>(i % 100) * 0.01;
     quote.bid = quote.last - 0.05;
@@ -495,7 +570,7 @@ bool KdbxClient::Benchmark(std::string* report, std::string* error) {
     quote.exchange_timestamp_ms = now - 60000 + static_cast<int64_t>(i);
     quote.provider_timestamp_ms = quote.exchange_timestamp_ms;
     quote.receive_timestamp_ms = now;
-    quote.quality = "ok";
+    quote.quality = "SELFTEST";
     const auto started = std::chrono::steady_clock::now();
     if (!IngestQuote(quote,
                      static_cast<uint64_t>(i + 1),
@@ -529,6 +604,9 @@ bool KdbxClient::Benchmark(std::string* report, std::string* error) {
       << "\n";
   oss << "NOT IMPLEMENTED: bounded async queue, batched IPC publishing and "
          "backpressure measurement.\n";
+  std::string restore_error;
+  if (!DisableIsolatedTestMode(&restore_error))
+    oss << "note=test mode reset unavailable: " << restore_error << "\n";
   *report = oss.str();
   return true;
 }

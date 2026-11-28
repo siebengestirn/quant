@@ -18,10 +18,24 @@
   .j.j `instanceId`schemaVersion!(.quant.instanceId;.quant.schemaVersion)}
 
 .quant.version:1
-/ Schema v2 adds canonicalInstrumentId as the primary identity. Existing HDB
-/ generations carry schemaVersion 1 and MUST be re-pinned/migrated before they
-/ can be verified; recovery of old generations fails closed by design.
-.quant.schemaVersion:2
+/ Schema v3 keeps canonicalInstrumentId as the primary identity and keys bars
+/ by (date,canonicalInstrumentId); symbol is an attribute column only, so a
+/ symbol rename cannot split the history of one canonical instrument.
+/ v2 generations MUST be re-pinned/migrated before they can be verified;
+/ recovery of old generations fails closed by design. Observed or unverified
+/ calendars cannot establish completeness: a missing bar or quote is never
+/ evidence that a session or instrument was complete.
+.quant.schemaVersion:3
+
+/ Provider labels emitted by src/kdbx.cpp ProviderName. Only these three are
+/ admitted in production. SYNTHETIC is admitted only after the explicit
+/ .quant.setTestMode[] switch; UNKNOWN and every other label stay rejected.
+.quant.allowedSources:`UPSTOX`FYERS`ZERODHA
+.quant.testMode:0b
+.quant.setTestMode:{[] .quant.testMode::1b}
+/ Isolated test processes may reset the one-way switch; production callers
+/ never receive this hook and cannot relax the production allow-list.
+.quant.clearTestMode:{[] .quant.testMode::0b}
 
 / ---------------------------------------------------------------------------
 / Canonical tables. Timestamps are q `timestamp` nanoseconds since 2000-01-01;
@@ -46,16 +60,20 @@ depth:([]seq:`long$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   exchangeNs:`long$();bid:`float$();bidQty:`float$();ask:`float$();
   askQty:`float$())
 
-/ date retains the market_date (IST session date); identity is part of the
-/ key so two versions of one symbol never share a bar series.
-bars:([date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$()]
-  open:`float$();high:`float$();low:`float$();close:`float$();
-  volume:`float$();dataVintage:`long$())
+/ date retains the market_date (IST session date). The key is identity plus
+/ date; symbol is retained only as an attribute column so a rename updates a
+/ series instead of splitting it. One series is one canonical instrument.
+bars:([date:`date$();canonicalInstrumentId:`symbol$()]
+  symbol:`symbol$();open:`float$();high:`float$();low:`float$();
+  close:`float$();volume:`float$();dataVintage:`long$())
 
 instruments:([]canonicalInstrumentId:`symbol$();symbol:`symbol$();
   isin:`symbol$();exchange:`symbol$();eligible:`boolean$();asOf:`date$())
 
-marketStatus:([]ts:`timestamp$();exchange:`symbol$();status:`symbol$())
+/ Exchange-level events keep their timestamp/exchange semantics; the canonical
+/ id is optional context and never becomes the sole key of an event table.
+marketStatus:([]ts:`timestamp$();canonicalInstrumentId:`symbol$();
+  exchange:`symbol$();status:`symbol$())
 
 signals:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   score:`float$();strategy:`symbol$();sourceSchema:`int$())
@@ -77,6 +95,12 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 .quant.sequenceConflicts:0
 .quant.outOfOrder:0
 .quant.generation:0
+/ Rejection counters are auditable through .quant.state[] and survive reset
+/ only as far as the caller chooses: reset clears them with the tables.
+.quant.sourceRejections:0
+.quant.identityRejections:0
+.quant.valueRejections:0
+.quant.barRejections:0
 
 .quant.reset:{[]
   quotes::0#quotes; trades::0#trades; depth::0#depth; bars::0#bars;
@@ -86,12 +110,93 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   .quant.maxSeq:0; .quant.maxSeqBySource:()!();
   .quant.duplicates:0; .quant.sequenceConflicts:0; .quant.outOfOrder:0;
   .quant.generation:0;
+  .quant.sourceRejections:0; .quant.identityRejections:0;
+  .quant.valueRejections:0; .quant.barRejections:0;
   `reset}
 
 / Callers send q symbols (C++ ks(); Python pykx.SymbolAtom).
 .quant.asSymbol:{[v] v}
 
+/ ---------------------------------------------------------------------------
+/ Inbound validation (schema v3). Every check is pure and runs before any
+/ mutation, so a rejected event cannot touch quotes, bars or ingestion state.
+/ ---------------------------------------------------------------------------
+.quant.symbolText:{[v]
+  t:type v;
+  if[not t in (-11h;11h); :""];
+  if[t=11h; if[1<>count v; :""]; :string first v];
+  :string v}
+.quant.hasSymbol:{[v] 0<count .quant.symbolText[v]}
+
+.quant.sourceAllowed:{[src]
+  allowed:.quant.allowedSources;
+  if[.quant.testMode; allowed:allowed,`SYNTHETIC];
+  if[not (type src) in (-11h;11h); :0b];
+  if[11h=type src; if[1<>count src; :0b]; src:first src];
+  :src in allowed}
+
+.quant.finiteFloat:{[v]
+  if[not (type v) in (-5h;-6h;-7h;-8h;-9h); :0b];
+  f:"f"$v;
+  :(f=f) and (f<0W) and (f > -0W)}
+.quant.integralNumber:{[v]
+  t:type v;
+  if[t in (-5h;-6h;-7h); :1b];
+  if[t in (-8h;-9h); :.quant.finiteFloat[v] and (v=floor v)];
+  :0b}
+.quant.positiveInteger:{[v]
+  if[not .quant.integralNumber[v]; :0b];
+  :0 < "j"$v}
+
+.quant.validateQuote:{[x]
+  if[14<>count x; :`rejected_shape];
+  if[not .quant.sourceAllowed[x 4]; :`rejected_source];
+  if[not .quant.positiveInteger[x 0]; :`rejected_seq];
+  if[not .quant.hasSymbol[x 1]; :`rejected_eventId];
+  if[not .quant.hasSymbol[x 3]; :`rejected_identity];
+  if[not all (.quant.finiteFloat[x 9];.quant.finiteFloat[x 10];
+      .quant.finiteFloat[x 11]); :`rejected_price];
+  if[not .quant.finiteFloat[x 12]; :`rejected_quantity];
+  bid:"f"$x 10; ask:"f"$x 11;
+  if[not (bid>0) and (ask>=bid); :`rejected_price];
+  if[("f"$x 12)<0; :`rejected_quantity];
+  :0b}
+
+.quant.validateBar:{[x]
+  if[8<>count x; :`rejected_shape];
+  if[not .quant.hasSymbol[x 1]; :`rejected_identity];
+  if[not .quant.integralNumber[x 0]; :`rejected_date];
+  d0:2000.01.01+"j"$x 0;
+  if[0N=d0; :`rejected_date];
+  values:x[3+til 5];
+  if[not all .quant.finiteFloat each values; :`rejected_price];
+  o:"f"$x 3; h:"f"$x 4; l:"f"$x 5; c:"f"$x 6; v:"f"$x 7;
+  if[(o<=0) or (h<=0) or (l<=0) or (c<=0); :`rejected_price];
+  if[not (h>=o) and (h>=l) and (h>=c); :`rejected_ohlc];
+  if[not (l<=o) and (l<=h) and (l<=c); :`rejected_ohlc];
+  if[v<0; :`rejected_quantity];
+  :0b}
+
+.quant.countRejection:{[reason]
+  if[reason=`rejected_source;
+    .quant.sourceRejections::.quant.sourceRejections+1];
+  if[reason in `rejected_identity`rejected_eventId;
+    .quant.identityRejections::.quant.identityRejections+1];
+  invalid:`rejected_shape`rejected_seq`rejected_price;
+  invalid:invalid,`rejected_quantity`rejected_date`rejected_ohlc;
+  if[reason in invalid;
+    .quant.valueRejections::.quant.valueRejections+1];
+  :reason}
+
+.quant.countBarRejection:{[reason]
+  .quant.barRejections::.quant.barRejections+1;
+  if[reason=`rejected_identity;
+    .quant.identityRejections::.quant.identityRejections+1];
+  :reason}
+
 .quant.ingest:{[x]
+  reason:.quant.validateQuote[x];
+  if[not reason~0b; :.quant.countRejection[reason]];
   seq:"j"$x 0; eid:.quant.asSymbol[x 1]; sym:.quant.asSymbol[x 2];
   cid:.quant.asSymbol[x 3]; src:.quant.asSymbol[x 4];
   ets:"j"$x 5; pts:"j"$x 6; lts:"j"$x 7; rns:"j"$x 8;
@@ -122,6 +227,8 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   `ok}
 
 .quant.ingestBar:{[x]
+  reason:.quant.validateBar[x];
+  if[not reason~0b; :.quant.countBarRejection[reason]];
   d0:2000.01.01 + "j"$x 0;
   cid:.quant.asSymbol[x 1];
   sym:.quant.asSymbol[x 2];
@@ -140,16 +247,35 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 
 / Versioned single-payload write interface used by the C++ client. JSON is
 / parsed with q's .j.k; all canonical fields remain explicit and auditable.
+/ Null/missing JSON values become an empty symbol, never an alias fallback;
+/ the shared validators then reject them as explicit symbols.
+.quant.jsonSymbol:{[d;k]
+  if[not k in key d; :`];
+  v:d k; t:type v;
+  if[t=10h; :`$v];
+  if[t=11h; if[1<>count v; :`]; :first v];
+  if[t=-11h; :v];
+  :`}
+.quant.parseJson:{[s]
+  d:@[.j.k;s;{[e] ()}];
+  if[99h<>type d; :`rejected_shape];
+  :d}
+
 .quant.ingestJson:{[s]
-  d:.j.k s;
-  .quant.ingest[((d`seq); `$d`eventId; `$d`symbol; `$d`canonicalInstrumentId;
-    `$d`source; (d`exchangeNs); (d`providerNs); (d`lastTradeNs);
-    (d`recvNs); (d`last); (d`bid); (d`ask); (d`volume); `$d`quality)]}
+  d:.quant.parseJson[s];
+  if[99h<>type d; :d];
+  .quant.ingest[((d`seq); .quant.jsonSymbol[d;`eventId];
+    .quant.jsonSymbol[d;`symbol]; .quant.jsonSymbol[d;`canonicalInstrumentId];
+    .quant.jsonSymbol[d;`source]; (d`exchangeNs); (d`providerNs);
+    (d`lastTradeNs); (d`recvNs); (d`last); (d`bid); (d`ask);
+    (d`volume); .quant.jsonSymbol[d;`quality])]}
 
 .quant.ingestBarJson:{[s]
-  d:.j.k s;
-  .quant.ingestBar[((d`date); `$d`canonicalInstrumentId; `$d`symbol;
-    (d`open); (d`high); (d`low); (d`close); (d`volume))]}
+  d:.quant.parseJson[s];
+  if[99h<>type d; :d];
+  .quant.ingestBar[((d`date); .quant.jsonSymbol[d;`canonicalInstrumentId];
+    .quant.jsonSymbol[d;`symbol]; (d`open); (d`high); (d`low);
+    (d`close); (d`volume))]}
 
 / ---------------------------------------------------------------------------
 / Auditable query surface. Only these functions are exposed over IPC; no
@@ -161,9 +287,12 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
       count marketStatus;count signals;count features)}
 
 .quant.state:{[]
-  `schemaVersion`generation`maxSeq`duplicates`outOfOrder!(
-    .quant.schemaVersion;.quant.generation;.quant.maxSeq;
-    .quant.duplicates;.quant.outOfOrder)}
+  k:`schemaVersion`generation`maxSeq`duplicates`outOfOrder;
+  k:k,`sourceRejections`identityRejections`valueRejections`barRejections;
+  v:(.quant.schemaVersion;.quant.generation;.quant.maxSeq;
+    .quant.duplicates;.quant.outOfOrder;.quant.sourceRejections;
+    .quant.identityRejections;.quant.valueRejections;.quant.barRejections);
+  :k!v}
 
 .quant.quotesBySymbol:{[sym] select from quotes where symbol=sym}
 
@@ -204,15 +333,15 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
       $[vw>0; ((last cp)%vw)-1; 0f])}
 
 .quant.barKeys:{[]
-  k:key bars;
-  :distinct ([]canonicalInstrumentId:k`canonicalInstrumentId;
-    symbol:k`symbol)}
+  :exec distinct canonicalInstrumentId from bars}
 
-/ One series is one canonical identity, never a symbol alone.
-.quant.seriesFeatureHistory:{[cid;sym]
-  b:select from bars where canonicalInstrumentId=cid,symbol=sym;
+/ One series is one canonical identity, never a symbol alone. Symbol is read
+/ from the series as an attribute so a rename cannot split its history.
+.quant.seriesFeatureHistory:{[cid]
+  b:select from bars where canonicalInstrumentId=cid;
   n:count b;
   if[n<2; :()];
+  sym:last exec symbol from b;
   rows:(); i:0;
   do[n; rows:rows,enlist .quant.featureAt[
         exec close from b; exec volume from b;
@@ -222,11 +351,9 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   :rows}
 
 .quant.featureHistory:{[]
-  pairs:.quant.barKeys[];
-  if[0=count pairs; :()];
-  historyFor:{[row]
-    :.quant.seriesFeatureHistory[row`canonicalInstrumentId;row`symbol]};
-  rows:raze historyFor each pairs;
+  cids:.quant.barKeys[];
+  if[0=count cids; :()];
+  rows:raze .quant.seriesFeatureHistory each cids;
   if[0=count rows; :()];
   :raze {[row]
     ([]canonicalInstrumentId:enlist row`canonicalInstrumentId;
@@ -246,8 +373,9 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   if[0=count h; :()];
   k:distinct ([]canonicalInstrumentId:h`canonicalInstrumentId;
     symbol:h`symbol);
-  :raze {[row]
-    .quant.latestForSymbol[h;row`canonicalInstrumentId;row`symbol]} each k}
+  :raze {[state;row]
+    .quant.latestForSymbol[state;row`canonicalInstrumentId;row`symbol]}[h;]
+    each k}
 
 .quant.asofFeatures:{[]
   quotes2:`canonicalInstrumentId`symbol`featureTs xasc
@@ -590,6 +718,71 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 .quant.featuresJson:{[] .j.j .quant.featureTable[]}
 .quant.dbStatusJson:{[] .j.j .quant.dbStatus[]}
 .quant.historicalJson:{[p] .j.j .quant.loadHistorical[p]}
+
+/ ---------------------------------------------------------------------------
+/ Isolated self-check. Run only in a dedicated q process started with a
+/ unique -instanceId (see tests/test_kdbx.py). It confirms that SYNTHETIC is
+/ rejected in production mode and accepted after .quant.setTestMode[], then
+/ restores every touched global so no row or counter leaks into the caller.
+/ ---------------------------------------------------------------------------
+.quant.selfTestPayload:{[]
+  (1j;`selftest_event;`SELFTEST;`$"NSE-CASH-SELFTEST";`SYNTHETIC;
+    1j;1j;1j;1j;100.0;99.9;100.1;10.0;`ok)}
+
+.quant.selfTest:{[]
+  savedQuotes:quotes;
+  savedSeen:.quant.seen;
+  savedMaxSeq:.quant.maxSeq;
+  savedMaxBySource:.quant.maxSeqBySource;
+  savedMode:.quant.testMode;
+  savedSrc:.quant.sourceRejections;
+  savedIdent:.quant.identityRejections;
+  savedValue:.quant.valueRejections;
+  savedDup:.quant.duplicates;
+  savedConflict:.quant.sequenceConflicts;
+  savedOoo:.quant.outOfOrder;
+  savedDigest:.quant.digest;
+  .quant.digest::{[x] `selftest_digest};
+  run:{[unused]
+    p:.quant.selfTestPayload[];
+    while[.quant.eventKey[`SYNTHETIC;p[0]] in key .quant.seen;
+      p[0]:p[0]+1];
+    .quant.testMode::0b;
+    before:count quotes;
+    src0:.quant.sourceRejections;
+    r0:.quant.ingest[p];
+    prodRejected:(r0=`rejected_source) and (count quotes)=before and
+      (.quant.sourceRejections)=src0+1;
+    badIdentity:p;
+    badIdentity[3]:`;
+    badIdentity[4]:`UPSTOX;
+    ident0:.quant.identityRejections;
+    rId:.quant.ingest[badIdentity];
+    idRejected:(rId=`rejected_identity) and (count quotes)=before and
+      (.quant.identityRejections)=ident0+1;
+    .quant.setTestMode[];
+    r1:.quant.ingest[p];
+    accepted:(r1=`ok) and (count quotes)=before+1;
+    :`prodRejected`identityRejected`accepted!
+      (prodRejected;idRejected;accepted)};
+  outcome:@[run;0;{`self_test_error}];
+  quotes::savedQuotes;
+  .quant.seen::savedSeen;
+  .quant.maxSeq::savedMaxSeq;
+  .quant.maxSeqBySource::savedMaxBySource;
+  .quant.testMode::savedMode;
+  .quant.sourceRejections::savedSrc;
+  .quant.identityRejections::savedIdent;
+  .quant.valueRejections::savedValue;
+  .quant.duplicates::savedDup;
+  .quant.sequenceConflicts::savedConflict;
+  .quant.outOfOrder::savedOoo;
+  .quant.digest::savedDigest;
+  if[99h<>type outcome; '`self_test_failed];
+  result:((key outcome),`stateRestored)!
+    ((value outcome),(quotes~savedQuotes));
+  if[not all value result; '`self_test_failed];
+  :result}
 
 / Load-time verification marker used by integration tests.
 .quant.loaded:1b

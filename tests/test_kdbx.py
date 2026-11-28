@@ -40,10 +40,10 @@ SCHEMA_TABLES = (
 )
 
 
-def test_q_schema_v2_carries_canonical_identity() -> None:
-    """Schema fixtures pin version 2 and the primary identity column."""
+def test_q_schema_v3_carries_canonical_identity() -> None:
+    """Schema fixtures pin version 3 and the primary identity column."""
     source = (ROOT / "q" / "quant.q").read_text(encoding="utf-8")
-    assert ".quant.schemaVersion:2" in source
+    assert ".quant.schemaVersion:3" in source
     for name in SCHEMA_TABLES:
         match = re.search(
             rf"^{name}:\(\[.*?\]\)",
@@ -58,7 +58,9 @@ def test_q_schema_v2_carries_canonical_identity() -> None:
     assert "canonicalInstrumentId:" in bars.group(0)
     assert ".quant.asSymbol[x 3]" in source  # canonical id in quote ingest
     assert ".quant.asSymbol[x 1]" in source  # canonical id in bar ingest
-    assert "$d`canonicalInstrumentId" in source  # JSON ingest paths
+    assert (
+        ".quant.jsonSymbol[d;`canonicalInstrumentId]" in source
+    )  # JSON ingest paths
     assert "re-pinned/migrated" in source  # HDB generations are not silent
 
 
@@ -234,7 +236,7 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     q(".quant.reset[]")
 ingest(1, "e1", 100.0)
 ingest(2, "e2", 101.0)
-ingest(0, "e0", 99.0)
+ingest(1, "e1b", 99.0)
 ingest(2, "e2", 101.0)
 with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     identity = q(".quant.instanceJson[]").py()
@@ -255,7 +257,7 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     assert report["counts"]["quotes"] == 3
 
 
-def test_q_schema_v2_ingest_carries_canonical_id(isolated_q):
+def test_q_schema_v3_ingest_carries_canonical_id(isolated_q):
     """Native q stores the primary identity on quotes and bars."""
     script = """
 import json
@@ -287,7 +289,7 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     code, out = run([str(PYKX_PYTHON), "-c", script])
     assert code == 0, out
     report = json.loads(out.strip().splitlines()[-1])
-    assert report["schemaVersion"] == 2
+    assert report["schemaVersion"] == 3
     assert "canonicalInstrumentId" in report["quoteCols"]
     assert "canonicalInstrumentId" in report["barCols"]
     assert "NSE-CASH-AAA" in report["quoteId"]
@@ -330,7 +332,7 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
         close = 100.0 + i
         q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("NSE-CASH-VW"),
                                 kx.SymbolAtom("VW"),
-                               close + 6.0, close, close - 3.0,
+                               close, close + 6.0, close - 3.0,
                                close, 1000.0 + 10.0 * i])
     rows = q(".quant.featureTable[]").py()
     print(json.dumps({"vwapDev": rows["vwapDev"][0]}))
@@ -955,7 +957,7 @@ def sym(value):
 
 
 with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
-    base = [0, sym("e1"), sym("AAA"), sym("NSE-CASH-AAA"), sym("SRC"),
+    base = [1, sym("e1"), sym("AAA"), sym("NSE-CASH-AAA"), sym("UPSTOX"),
             1, 1, 1, 1, 100.0, 99.9, 100.1, 1000.0, sym("ok")]
     q(".quant.reset[]")
     first = q(".quant.ingest", base).py()
