@@ -2,8 +2,8 @@
 
 Every HTTP response below is supplied by an in-memory fake client; no test
 opens a socket or contacts a provider. Live entitlement and qualification
-remain PENDING. The exact auth-header convention is a documented default,
-not a verified live behaviour.
+remain PENDING. The documented GET query contract and the
+``app_id:access_token`` header convention are not live-verified behaviours.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import importlib.util
 import json
 import stat
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -29,6 +30,7 @@ SPEC.loader.exec_module(fyers)
 
 CANONICAL_ID = "INE002A01018"
 SYMBOL = "NSE:SBIN-EQ"
+APP_ID = "unit-test-app-id"
 TOKEN = "unit-test-token"
 NO_OI = object()
 DEFAULT_EPOCH = object()
@@ -38,7 +40,8 @@ DEFAULT_EPOCH = object()
 VALIDATE_BASE_URL = vars(fyers)["_validate_base_url"]
 VALIDATE_REDIRECT = vars(fyers)["_validate_redirect"]
 BUILD_URL = vars(fyers)["_build_url"]
-BUILD_BODY = vars(fyers)["_build_body"]
+BUILD_REQUEST_URL = vars(fyers)["_build_request_url"]
+BUILD_QUERY = vars(fyers)["_build_query"]
 REQUEST_ONCE = vars(fyers)["_request"]
 
 
@@ -50,13 +53,11 @@ class FakeClient:
     def __init__(self, responses: list[object]) -> None:
         self.responses = list(responses)
         self.calls: list[str] = []
-        self.bodies: list[bytes] = []
         self.headers: list[dict[str, str]] = []
 
-    def post(self, url: str, body: bytes, headers: dict[str, str]) -> object:
-        """Return the next queued response and record the request."""
+    def get(self, url: str, headers: dict[str, str]) -> object:
+        """Return the next queued response and record the GET request."""
         self.calls.append(url)
-        self.bodies.append(bytes(body))
         self.headers.append(dict(headers))
         if not self.responses:
             raise AssertionError("unexpected HTTP request")
@@ -116,22 +117,21 @@ def _success(
     return fyers.HttpResponse(200, body, {})
 
 
-def _expected_body(
+def _expected_query(
     start: str = "2024-01-02", end: str = "2024-01-02", oi_flag: int = 0
-) -> bytes:
-    """Build the exact expected JSON request body."""
-    payload = {
-        "symbol": SYMBOL,
-        "resolution": "D",
-        "date_format": "1",
-        "range_from": start,
-        "range_to": end,
-        "cont_flag": "0",
-        "oi_flag": str(oi_flag),
-    }
-    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(
-        "utf-8"
+) -> str:
+    """Build the exact expected percent-encoded GET query string."""
+    return (
+        f"symbol=NSE%3ASBIN-EQ&resolution=D&date_format=1"
+        f"&range_from={start}&range_to={end}&cont_flag=0&oi_flag={oi_flag}"
     )
+
+
+def _expected_url(
+    start: str = "2024-01-02", end: str = "2024-01-02", oi_flag: int = 0
+) -> str:
+    """Build the exact documented GET target."""
+    return f"https://api-t1.fyers.in/data/history?{_expected_query(start, end, oi_flag)}"
 
 
 def _fetch(
@@ -149,6 +149,7 @@ def _fetch(
         CANONICAL_ID,
         start,
         end,
+        app_id=APP_ID,
         token=TOKEN,
         http_client=client,
         resolve_instrument_id=lambda _: SYMBOL,
@@ -159,7 +160,11 @@ def _fetch(
 
 def _request_url() -> str:
     """Return the validated URL used by the short single-date tests."""
-    return BUILD_URL(fyers.FetchConfig())
+    return BUILD_REQUEST_URL(
+        fyers.FetchConfig(),
+        SYMBOL,
+        fyers.DateRange("2024-01-02", "2024-01-02"),
+    )
 
 
 def _redirect(location: str) -> object:
@@ -174,8 +179,12 @@ def test_module_declares_offline_scope_and_no_trading() -> None:
     assert "NO TRADE" in doc
     assert "Data Socket" in doc
     assert "no live qualification" in doc
-    assert fyers.DEFAULT_BASE_URL == "https://api.fyers.in"
+    assert fyers.DEFAULT_BASE_URL == "https://api-t1.fyers.in"
+    assert fyers.ALLOWED_HOSTS == frozenset({"api-t1.fyers.in"})
     assert fyers.HISTORICAL_PATH == "/data/history"
+    assert fyers.AUTH_HEADER_NAME == "Authorization"
+    assert "GET" in doc and "app_id:access_token" in doc
+    assert "entitlement" in doc
     assert fyers.DEFAULT_RESOLUTION == "D"
     assert fyers.DEFAULT_OI_FLAG == 0
 
@@ -193,6 +202,10 @@ def test_no_network_primitives_or_feed_or_trading_interfaces() -> None:
         "dataSock",
         "place_order",
         "cancel_order",
+        "Bearer",
+        "Content-Type",
+        "body_b64",
+        "http_client.post",
     ):
         assert forbidden not in source
     names = tuple(vars(fyers))
@@ -209,6 +222,7 @@ def test_fetch_requires_explicit_network_opt_in() -> None:
             CANONICAL_ID,
             "2024-01-02",
             "2024-01-02",
+            app_id=APP_ID,
             token=TOKEN,
             http_client=client,
             resolve_instrument_id=lambda _: SYMBOL,
@@ -220,7 +234,7 @@ def test_valid_candle_is_accepted_with_exact_raw_bytes() -> None:
     """A canonical six-field candle validates with exact bytes and digest."""
     response = _success([_row()])
     outcome = _fetch(client=FakeClient([response]))
-    assert outcome.status == "OK"
+    assert outcome.status == "PARSED_NOT_RECONCILED"
     assert outcome.rejections == ()
     assert outcome.provider_instrument_id == SYMBOL
     assert len(outcome.records) == 1
@@ -242,47 +256,79 @@ def test_valid_candle_is_accepted_with_exact_raw_bytes() -> None:
     assert outcome.raw_bodies == (response.body,)
     assert outcome.raw_digests == (fyers.sha256_hex(response.body),)
     assert TOKEN not in repr(outcome)
+    assert APP_ID not in repr(outcome)
 
 
-def test_exact_request_url_body_and_headers() -> None:
-    """The POST target, JSON body and header convention are exact."""
+def test_exact_get_url_query_and_header_contract() -> None:
+    """The documented GET target, query string and header value are exact."""
     client = FakeClient([_success([_row()])])
-    assert _fetch(client=client).status == "OK"
-    assert client.calls == ["https://api.fyers.in/data/history"]
-    assert client.bodies == [_expected_body()]
+    assert _fetch(client=client).status == "PARSED_NOT_RECONCILED"
+    assert client.calls == [_expected_url()]
+    assert client.calls[0].startswith("https://api-t1.fyers.in/data/history?")
     assert client.headers[0] == {
         "Accept": "application/json",
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {TOKEN}",
+        "Authorization": f"{APP_ID}:{TOKEN}",
     }
     metadata = (
         _fetch(client=FakeClient([_success([_row()])])).batches[0].request
     )
-    assert metadata.url == "https://api.fyers.in/data/history"
-    assert metadata.body == _expected_body()
-    assert metadata.header_names == (
-        "Accept",
-        "Authorization",
-        "Content-Type",
+    assert metadata.url == _expected_url()
+    assert metadata.query == _expected_query()
+    assert metadata.header_names == ("Accept", "Authorization")
+    assert (
+        BUILD_QUERY(
+            fyers.FetchConfig(),
+            SYMBOL,
+            fyers.DateRange("2024-01-02", "2024-01-02"),
+        )
+        == _expected_query()
+    )
+    assert BUILD_URL(fyers.FetchConfig()) == (
+        "https://api-t1.fyers.in/data/history"
     )
 
 
-def test_auth_convention_is_configurable_and_config_is_recorded() -> None:
-    """Callers can configure the header name and scheme without storing it."""
-    config = fyers.FetchConfig(
-        auth_header_name="X-Api-Auth", auth_scheme="Token"
-    )
+def test_bearer_and_json_body_contract_is_gone() -> None:
+    """No Bearer scheme, request body or configurable auth convention remains."""
     client = FakeClient([_success([_row()])])
-    assert _fetch(client=client, config=config).status == "OK"
-    assert client.headers[0]["X-Api-Auth"] == f"Token {TOKEN}"
-    assert "Authorization" not in client.headers[0]
-    assert _fetch(
-        client=FakeClient([_success([_row()])]), config=config
-    ).batches[0].request.header_names == (
-        "Accept",
-        "Content-Type",
-        "X-Api-Auth",
-    )
+    outcome = _fetch(client=client)
+    assert TOKEN not in repr(outcome)
+    assert "Bearer" not in repr(outcome)
+    assert "Content-Type" not in client.headers[0]
+    assert not hasattr(fyers.FetchConfig(), "auth_scheme")
+    assert not hasattr(fyers.FetchConfig(), "auth_header_name")
+    source = (ROOT / "python" / "fyers_history.py").read_text(encoding="utf-8")
+    assert "Bearer" not in source
+    assert "body_b64" not in source
+    assert "json.dumps(payload" not in source
+
+
+def test_app_id_and_token_are_validated_without_echo() -> None:
+    """Neither credential is echoed, stored, or sent when malformed."""
+    for name, value in (
+        ("app_id", ""),
+        ("app_id", " bad-id"),
+        ("app_id", "a:b"),
+        ("app_id", "bad\nid"),
+        ("token", ""),
+        ("token", "bad\nid"),
+    ):
+        client = FakeClient([])
+        credentials = {"app_id": APP_ID, "token": TOKEN}
+        credentials[name] = value
+        with pytest.raises(fyers.ConfigError) as caught:
+            fyers.fetch_daily(
+                CANONICAL_ID,
+                "2024-01-02",
+                "2024-01-02",
+                http_client=client,
+                resolve_instrument_id=lambda _: SYMBOL,
+                enable_network=True,
+                **credentials,
+            )
+        if value:
+            assert value not in str(caught.value)
+        assert not client.seen()
 
 
 def test_oi_flag_one_accepts_seventh_field_without_fabrication() -> None:
@@ -290,17 +336,17 @@ def test_oi_flag_one_accepts_seventh_field_without_fabrication() -> None:
     config = fyers.FetchConfig(oi_flag=1)
     client = FakeClient([_success([_row(oi=1234)])])
     outcome = _fetch(client=client, config=config)
-    assert outcome.status == "OK"
+    assert outcome.status == "PARSED_NOT_RECONCILED"
     assert outcome.records[0].open_interest == 1234
     assert outcome.records[0].open_interest_validity is (
         fyers.OpenInterestValidity.VALID
     )
-    assert client.bodies[0] == _expected_body(oi_flag=1)
+    assert client.calls[0] == _expected_url(oi_flag=1)
 
     sentinel = _fetch(
         client=FakeClient([_success([_row(oi=-1)])]), config=config
     )
-    assert sentinel.status == "OK"
+    assert sentinel.status == "PARSED_NOT_RECONCILED"
     assert sentinel.records[0].open_interest is None
     assert sentinel.records[0].open_interest_validity is (
         fyers.OpenInterestValidity.UNAVAILABLE
@@ -357,7 +403,7 @@ def test_epoch_is_normalized_to_asia_kolkata_market_date() -> None:
         "2024-01-01"
     )
     outcome = _fetch(client=FakeClient([_success([_row(epoch=midnight_ist)])]))
-    assert outcome.status == "OK"
+    assert outcome.status == "PARSED_NOT_RECONCILED"
     assert outcome.records[0].market_date == "2024-01-02"
 
 
@@ -457,17 +503,17 @@ def test_batching_and_exact_request_bodies() -> None:
         start="2024-01-01",
         end="2024-01-05",
     )
-    assert outcome.status == "OK"
+    assert outcome.status == "PARSED_NOT_RECONCILED"
     assert [batch.start for batch in outcome.batches] == stamps
     assert [batch.end for batch in outcome.batches] == [
         "2024-01-02",
         "2024-01-04",
         "2024-01-05",
     ]
-    assert client.bodies == [
-        _expected_body("2024-01-01", "2024-01-02"),
-        _expected_body("2024-01-03", "2024-01-04"),
-        _expected_body("2024-01-05", "2024-01-05"),
+    assert client.calls == [
+        _expected_url("2024-01-01", "2024-01-02"),
+        _expected_url("2024-01-03", "2024-01-04"),
+        _expected_url("2024-01-05", "2024-01-05"),
     ]
     assert fyers.DEFAULT_MAX_DAYS == 366
 
@@ -481,7 +527,7 @@ def test_raw_persistence_and_replay_parity(tmp_path: Path) -> None:
     fetched = _fetch(client=FakeClient([response]), config=config)
     replayed = fyers.replay_daily(tmp_path, canonical_id=CANONICAL_ID)
     assert fetched == replayed
-    assert fetched.status == "OK"
+    assert fetched.status == "COMPLETE"
 
     raw_path = tmp_path / fetched.batches[0].file_name
     assert raw_path.read_bytes() == response.body
@@ -491,8 +537,14 @@ def test_raw_persistence_and_replay_parity(tmp_path: Path) -> None:
     manifest_path = tmp_path / f"{stem}.manifest.json"
     manifest_text = manifest_path.read_text(encoding="utf-8")
     assert TOKEN not in manifest_text
+    assert APP_ID not in manifest_text
+    assert "Bearer" not in manifest_text
+    assert "body_b64" not in manifest_text
     assert "Authorization" in manifest_text
-    assert "Bearer" in manifest_text
+    manifest = json.loads(manifest_text)
+    assert manifest["expected_sessions"] == ["2024-01-02"]
+    assert manifest["batches"][0]["request"]["query"] == _expected_query()
+    assert manifest["batches"][0]["request"]["url"] == _expected_url()
     for path in tmp_path.iterdir():
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
@@ -528,17 +580,17 @@ def test_replay_rejects_unsafe_manifest_filename(tmp_path: Path) -> None:
         fyers.replay_daily(tmp_path, canonical_id=CANONICAL_ID)
 
 
-def test_replay_detects_request_body_tampering(tmp_path: Path) -> None:
-    """A manifest body that disagrees with the request contract is rejected."""
+def test_replay_detects_request_query_tampering(tmp_path: Path) -> None:
+    """A manifest query that disagrees with the GET contract is rejected."""
     _fetch(
         client=FakeClient([_success([_row()])]),
         config=fyers.FetchConfig(raw_dir=tmp_path),
     )
     manifest_path = next(tmp_path.glob("*.manifest.json"))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["batches"][0]["request"]["body_b64"] = "dGFtcGVyZWQ="
+    manifest["batches"][0]["request"]["query"] = "symbol=evil"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-    with pytest.raises(fyers.ReplayError, match="request body mismatch"):
+    with pytest.raises(fyers.ReplayError, match="request query mismatch"):
         fyers.replay_daily(tmp_path, canonical_id=CANONICAL_ID)
 
 
@@ -555,17 +607,18 @@ def test_replay_requires_callable_calendar_override(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "url",
     [
-        "http://api.fyers.in",
-        "https://u:p@api.fyers.in",
-        "https://api.fyers.in:8443",
-        "https://api.fyers.in?x=1",
-        "https://api.fyers.in#fragment",
-        "https://api.fyers.in/../evil",
-        "https://api.fyers.in/%2e%2e/evil",
-        "https://api.fyers.in/data/history",
+        "http://api-t1.fyers.in",
+        "https://u:p@api-t1.fyers.in",
+        "https://api-t1.fyers.in:8443",
+        "https://api-t1.fyers.in?x=1",
+        "https://api-t1.fyers.in#fragment",
+        "https://api-t1.fyers.in/../evil",
+        "https://api-t1.fyers.in/%2e%2e/evil",
+        "https://api-t1.fyers.in/data/history",
+        "https://api.fyers.in",
         "https://evil.example",
-        "https://api.fyers.in.evil.example",
-        "https://sub.api.fyers.in",
+        "https://api-t1.fyers.in.evil.example",
+        "https://sub.api-t1.fyers.in",
     ],
 )
 def test_unsafe_base_urls_are_rejected(url: str) -> None:
@@ -582,6 +635,7 @@ def test_wrong_host_is_rejected_before_any_request() -> None:
             CANONICAL_ID,
             "2024-01-02",
             "2024-01-02",
+            app_id=APP_ID,
             token=TOKEN,
             http_client=client,
             resolve_instrument_id=lambda _: SYMBOL,
@@ -603,8 +657,7 @@ def test_wrong_host_is_rejected_before_any_request() -> None:
         fyers.FetchConfig(max_rate_limit_retries=4),
         fyers.FetchConfig(timeout_seconds=0),
         fyers.FetchConfig(timeout_seconds=31),
-        fyers.FetchConfig(auth_header_name="Accept"),
-        fyers.FetchConfig(auth_scheme="Bearer\r\nX: y"),
+        fyers.FetchConfig(base_url="https://api.fyers.in"),
         fyers.FetchConfig(max_days_per_request=367),
     ],
 )
@@ -634,6 +687,7 @@ def test_bad_token_and_symbol_are_rejected_before_request() -> None:
             CANONICAL_ID,
             "2024-01-02",
             "2024-01-02",
+            app_id=APP_ID,
             token="",
             http_client=client,
             resolve_instrument_id=lambda _: SYMBOL,
@@ -644,6 +698,7 @@ def test_bad_token_and_symbol_are_rejected_before_request() -> None:
             CANONICAL_ID,
             "2024-01-02",
             "2024-01-02",
+            app_id=APP_ID,
             token=TOKEN,
             http_client=client,
             resolve_instrument_id=lambda _: "not-a-symbol",
@@ -679,11 +734,12 @@ def test_transport_and_payload_errors_are_classified() -> None:
     "location",
     [
         "https://evil.example/data/history",
-        "http://api.fyers.in/data/history",
-        "https://api.fyers.in:8443/data/history",
-        "https://u:p@api.fyers.in/data/history",
-        "https://api.fyers.in/data/other",
-        "https://api.fyers.in/data/history/../evil",
+        "http://api-t1.fyers.in/data/history",
+        "https://api-t1.fyers.in:8443/data/history",
+        "https://u:p@api-t1.fyers.in/data/history",
+        "https://api-t1.fyers.in/data/other",
+        "https://api-t1.fyers.in/data/history/../evil",
+        f"{_expected_url()}&oi_flag=1",
         "//evil.example/data/history",
     ],
 )
@@ -695,7 +751,7 @@ def test_unsafe_redirect_targets_are_rejected(location: str) -> None:
 
 def test_cross_host_redirect_is_rejected_before_a_second_request() -> None:
     """A redirect to an unrelated host never receives the token."""
-    evil = "https://evil.example/data/history"
+    evil = "https://evil.example/data/history?symbol=x"
     client = FakeClient([_redirect(evil)])
     outcome = _fetch(client=client)
     assert outcome.status == "REJECTED"
@@ -710,15 +766,13 @@ def test_same_host_redirect_is_followed_with_fresh_credentials() -> None:
     """An allowlisted same-host HTTPS redirect is followed with the token."""
     client = FakeClient([_redirect(_request_url()), _success([_row()])])
     outcome = _fetch(client=client)
-    assert outcome.status == "OK"
+    assert outcome.status == "PARSED_NOT_RECONCILED"
     assert len(client.seen()) == 2
+    assert client.seen() == (_expected_url(), _expected_url())
     assert all(
-        url == "https://api.fyers.in/data/history" for url in client.seen()
+        item["Authorization"] == f"{APP_ID}:{TOKEN}" for item in client.headers
     )
-    assert all(
-        item["Authorization"] == f"Bearer {TOKEN}" for item in client.headers
-    )
-    assert client.bodies == [_expected_body(), _expected_body()]
+    assert all(item["Accept"] == "application/json" for item in client.headers)
 
 
 def test_redirect_chain_is_bounded() -> None:
@@ -739,8 +793,10 @@ def test_redirect_chain_is_bounded() -> None:
         REQUEST_ONCE(
             looping,
             _request_url(),
-            _expected_body(),
             fyers.FetchConfig(),
+            SYMBOL,
+            fyers.DateRange("2024-01-02", "2024-01-02"),
+            APP_ID,
             TOKEN,
         )
 
@@ -823,17 +879,15 @@ class ExplicitRedirectClient(FakeClient):
         super().__init__(responses)
         self.options: list[dict[str, object]] = []
 
-    def post(
+    def get(
         self,
         url: str,
-        body: bytes,
         headers: dict[str, str],
         follow_redirects: bool = True,
         timeout: float = 0,
     ) -> object:
         """Record the enforced options and return the next queued response."""
         self.calls.append(url)
-        self.bodies.append(bytes(body))
         self.headers.append(dict(headers))
         self.options.append(
             {"follow_redirects": follow_redirects, "timeout": timeout}
@@ -850,12 +904,11 @@ class KeywordRedirectClient(FakeClient):
         super().__init__(responses)
         self.options: list[dict[str, object]] = []
 
-    def post(
-        self, url: str, body: bytes, headers: dict[str, str], **options: object
+    def get(
+        self, url: str, headers: dict[str, str], **options: object
     ) -> object:
         """Record the enforced keywords and return the queued response."""
         self.calls.append(url)
-        self.bodies.append(bytes(body))
         self.headers.append(dict(headers))
         self.options.append(dict(options))
         if not self.responses:
@@ -869,7 +922,7 @@ class UnknownClient:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
-    def post(self, url: str, body: bytes, headers: dict[str, str]) -> object:
+    def get(self, url: str, headers: dict[str, str]) -> object:
         """Record a request that must never be made."""
         self.calls.append(url)
         return _success([_row()])
@@ -886,7 +939,7 @@ def test_configurable_auto_follow_flag_is_disabled(attribute: str) -> None:
     assert fyers.enforce_transport_policy(client) == "manual"
     assert getattr(client, attribute) is False
     assert not client.calls
-    assert _fetch(client=client).status == "OK"
+    assert _fetch(client=client).status == "PARSED_NOT_RECONCILED"
     assert getattr(client, attribute) is False
     assert len(client.seen()) == 1
 
@@ -906,7 +959,13 @@ def test_auto_following_client_is_rejected_before_any_request(
         fyers.enforce_transport_policy(client)
     with pytest.raises(fyers.TransportError):
         REQUEST_ONCE(
-            client, _request_url(), _expected_body(), fyers.FetchConfig(), TOKEN
+            client,
+            _request_url(),
+            fyers.FetchConfig(),
+            SYMBOL,
+            fyers.DateRange("2024-01-02", "2024-01-02"),
+            APP_ID,
+            TOKEN,
         )
 
 
@@ -926,7 +985,7 @@ def test_call_level_redirect_controls_are_forced_off() -> None:
         [_redirect(_request_url()), _success([_row()])]
     )
     assert fyers.enforce_transport_policy(explicit) == "follow_redirects"
-    assert _fetch(client=explicit).status == "OK"
+    assert _fetch(client=explicit).status == "PARSED_NOT_RECONCILED"
     assert explicit.options == [
         {"follow_redirects": False, "timeout": fyers.DEFAULT_TIMEOUT_SECONDS},
         {"follow_redirects": False, "timeout": fyers.DEFAULT_TIMEOUT_SECONDS},
@@ -934,7 +993,7 @@ def test_call_level_redirect_controls_are_forced_off() -> None:
 
     keyword = KeywordRedirectClient([_success([_row()])])
     assert fyers.enforce_transport_policy(keyword) == "allow_redirects"
-    assert _fetch(client=keyword).status == "OK"
+    assert _fetch(client=keyword).status == "PARSED_NOT_RECONCILED"
     assert keyword.options == [
         {
             "allow_redirects": False,
@@ -948,7 +1007,7 @@ def test_redirect_budget_is_reduced_to_zero_when_writable() -> None:
     writable = BudgetClient([_success([_row()])], writable=True)
     assert fyers.enforce_transport_policy(writable) == "manual"
     assert writable.max_redirects == 0
-    assert _fetch(client=writable).status == "OK"
+    assert _fetch(client=writable).status == "PARSED_NOT_RECONCILED"
     readonly = BudgetClient([_success([_row()])], writable=False)
     with pytest.raises(fyers.TransportError, match="automatic redirects"):
         fyers.enforce_transport_policy(readonly)
@@ -995,7 +1054,15 @@ def test_streaming_response_read_is_bounded() -> None:
     client = FakeClient([stream])
     config = fyers.FetchConfig(max_bytes=64)
     with pytest.raises(fyers.TransportError, match="exceeds 64 bytes"):
-        REQUEST_ONCE(client, _request_url(), _expected_body(), config, TOKEN)
+        REQUEST_ONCE(
+            client,
+            _request_url(),
+            config,
+            SYMBOL,
+            fyers.DateRange("2024-01-02", "2024-01-02"),
+            APP_ID,
+            TOKEN,
+        )
     assert stream.reads >= 1
 
 
@@ -1009,19 +1076,18 @@ def test_bounded_timeout_is_passed_to_supporting_clients() -> None:
             super().__init__([_success([_row()])])
             self.timeouts: list[float] = []
 
-        def post(
+        def get(
             self,
             url: str,
-            body: bytes,
             headers: dict[str, str],
             timeout: float = 0,
         ) -> object:
             """Return a valid response and record the timeout."""
             self.timeouts.append(timeout)
-            return super().post(url, body, headers)
+            return super().get(url, headers)
 
     client = TimeoutClient()
-    assert _fetch(client=client).status == "OK"
+    assert _fetch(client=client).status == "PARSED_NOT_RECONCILED"
     assert client.timeouts == [fyers.DEFAULT_TIMEOUT_SECONDS]
     assert 0 < client.timeouts[0] <= fyers.MAX_TIMEOUT_SECONDS
 
@@ -1031,7 +1097,7 @@ def test_bounded_timeout_is_passed_to_supporting_clients() -> None:
             client=configured,
             config=fyers.FetchConfig(timeout_seconds=2.5),
         ).status
-        == "OK"
+        == "PARSED_NOT_RECONCILED"
     )
     assert configured.timeouts == [2.5]
 
@@ -1048,16 +1114,14 @@ def test_client_exceptions_are_sanitised(
             super().__init__([])
             self.error = error
 
-        def post(
-            self, url: str, body: bytes, headers: dict[str, str]
-        ) -> object:
+        def get(self, url: str, headers: dict[str, str]) -> object:
             """Record the attempt, then fail with the configured exception."""
             self.calls.append(url)
             raise self.error
 
     for error in (
-        TimeoutError(f"timed out carrying Bearer {TOKEN}"),
-        RuntimeError(f"Authorization header was Bearer {TOKEN}"),
+        TimeoutError(f"timed out carrying {APP_ID}:{TOKEN}"),
+        RuntimeError(f"Authorization header was {APP_ID}:{TOKEN}"),
     ):
         client = ExplodingClient(error)
         outcome = _fetch(client=client)
@@ -1071,17 +1135,22 @@ def test_client_exceptions_are_sanitised(
         )
         assert rejection.detail == expected
         assert TOKEN not in repr(outcome)
+        assert APP_ID not in repr(outcome)
         assert TOKEN not in caplog.text
+        assert APP_ID not in caplog.text
         with pytest.raises(fyers.TransportError) as caught:
             REQUEST_ONCE(
                 client,
                 _request_url(),
-                _expected_body(),
                 fyers.FetchConfig(),
+                SYMBOL,
+                fyers.DateRange("2024-01-02", "2024-01-02"),
+                APP_ID,
                 TOKEN,
             )
         assert caught.value.__cause__ is None
         assert TOKEN not in str(caught.value)
+        assert APP_ID not in str(caught.value)
 
 
 def test_rate_limit_retries_are_bounded_and_classified() -> None:
@@ -1093,7 +1162,10 @@ def test_rate_limit_retries_are_bounded_and_classified() -> None:
         max_rate_limit_retries=fyers.MAX_RATE_LIMIT_RETRIES
     )
     recovered = FakeClient([limited] * 3 + [_success([_row()])])
-    assert _fetch(client=recovered, config=config).status == "OK"
+    assert (
+        _fetch(client=recovered, config=config).status
+        == "PARSED_NOT_RECONCILED"
+    )
     assert len(recovered.seen()) == 4
 
     exhausted = FakeClient([limited] * (fyers.MAX_RATE_LIMIT_RETRIES + 1))
@@ -1127,13 +1199,62 @@ def test_provider_rate_limit_message_is_classified() -> None:
 
 
 def test_expected_sessions_gap_is_detected() -> None:
-    """An injected expected calendar detects absent sessions explicitly."""
+    """An injected verified calendar makes an absent session PARTIAL."""
     config = fyers.FetchConfig(expected_sessions=["2024-01-02", "2024-01-03"])
     outcome = _fetch(
         client=FakeClient([_success([_row()])]),
         config=config,
         end="2024-01-03",
     )
-    assert outcome.status == "REJECTED"
+    assert outcome.status == "PARTIAL"
     assert outcome.missing_dates == ("2024-01-03",)
-    assert outcome.rejections[0].reason == "missing sessions"
+    assert outcome.rejections == ()
+
+
+def test_completeness_statuses_are_explicit_and_never_inferred() -> None:
+    """Three explicit statuses follow only from parsed and calendar evidence."""
+    one = _fetch(client=FakeClient([_success([_row()])]))
+    assert one.status == "PARSED_NOT_RECONCILED"
+    assert one.missing_dates == ()
+
+    config = fyers.FetchConfig(expected_sessions=["2024-01-02"])
+    complete = _fetch(client=FakeClient([_success([_row()])]), config=config)
+    assert complete.status == "COMPLETE"
+    assert complete.missing_dates == ()
+
+    rejected = _fetch(client=FakeClient([_success([_row(volume=-1)])]))
+    assert rejected.status == "REJECTED"
+    assert rejected.rejections[0].reason == "invalid volume"
+
+    # An invalid calendar is a rejection, never a fabricated completion.
+    invalid = _fetch(
+        client=FakeClient([_success([_row()])]),
+        config=fyers.FetchConfig(expected_sessions=["not-a-date"]),
+    )
+    assert invalid.status == "REJECTED"
+
+
+def test_replay_without_expected_sessions_is_not_reconciled(
+    tmp_path: Path,
+) -> None:
+    """Replay of a calendar-free fetch never claims COMPLETE."""
+    _fetch(
+        client=FakeClient([_success([_row()])]),
+        config=fyers.FetchConfig(raw_dir=tmp_path),
+    )
+    replayed = fyers.replay_daily(tmp_path, canonical_id=CANONICAL_ID)
+    assert replayed.status == "PARSED_NOT_RECONCILED"
+    assert replayed.records[0].market_date == "2024-01-02"
+
+
+def test_fetch_outcome_rejects_unknown_status() -> None:
+    """Only the four documented outcome statuses are constructible."""
+    assert tuple(item.value for item in fyers.OutcomeStatus) == (
+        "PARSED_NOT_RECONCILED",
+        "PARTIAL",
+        "COMPLETE",
+        "REJECTED",
+    )
+    fetched = _fetch(client=FakeClient([_success([_row()])]))
+    with pytest.raises(ValueError, match="invalid outcome status"):
+        replace(fetched, status="OK")

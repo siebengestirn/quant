@@ -11,16 +11,18 @@ rendered, logged or written to a raw-response manifest.
 Scope and separation
 --------------------
 This module implements the read-only FYERS Historical Data REST contract:
-``POST https://api.fyers.in/data/history`` with a JSON body of symbol,
-resolution, date format, date range and continuation/open-interest flags.
-Historical REST is SEPARATE from the live FYERS Data Socket (the WebSocket
-market feed in ``fyers_socket.py``). Feed transport uses a different policy
-and must NOT reuse this one. This module has NO order, trade or account
-capability. Decision: NO TRADE.
+``GET https://api-t1.fyers.in/data/history`` with URL query parameters for
+symbol, resolution, date format, date range and continuation/open-interest
+flags. There is NO request body. Historical REST is SEPARATE from the live
+FYERS Data Socket (the WebSocket market feed in ``fyers_socket.py``). Feed
+transport uses a different policy and must NOT reuse this one. This module
+has NO order, trade or account capability. Decision: NO TRADE.
 
 Documented request and response contract
 ----------------------------------------
-Request fields: ``symbol``, ``resolution="D"``, ``date_format="1"``
+The FYERS API Standards page documents ``Authorization: app_id:access_token``
+and the historical-data page documents GET on ``/data/history``. Query
+parameters: ``symbol``, ``resolution="D"``, ``date_format="1"``
 (yyyy-mm-dd), ``range_from``, ``range_to``, ``cont_flag="0"`` and
 ``oi_flag`` (``"0"`` or ``"1"``). Daily requests are limited to 366 days,
 Market Data permission is required, and standard/intraday plan entitlements
@@ -31,24 +33,29 @@ normalized to Asia/Kolkata to derive ``market_date``.
 
 Qualification caveats
 ---------------------
-The exact authentication header convention (``Authorization: Bearer
-<token>`` is the configurable default) and all entitlement details must be
-confirmed against the account before live use. None of these details is
-verified here: all evidence is offline against injected, official-shape
-responses.
+The data host ``api-t1.fyers.in`` is the host stated on the FYERS API page;
+it MUST be confirmed against the account entitlement before any live use.
+The ``app_id:access_token`` header convention and all entitlement details
+are likewise not live-verified here: all evidence is offline against
+injected, official-shape responses. Neither the app id nor the token is
+stored, logged or echoed.
+
+Outcome status is explicit: ``PARSED_NOT_RECONCILED`` for a parsed response
+without a verified caller-supplied session calendar, ``PARTIAL`` when expected
+sessions are missing, ``COMPLETE`` when every expected session is accounted
+for, and ``REJECTED`` for any rejection. Weekdays are never inferred.
 
 Transport hardening is fail-closed: HTTPS only, the single allowlisted host
-``api.fyers.in``, no URL credentials, query, fragment, traversal or extra
-port, no automatic redirect following, per-hop redirect validation, bounded
+``api-t1.fyers.in``, no URL credentials, fragment, traversal or extra port,
+no automatic redirect following, per-hop redirect validation, bounded
 redirects, timeouts and response sizes, rate-limit handling, and sanitised
-transport exceptions that never include the token or headers. Raw response
-bytes are preserved exactly and hashed with SHA-256; no SDK object is ever
-re-serialized and called raw.
+transport exceptions that never include the app id, token or headers. Raw
+response bytes are preserved exactly and hashed with SHA-256; no SDK object
+is ever re-serialized and called raw.
 """
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import importlib
 import inspect
@@ -64,7 +71,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urlencode, urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -72,12 +79,14 @@ reject_duplicate_keys = importlib.import_module(
     "json_support"
 ).reject_duplicate_keys
 
-# The single explicitly documented production host. No wildcard, subdomain,
-# look-alike or sandbox host is permitted for historical REST.
-ALLOWED_HOST = "api.fyers.in"
+# The single host stated by the FYERS API page. Confirm it against the
+# account entitlement before live use. No wildcard, subdomain, look-alike or
+# alternative host is permitted for historical REST.
+ALLOWED_HOST = "api-t1.fyers.in"
 ALLOWED_HOSTS = frozenset({ALLOWED_HOST})
-DEFAULT_BASE_URL = "https://api.fyers.in"
+DEFAULT_BASE_URL = "https://api-t1.fyers.in"
 HISTORICAL_PATH = "/data/history"
+AUTH_HEADER_NAME = "Authorization"
 DEFAULT_RESOLUTION = "D"
 VALID_RESOLUTIONS = frozenset({"D"})
 DEFAULT_DATE_FORMAT = "1"
@@ -103,9 +112,6 @@ REDIRECT_POLICY_KEY = "redirect_policy_enforced"
 MANUAL_REDIRECT_CONTROL = "manual"
 REDIRECT_CONTROL_ATTRIBUTES = ("follow_redirects", "allow_redirects")
 REDIRECT_CONTROL_PARAMETERS = ("follow_redirects", "allow_redirects")
-DEFAULT_AUTH_HEADER = "Authorization"
-DEFAULT_AUTH_SCHEME = "Bearer"
-FORBIDDEN_HEADERS = frozenset({"accept", "content-type"})
 TRANSPORT_REASONS = frozenset(
     {
         "request timed out",
@@ -142,8 +148,6 @@ _CLIENT_ERRORS = (
 )
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,15}:[A-Z0-9][A-Z0-9._:-]*$")
-_HEADER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*$")
-_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*$")
 _RAW_NAME_RE = re.compile(r"^[A-Za-z0-9._:-]+_[0-9]{4}_[0-9a-f]{64}\.json$")
 _SIZE_REASON_RE = re.compile(r"^response exceeds \d+ bytes$")
 _MISSING = object()
@@ -161,6 +165,15 @@ class FailureClass(StrEnum):
     TRANSPORT_ERROR = "TRANSPORT_ERROR"
     MALFORMED_RESPONSE = "MALFORMED_RESPONSE"
     SCHEMA_INVALID = "SCHEMA_INVALID"
+
+
+class OutcomeStatus(StrEnum):
+    """Explicit reconciliation state of one fetch or replay outcome."""
+
+    PARSED_NOT_RECONCILED = "PARSED_NOT_RECONCILED"
+    PARTIAL = "PARTIAL"
+    COMPLETE = "COMPLETE"
+    REJECTED = "REJECTED"
 
 
 class VolumeValidity(StrEnum):
@@ -252,8 +265,6 @@ class FetchConfig:
     expected_sessions: Sequence[str] | SessionCalendar | None = None
     raw_dir: Path | None = None
     max_requests: int = DEFAULT_MAX_REQUESTS
-    auth_header_name: str = DEFAULT_AUTH_HEADER
-    auth_scheme: str = DEFAULT_AUTH_SCHEME
 
 
 @dataclass(frozen=True)
@@ -261,7 +272,7 @@ class RequestRecord:
     """Non-secret metadata for the request that produced one raw response."""
 
     url: str
-    body: bytes
+    query: str
     header_names: tuple[str, ...]
 
 
@@ -308,7 +319,13 @@ class Rejection:
 
 @dataclass(frozen=True)
 class FetchOutcome:
-    """Structured result of a fetch or a deterministic replay."""
+    """Structured result of a fetch or a deterministic replay.
+
+    ``status`` is one of :class:`OutcomeStatus`. ``COMPLETE`` and ``PARTIAL``
+    require a caller-supplied verified session calendar; a parsed response
+    with no such calendar is only ``PARSED_NOT_RECONCILED``. Weekdays are
+    never inferred. Any explicit rejection yields ``REJECTED``.
+    """
 
     status: str
     canonical_id: str
@@ -321,6 +338,10 @@ class FetchOutcome:
     missing_dates: tuple[str, ...]
     raw_digests: tuple[str, ...]
     raw_bodies: tuple[bytes, ...]
+
+    def __post_init__(self) -> None:
+        if self.status not in tuple(item.value for item in OutcomeStatus):
+            raise ValueError("invalid outcome status")
 
 
 @dataclass(frozen=True)
@@ -354,7 +375,9 @@ def _validate_date(value: object, name: str) -> str:
     return value
 
 
-def _parse_secure_url(value: object, label: str) -> tuple[str, str]:
+def _parse_secure_url(
+    value: object, label: str, *, allow_query: bool = False
+) -> tuple[str, str, str]:
     """Validate HTTPS, host, credentials, port and URL extras; return parts."""
     if (
         not isinstance(value, str)
@@ -386,37 +409,38 @@ def _parse_secure_url(value: object, label: str) -> tuple[str, str]:
         raise ConfigError(f"unexpected {label} port") from None
     if port not in (None, 443):
         raise ConfigError(f"unexpected {label} port")
-    if parts.query or parts.fragment or "?" in value or "#" in value:
+    if parts.fragment or "#" in value:
+        raise ConfigError(f"unexpected {label} form")
+    if not allow_query and (parts.query or "?" in value):
         raise ConfigError(f"unexpected {label} form")
     path = unquote(parts.path)
     if "\\" in path or ".." in path.split("/"):
         raise ConfigError(f"unsafe {label} path")
-    return host.lower(), parts.path
+    return host.lower(), parts.path, parts.query
 
 
 def _validate_base_url(base_url: object) -> str:
     """Validate the one documented HTTPS base URL; no extra path allowed."""
-    host, path = _parse_secure_url(base_url, "base_url")
+    host, path, _query = _parse_secure_url(base_url, "base_url")
     if path.rstrip("/") not in ("",):
         raise ConfigError("unexpected base_url path")
     return f"https://{host}"
 
 
 def _validate_redirect(location: object, current_url: str) -> str:
-    """Require the same allowlisted HTTPS host and the exact API path."""
+    """Permit only a return to the exact already-approved GET target."""
     if not isinstance(location, str) or not location:
         raise TransportError("disallowed redirect target")
     try:
         target = urljoin(current_url, location)
-        host, path = _parse_secure_url(target, "redirect target")
+        host, path, _query = _parse_secure_url(
+            target, "redirect target", allow_query=True
+        )
     except ConfigError:
         raise TransportError("disallowed redirect target") from None
-    current_host = urlsplit(current_url).hostname
-    if host != (current_host.lower() if current_host else None):
+    if host != ALLOWED_HOST or path != HISTORICAL_PATH:
         raise TransportError("disallowed redirect target")
-    if host != ALLOWED_HOST:
-        raise TransportError("disallowed redirect target")
-    if path != HISTORICAL_PATH:
+    if target != current_url:
         raise TransportError("disallowed redirect target")
     return target
 
@@ -519,9 +543,9 @@ def enforce_transport_policy(http_client: object) -> str:
     token is sent. This policy is for historical REST only: the live Data
     Socket must use its own WebSocket policy.
     """
-    post = getattr(http_client, "post", None)
-    if not callable(post):
-        raise ConfigError("http_client.post(url, body, headers) is required")
+    get = getattr(http_client, "get", None)
+    if not callable(get):
+        raise ConfigError("http_client.get(url, headers) is required")
     declared = False
     for name in REDIRECT_CONTROL_ATTRIBUTES:
         if _has_attribute(http_client, name):
@@ -532,7 +556,7 @@ def enforce_transport_policy(http_client: object) -> str:
         declared = True
         if not _max_redirects_disabled(http_client):
             raise TransportPolicyError(TRANSPORT_POLICY_REASON)
-    parameter = _redirect_parameter(post)
+    parameter = _redirect_parameter(get)
     if parameter is not None:
         return parameter
     if declared:
@@ -599,25 +623,24 @@ def _coerce_response(result: object, max_bytes: int) -> HttpResponse:
         return result
     headers = getattr(result, "headers", {})
     if not callable(getattr(headers, "items", None)):
-        raise ConfigError("http_client.post must return HttpResponse")
+        raise ConfigError("http_client.get must return HttpResponse")
     _check_declared_size(headers, max_bytes)
     body = _read_limited(result, max_bytes)
     status = getattr(result, "status", 200)
     if isinstance(status, bool) or not isinstance(status, int):
-        raise ConfigError("http_client.post must return HttpResponse")
+        raise ConfigError("http_client.get must return HttpResponse")
     return HttpResponse(status, body, headers)
 
 
-def _call_post(
-    post: Callable[..., object],
+def _call_get(
+    get: Callable[..., object],
     url: str,
-    body: bytes,
     headers: dict[str, str],
     timeout: float,
     redirect_control: str | None = None,
 ) -> object:
     """Use bounded timeouts and force automatic redirects off when accepted."""
-    parameters = _signature_parameters(post)
+    parameters = _signature_parameters(get)
     accepts_timeout = "timeout" in parameters or any(
         value.kind is inspect.Parameter.VAR_KEYWORD
         for value in parameters.values()
@@ -628,42 +651,58 @@ def _call_post(
     if redirect_control in REDIRECT_CONTROL_PARAMETERS:
         options[redirect_control] = False
     if options:
-        return post(url, body, headers, **options)
-    return post(url, body, headers)
+        return get(url, headers, **options)
+    return get(url, headers)
 
 
-def _build_body(config: FetchConfig, symbol: str, batch: DateRange) -> bytes:
-    """Build the exact JSON request body for one inclusive window."""
-    payload = {
-        "symbol": symbol,
-        "resolution": config.resolution,
-        "date_format": DEFAULT_DATE_FORMAT,
-        "range_from": batch.start,
-        "range_to": batch.end,
-        "cont_flag": DEFAULT_CONT_FLAG,
-        "oi_flag": str(config.oi_flag),
-    }
-    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(
-        "utf-8"
+def _build_query(config: FetchConfig, symbol: str, batch: DateRange) -> str:
+    """Build the documented query string with exact percent-encoding."""
+    params = (
+        ("symbol", symbol),
+        ("resolution", config.resolution),
+        ("date_format", DEFAULT_DATE_FORMAT),
+        ("range_from", batch.start),
+        ("range_to", batch.end),
+        ("cont_flag", DEFAULT_CONT_FLAG),
+        ("oi_flag", str(config.oi_flag)),
     )
+    return urlencode(params, quote_via=quote, safe="")
 
 
 def _build_url(config: FetchConfig) -> str:
-    """Build the one documented historical REST endpoint."""
+    """Build the one documented historical REST endpoint, without query."""
     return f"{config.base_url}{config.endpoint_path}"
 
 
-def _auth_headers(config: FetchConfig, token: str) -> dict[str, str]:
-    """Build a fresh credential header set for one approved destination."""
+def _build_request_url(
+    config: FetchConfig, symbol: str, batch: DateRange
+) -> str:
+    """Build the exact GET target for one inclusive window."""
+    return f"{_build_url(config)}?{_build_query(config, symbol, batch)}"
+
+
+def _auth_headers(app_id: str, token: str) -> dict[str, str]:
+    """Build a fresh ``app_id:access_token`` header, never stored or logged."""
     return {
         "Accept": "application/json",
-        "Content-Type": "application/json",
-        config.auth_header_name: f"{config.auth_scheme} {token}",
+        AUTH_HEADER_NAME: f"{app_id}:{token}",
     }
 
 
+def _validate_app_id(app_id: object) -> str:
+    """Validate the caller-supplied FYERS app id without echoing it."""
+    if not isinstance(app_id, str) or not app_id or app_id != app_id.strip():
+        raise ConfigError("app_id must be a non-empty string")
+    if any(
+        ord(char) < 0x20 or ord(char) == 0x7F or char.isspace() or char == ":"
+        for char in app_id
+    ):
+        raise ConfigError("app_id contains invalid characters")
+    return app_id
+
+
 def _validate_token(token: object) -> str:
-    """Validate a bearer token without ever echoing its value."""
+    """Validate the caller-supplied access token without echoing it."""
     if not isinstance(token, str) or not token or token != token.strip():
         raise ConfigError("token must be a non-empty string")
     if any(ord(char) < 0x20 or ord(char) == 0x7F for char in token):
@@ -701,20 +740,6 @@ def _validate_bounds(config: FetchConfig) -> None:
         raise ConfigError("invalid timeout_seconds")
 
 
-def _validate_auth(config: FetchConfig) -> None:
-    """Validate the configurable, non-secret auth header convention."""
-    header = config.auth_header_name
-    if (
-        not isinstance(header, str)
-        or _HEADER_RE.fullmatch(header) is None
-        or header.lower() in FORBIDDEN_HEADERS
-    ):
-        raise ConfigError("invalid auth_header_name")
-    scheme = config.auth_scheme
-    if not isinstance(scheme, str) or _SCHEME_RE.fullmatch(scheme) is None:
-        raise ConfigError("invalid auth_scheme")
-
-
 def _validate_config(config: FetchConfig) -> FetchConfig:
     """Validate configuration and return its normalised copy."""
     if not isinstance(config, FetchConfig):
@@ -738,9 +763,6 @@ def _validate_config(config: FetchConfig) -> FetchConfig:
             raise ConfigError("invalid expected_sessions")
     if config.raw_dir is not None and not isinstance(config.raw_dir, Path):
         raise ConfigError("raw_dir must be a Path")
-    _validate_auth(config)
-    header = config.auth_header_name
-    scheme = config.auth_scheme
     retries = config.max_rate_limit_retries
     return FetchConfig(
         base_url=base_url,
@@ -755,8 +777,6 @@ def _validate_config(config: FetchConfig) -> FetchConfig:
         expected_sessions=config.expected_sessions,
         raw_dir=config.raw_dir,
         max_requests=config.max_requests,
-        auth_header_name=header,
-        auth_scheme=scheme,
     )
 
 
@@ -804,30 +824,37 @@ def _resolve_instrument(resolver: KeyResolver, canonical_id: str) -> str:
 def _request(
     http_client: object,
     url: str,
-    body: bytes,
     config: FetchConfig,
+    symbol: str,
+    batch: DateRange,
+    app_id: str,
     token: str,
     redirect_control: str | None = None,
 ) -> tuple[HttpResponse, RequestRecord]:
-    """Issue one authenticated POST with redirect and transport safeguards."""
-    post = getattr(http_client, "post", None)
-    if not callable(post):
-        raise ConfigError("http_client.post(url, body, headers) is required")
-    _parse_secure_url(url, "request url")
-    if url != _build_url(config):
+    """Issue one authenticated GET with redirect and transport safeguards."""
+    get = getattr(http_client, "get", None)
+    if not callable(get):
+        raise ConfigError("http_client.get(url, headers) is required")
+    host, path, _query = _parse_secure_url(url, "request url", allow_query=True)
+    if host != ALLOWED_HOST or path != config.endpoint_path:
         raise TransportError("disallowed redirect target")
+    expected_url = _build_request_url(config, symbol, batch)
+    if url != expected_url:
+        raise TransportError("disallowed redirect target")
+    requester = _validate_app_id(app_id)
     secret = _validate_token(token)
     control = (
         enforce_transport_policy(http_client)
         if redirect_control is None
         else redirect_control
     )
+    query = _build_query(config, symbol, batch)
     current = url
     for _ in range(MAX_REDIRECTS + 1):
-        headers = _auth_headers(config, secret)
+        headers = _auth_headers(requester, secret)
         try:
-            result = _call_post(
-                post, current, body, headers, config.timeout_seconds, control
+            result = _call_get(
+                get, current, headers, config.timeout_seconds, control
             )
             _check_no_auto_follow(current, result)
             response = _coerce_response(result, config.max_bytes)
@@ -835,14 +862,14 @@ def _request(
             raise
         except _CLIENT_ERRORS as exc:
             # Suppress the original exception: its message may contain the
-            # token or the Authorization header supplied by the caller.
+            # app id, token or Authorization header supplied by the caller.
             raise TransportError(_transport_reason(exc)) from None
         if response.status not in REDIRECT_STATUSES:
-            record = RequestRecord(current, body, tuple(sorted(headers)))
+            record = RequestRecord(current, query, tuple(sorted(headers)))
             return response, record
         location = _header(response.headers, "location")
         if location is None:
-            record = RequestRecord(current, body, tuple(sorted(headers)))
+            record = RequestRecord(current, query, tuple(sorted(headers)))
             return response, record
         current = _validate_redirect(location, current)
     raise TransportError("too many redirects")
@@ -866,8 +893,10 @@ def _transport_response(reason: str) -> HttpResponse:
 def _fetch_batch(
     http_client: object,
     url: str,
-    body: bytes,
     config: FetchConfig,
+    symbol: str,
+    batch: DateRange,
+    app_id: str,
     token: str,
     redirect_control: str,
 ) -> tuple[HttpResponse, RequestRecord]:
@@ -876,10 +905,19 @@ def _fetch_batch(
     while True:
         try:
             response, request = _request(
-                http_client, url, body, config, token, redirect_control
+                http_client,
+                url,
+                config,
+                symbol,
+                batch,
+                app_id,
+                token,
+                redirect_control,
             )
         except TransportError as exc:
-            request = RequestRecord(url, body, ("Accept", "Content-Type"))
+            request = RequestRecord(
+                url, _build_query(config, symbol, batch), ("Accept",)
+            )
             return _transport_response(exc.reason), request
         failure = _classify_response(response)
         if failure is None or failure[0] is not FailureClass.RATE_LIMIT:
@@ -1253,10 +1291,16 @@ def _assemble_outcome(
     expected, errors = _resolve_expected(config.expected_sessions, start, end)
     rejections.extend(Rejection(error) for error in errors)
     missing = tuple(sorted(set(expected) - set(sessions)))
-    if missing:
-        rejections.append(
-            Rejection("missing sessions", detail=",".join(missing))
-        )
+    if rejections:
+        status = OutcomeStatus.REJECTED.value
+    elif not expected:
+        # No verified calendar: a parsed response is not reconciled. Weekdays
+        # are never inferred to manufacture completion.
+        status = OutcomeStatus.PARSED_NOT_RECONCILED.value
+    elif missing:
+        status = OutcomeStatus.PARTIAL.value
+    else:
+        status = OutcomeStatus.COMPLETE.value
     batches = tuple(
         BatchRecord(
             index=index,
@@ -1273,7 +1317,7 @@ def _assemble_outcome(
         for index, result in enumerate(results)
     )
     return FetchOutcome(
-        status="OK" if not rejections else "REJECTED",
+        status=status,
         canonical_id=canonical_id,
         provider_instrument_id=provider_instrument_id,
         requested_start=start,
@@ -1361,8 +1405,6 @@ def _manifest_payload(
         "timeout_seconds": config.timeout_seconds,
         "max_bytes": config.max_bytes,
         "max_rate_limit_retries": config.max_rate_limit_retries,
-        "auth_header_name": config.auth_header_name,
-        "auth_scheme": config.auth_scheme,
         "requested_start": start,
         "requested_end": end,
         "batches": [
@@ -1370,9 +1412,7 @@ def _manifest_payload(
                 **asdict(batch),
                 "request": {
                     "url": batch.request.url,
-                    "body_b64": base64.b64encode(batch.request.body).decode(
-                        "ascii"
-                    ),
+                    "query": batch.request.query,
                     "header_names": list(batch.request.header_names),
                 },
             }
@@ -1398,6 +1438,7 @@ def fetch_daily(
     start: str,
     end: str,
     *,
+    app_id: str,
     token: str,
     http_client: object,
     resolve_instrument_id: KeyResolver,
@@ -1406,26 +1447,35 @@ def fetch_daily(
 ) -> FetchOutcome:
     """Fetch and validate daily candles through an injected HTTP client.
 
-    This is a read-only historical REST operation. There is no order, trade
-    or account capability and no live provider is qualified by this call.
+    This is a read-only historical REST operation. ``app_id`` and ``token``
+    are caller-supplied, used only to build the ``app_id:access_token``
+    header, and never stored. There is no order, trade or account capability
+    and no live provider is qualified by this call.
     """
     if enable_network is not True:
         raise NetworkDisabledError(
             "network access is disabled; set enable_network=True"
         )
     cfg = _validate_config(config if config is not None else FetchConfig())
+    requester = _validate_app_id(app_id)
     secret = _validate_token(token)
     control = enforce_transport_policy(http_client)
     batches = iter_batches(start, end, cfg.max_days_per_request)
     if len(batches) > cfg.max_requests:
         raise ConfigError("too many batches requested")
     provider_id = _resolve_instrument(resolve_instrument_id, canonical_id)
-    url = _build_url(cfg)
     results: list[_BatchResult] = []
     for index, batch in enumerate(batches):
-        body = _build_body(cfg, provider_id, batch)
+        url = _build_request_url(cfg, provider_id, batch)
         response, request = _fetch_batch(
-            http_client, url, body, cfg, secret, control
+            http_client,
+            url,
+            cfg,
+            provider_id,
+            batch,
+            requester,
+            secret,
+            control,
         )
         if cfg.raw_dir is not None:
             cfg.raw_dir.mkdir(parents=True, exist_ok=True)
@@ -1483,8 +1533,6 @@ def _config_from_manifest(
             timeout_seconds=entry["timeout_seconds"],
             max_bytes=entry["max_bytes"],
             max_rate_limit_retries=entry["max_rate_limit_retries"],
-            auth_header_name=entry["auth_header_name"],
-            auth_scheme=entry["auth_scheme"],
         )
     except (KeyError, TypeError) as exc:
         raise ReplayError("incomplete manifest") from exc
@@ -1531,26 +1579,23 @@ def _replay_batch(
     request_entry = entry.get("request")
     if not isinstance(request_entry, dict):
         raise ReplayError("invalid request metadata")
-    encoded = request_entry.get("body_b64")
-    if not isinstance(encoded, str):
+    query = request_entry.get("query")
+    if not isinstance(query, str):
         raise ReplayError("invalid request metadata")
-    try:
-        request_body = base64.b64decode(encoded, validate=True)
-    except (ValueError, TypeError) as exc:
-        raise ReplayError("invalid request body") from exc
-    if request_body != _build_body(config, symbol, batch):
-        raise ReplayError("request body mismatch")
+    expected_query = _build_query(config, symbol, batch)
+    if query != expected_query:
+        raise ReplayError("request query mismatch")
     header_names = request_entry.get("header_names")
     if not isinstance(header_names, list) or not all(
         isinstance(item, str) for item in header_names
     ):
         raise ReplayError("invalid request metadata")
     url = request_entry.get("url")
-    if url != _build_url(config):
+    if url != _build_request_url(config, symbol, batch):
         raise ReplayError("request url mismatch")
     retry = entry.get("retry_after")
     headers = {"Retry-After": str(retry)} if retry is not None else {}
-    record = RequestRecord(url, request_body, tuple(sorted(header_names)))
+    record = RequestRecord(url, query, tuple(sorted(header_names)))
     return _BatchResult(batch, record, HttpResponse(status, body, headers))
 
 

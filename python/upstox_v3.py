@@ -30,6 +30,11 @@ instrument key ``NSE_EQ|INE585B01010`` selects the route above. ``--unit``
 names the candle unit and ``--interval`` the interval within that unit; they
 are distinct concepts and neither is a query parameter. See ``CLI_HELP``.
 
+Outcome status is explicit: ``PARSED_NOT_RECONCILED`` for a parsed response
+without a verified caller-supplied session calendar, ``PARTIAL`` when expected
+sessions are missing, ``COMPLETE`` when every expected session is accounted
+for, and ``REJECTED`` for any rejection. Weekdays are never inferred.
+
 Transport hardening (PR #78) is fail-closed and entirely offline: requests
 are limited to two explicit host allowlists (production api.upstox.com and
 the separate sandbox api-sandbox.upstox.com), HTTPS only, with no credentials,
@@ -188,6 +193,15 @@ class FailureClass(StrEnum):
     SCHEMA_INVALID = "SCHEMA_INVALID"
 
 
+class OutcomeStatus(StrEnum):
+    """Explicit reconciliation state of one fetch or replay outcome."""
+
+    PARSED_NOT_RECONCILED = "PARSED_NOT_RECONCILED"
+    PARTIAL = "PARTIAL"
+    COMPLETE = "COMPLETE"
+    REJECTED = "REJECTED"
+
+
 class VolumeValidity(StrEnum):
     """Canonical volume validity state shared with the dataset contract."""
 
@@ -321,7 +335,13 @@ class Rejection:
 
 @dataclass(frozen=True)
 class FetchOutcome:
-    """Structured result of a fetch or deterministic replay."""
+    """Structured result of a fetch or deterministic replay.
+
+    ``status`` is one of :class:`OutcomeStatus`. ``COMPLETE`` and ``PARTIAL``
+    require a caller-supplied verified session calendar; a parsed response
+    with no such calendar is only ``PARSED_NOT_RECONCILED``. Weekdays are
+    never inferred. Any explicit rejection yields ``REJECTED``.
+    """
 
     status: str
     canonical_id: str
@@ -333,6 +353,10 @@ class FetchOutcome:
     rejections: tuple[Rejection, ...]
     missing_dates: tuple[str, ...]
     raw_digests: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if self.status not in tuple(item.value for item in OutcomeStatus):
+            raise ValueError("invalid outcome status")
 
 
 def sha256_hex(content: bytes) -> str:
@@ -1231,10 +1255,16 @@ def _assemble_outcome(
     expected, errors = _resolve_expected(config.expected_sessions, start, end)
     rejections.extend(Rejection(error) for error in errors)
     missing = tuple(sorted(set(expected) - set(sessions)))
-    if missing:
-        rejections.append(
-            Rejection("missing sessions", detail=",".join(missing))
-        )
+    if rejections:
+        status = OutcomeStatus.REJECTED.value
+    elif not expected:
+        # No verified calendar: a parsed response is not reconciled. Weekdays
+        # are never inferred to manufacture completion.
+        status = OutcomeStatus.PARSED_NOT_RECONCILED.value
+    elif missing:
+        status = OutcomeStatus.PARTIAL.value
+    else:
+        status = OutcomeStatus.COMPLETE.value
     batches = tuple(
         BatchRecord(
             index=index,
@@ -1248,7 +1278,7 @@ def _assemble_outcome(
         for index, (batch, response) in enumerate(responses)
     )
     return FetchOutcome(
-        status="OK" if not rejections else "REJECTED",
+        status=status,
         canonical_id=canonical_id,
         instrument_key=instrument_key,
         requested_start=start,
