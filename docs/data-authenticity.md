@@ -82,23 +82,25 @@ The release bundle stages that labelled document, never the raw registry.
 
 ## Research admission boundary
 
-A declared field containing a SHA-256 string is not evidence. Real-data
-research admission requires a `VerifiedArtifact` produced only by a verifier
-that reads the actual captured bytes under the governed trust root and checks
-their digests and byte counts against the capture manifest. A verifier-issued
-capability token and the fixed production trust root are checked at the final
-append-only write path; dataclass construction alone cannot manufacture them.
+A declared field containing a SHA-256 string is not evidence. A Python
+module-level token is not a security boundary against code running in the same
+process. Production real-data admission is therefore NOT performed inside the
+research process: sinks reject every `REAL_DATA_RESEARCH` record at the final
+write boundary, and `analyze()` has no approval-verifier or evidence injection
+point.
 
-At admission the dataset digest is recomputed from the analysed data itself.
-Universe and calendar digests must match separately verified
-artifacts, and a derived dataset inherits the weakest classification of all
-its parents. Synthetic, reference-only and unverified parents cannot be
-promoted. Approval is a separate, independently verifiable record; the default
-approval verifier fails closed.
+A future verifier service must read the actual captured bytes, check their
+digests and byte counts against the capture manifest, prove the raw-to-canonical
+transformation, and emit an HMAC attestation signed with an environment-only
+key. `research_provenance` provides the offline verification and transformation
+helpers only; it holds no in-process capability. A derived dataset inherits
+the weakest classification of its parents, and synthetic, reference-only and
+unverified parents cannot be promoted.
 
-No production capture trust root is populated in this release. Consequently
-no experiment in this release can obtain `REAL_DATA_RESEARCH` admission, and
-no live provider qualification is claimed.
+No signing key, production trust root or verified historical price artifact is
+populated in this release. Consequently no experiment in this release can
+obtain `REAL_DATA_RESEARCH` admission, and no live provider qualification is
+claimed.
 
 ## Honest limits
 
@@ -108,11 +110,15 @@ no live provider qualification is claimed.
   values; their origin is NOT independently authenticated.
 - The historical price dataset is NOT supplied.
 - Upstox V3 historical route is corrected to `/days/1/` offline; no
-  authenticated V3 capture exists.
-- The FYERS historical adapter is offline only; no authenticated capture
-  exists. It is separate from the live Data Socket.
-- REAL_DATA_RESEARCH admission is fail closed; no production trust root is
-  populated.
+  authenticated V3 capture exists. A parsed response without a verified
+  session calendar is `PARSED_NOT_RECONCILED`, never a complete history.
+- The FYERS historical adapter uses the documented GET `/data/history` with
+  `app_id:access_token` and query parameters, offline only; no authenticated
+  capture exists and no credential is stored. It is separate from the live
+  Data Socket. A parsed response without a verified calendar is
+  `PARSED_NOT_RECONCILED`.
+- REAL_DATA_RESEARCH admission is inaccessible in-process; no signing key or
+  production trust root is populated.
 - Live provider evidence is NOT supplied.
 - The research registry is QUARANTINED / NOT_ACCEPTED_AS_RESEARCH.
 - No alpha acceptance is claimed.

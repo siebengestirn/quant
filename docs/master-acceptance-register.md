@@ -459,10 +459,13 @@ status document.
   General Socket explicitly forbidden. Both are NOT QUALIFIED. The V3
   historical route uses the documented `days/1` path and is still offline.
   `python/fyers_history.py` is a separate read-only FYERS historical candle
-  adapter with injected transport; it makes no live request and performs no
-  trading. `python/research_provenance.py` verifies source bytes, binds
-  dataset digests and fails closed on real-data admission; no production
-  trust root is populated.
+  adapter with injected transport, documented GET `/data/history` and
+  `app_id:access_token` header; it makes no live request and performs no
+  trading. Both adapters require a verified calendar to report a complete
+  history; otherwise the outcome is `PARSED_NOT_RECONCILED`.
+  `python/research_provenance.py` provides offline byte verification and
+  transformation binding only. In-process sinks reject every real-data
+  experiment; production admission is external and unqualified.
 
 No live provider qualification, exchange status source, real NSE calendar
 or corporate-action data, research acceptance or full W1 exit is claimed.
@@ -486,10 +489,11 @@ is permitted until the corresponding exit evidence above is recorded.
 
 ## Current source record
 
- Current source record — PR #94; release PR #67; W1 71 tests;
+ Current source record — PR #97; release PR #67; W1 71 tests;
  4 required checks; PORTABLE_RESEARCH;
  GATED_NOT_RUN; NOT_OBSERVED;
  CHECKED; R8.4.3 COMPLETE.
+ Research admission external; no live qualification.
  Research admission fail closed; no live qualification.
  Research admission fail closed; no live qualification.
  Research evidence quarantined; no live qualification.
