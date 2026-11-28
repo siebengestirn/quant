@@ -1,8 +1,13 @@
 """Offline contract tests for the Upstox V3 daily adapter.
 
 Every HTTP response below is supplied by an in-memory fake client; no test
-opens a socket. Live provider qualification remains PENDING: these tests
-verify only the adapter contract against mocked official-shape responses.
+opens a socket, and no authenticated or live request is made by default.
+Live provider qualification remains PENDING: these tests verify only the
+adapter contract against mocked official-shape responses. The official route
+is ``/v3/historical-candle/{key}/days/1/{to_date}/{from_date}``, where the
+candle unit (``days``) and the interval within it (``1``) are separate path
+segments. Historical REST qualification does NOT qualify the live WebSocket
+feed.
 """
 
 from __future__ import annotations
@@ -26,11 +31,18 @@ sys.modules["quant_upstox_v3"] = upstox
 SPEC.loader.exec_module(upstox)
 
 CANONICAL_ID = "INE002A01018"
+OFFICIAL_ISIN = "INE585B01010"  # MARUTI, present in the pinned master.
+OFFICIAL_KEY = f"NSE_EQ|{OFFICIAL_ISIN}"
+OFFICIAL_URL = (
+    "https://api.upstox.com/v3/historical-candle/"
+    "NSE_EQ%7CINE585B01010/days/1/2026-11-27/2026-11-13"
+)
 TOKEN = "unit-test-token"
 
 # Bound the adapter's internal validators through public aliases so the
 # contract tests stay explicit without reaching into protected attributes.
 VALIDATE_BASE_URL = vars(upstox)["_validate_base_url"]
+VALIDATE_CONFIG = vars(upstox)["_validate_config"]
 VALIDATE_REDIRECT = vars(upstox)["_validate_redirect"]
 BUILD_URL = vars(upstox)["_build_url"]
 REQUEST_ONCE = vars(upstox)["_request"]
@@ -284,10 +296,134 @@ def test_batching_and_authenticated_url_contract() -> None:
     ]
     assert client.calls[0] == (
         "https://api.upstox.com/v3/historical-candle/"
-        "NSE_EQ%7CINE002A01018/day/2024-01-02/2024-01-01"
+        "NSE_EQ%7CINE002A01018/days/1/2024-01-02/2024-01-01"
     )
     assert client.headers[0]["Authorization"] == f"Bearer {TOKEN}"
     assert client.headers[0]["Accept"] == "application/json"
+
+
+def test_official_route_exact_contract() -> None:
+    """The documented example maps to the exact official URL and headers."""
+    config = upstox.FetchConfig()
+    assert upstox.UNIT == "days"
+    assert upstox.INTERVAL == "1"
+    assert upstox.DEFAULT_UNIT == upstox.UNIT
+    assert upstox.DEFAULT_INTERVAL == upstox.INTERVAL
+    assert config.unit == "days"
+    assert config.interval == "1"
+    assert (
+        BUILD_URL(
+            config,
+            OFFICIAL_KEY,
+            upstox.DateRange("2026-11-13", "2026-11-27"),
+        )
+        == OFFICIAL_URL
+    )
+
+    client = FakeClient([_success([_row(stamp="2026-11-13T00:00:00+05:30")])])
+    outcome = upstox.fetch_daily(
+        OFFICIAL_ISIN,
+        "2026-11-13",
+        "2026-11-27",
+        token=TOKEN,
+        http_client=client,
+        resolve_instrument_key=lambda canonical_id: (
+            OFFICIAL_KEY if canonical_id == OFFICIAL_ISIN else canonical_id
+        ),
+        config=config,
+        enable_network=True,
+    )
+    assert outcome.status == "OK"
+    assert outcome.instrument_key == OFFICIAL_KEY
+    assert client.calls == [OFFICIAL_URL]
+    assert client.headers == [
+        {"Accept": "application/json", "Authorization": f"Bearer {TOKEN}"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("key", "encoded"),
+    [
+        (OFFICIAL_KEY, "NSE_EQ%7CINE585B01010"),
+        ("NSE_EQ|A&B/C D", "NSE_EQ%7CA%26B%2FC%20D"),
+    ],
+)
+def test_percent_encoding_is_exact(key: str, encoded: str) -> None:
+    """Only percent-encoded keys reach the path; no query is appended."""
+    assert upstox.validate_instrument_key(key) == key
+    url = BUILD_URL(
+        upstox.FetchConfig(),
+        key,
+        upstox.DateRange("2026-11-13", "2026-11-27"),
+    )
+    expected = (
+        "https://api.upstox.com/v3/historical-candle/"
+        f"{encoded}/days/1/2026-11-27/2026-11-13"
+    )
+    assert url == expected
+    assert "?" not in url and "#" not in url
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("unit", "day"),
+        ("unit", "weeks"),
+        ("unit", ""),
+        ("interval", "day"),
+        ("interval", "1m"),
+        ("interval", ""),
+    ],
+)
+def test_non_official_unit_or_interval_is_rejected(
+    field: str, value: str
+) -> None:
+    """Only the days/1 pair is accepted, before any request is issued."""
+    config = upstox.FetchConfig(**{field: value})
+    with pytest.raises(upstox.ConfigError, match=f"invalid {field}"):
+        VALIDATE_CONFIG(config)
+    with pytest.raises(upstox.ConfigError, match=f"invalid {field}"):
+        BUILD_URL(
+            config,
+            OFFICIAL_KEY,
+            upstox.DateRange("2026-11-13", "2026-11-27"),
+        )
+    client = FakeClient([])
+    with pytest.raises(upstox.ConfigError):
+        _fetch(client=client, config=config)
+    assert not client.calls
+
+
+def test_official_route_is_documented_in_help_and_module() -> None:
+    """Module help and CLI help state the route, units and scope."""
+    doc = upstox.__doc__ or ""
+    assert "/v3/historical-candle/{instrument_key}/days/1/" in doc
+    assert "candle UNIT" in doc and "INTERVAL" in doc
+    assert "No authenticated or live request is made by default" in doc
+    assert "does NOT qualify the live WebSocket feed" in doc
+    text = upstox.CLI_HELP
+    assert "--unit days" in text and "--interval 1" in text
+    assert "/v3/historical-candle/{instrument_key}/days/1/" in text
+    assert "does NOT qualify the live WebSocket feed" in text
+
+
+def test_raw_evidence_records_official_unit_and_interval(
+    tmp_path: Path,
+) -> None:
+    """Raw evidence records days/1 without altering raw bytes or digests."""
+    config = upstox.FetchConfig(raw_dir=tmp_path)
+    response = _success([_row()])
+    outcome = _fetch(client=FakeClient([response]), config=config)
+    manifest_path = next(tmp_path.glob("*.manifest.json"))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["unit"] == "days"
+    assert manifest["interval"] == "1"
+    assert manifest[upstox.REDIRECT_POLICY_KEY] is True
+    assert manifest[upstox.SESSION_OMISSION_KEY] is True
+    raw_path = tmp_path / outcome.batches[0].file_name
+    assert raw_path.read_bytes() == response.body
+    assert upstox.sha256_hex(response.body) == outcome.raw_digests[0]
+    assert upstox.replay_daily(tmp_path, canonical_id=CANONICAL_ID) == outcome
 
 
 def test_raw_persistence_and_replay_parity(tmp_path: Path) -> None:
@@ -351,7 +487,7 @@ def test_replay_requires_callable_calendar_override(tmp_path: Path) -> None:
 
 
 def test_config_validation_is_fail_closed() -> None:
-    """Invalid dates, ranges, URLs, intervals and zones raise up front."""
+    """Invalid dates, ranges, URLs, units, intervals and zones raise early."""
     bad_dates = [("2024-1-02", "2024-01-02"), ("2024-01-02", "2024-01-01")]
     for start, end in bad_dates:
         with pytest.raises(upstox.ConfigError):
@@ -360,6 +496,7 @@ def test_config_validation_is_fail_closed() -> None:
     bad_configs = [
         upstox.FetchConfig(base_url="http://api.upstox.com/v3"),
         upstox.FetchConfig(base_url="https://u:p@api.upstox.com/v3"),
+        upstox.FetchConfig(unit="minute"),
         upstox.FetchConfig(interval="minute"),
         upstox.FetchConfig(exchange_timezone="Mars/Olympus"),
         upstox.FetchConfig(max_days_per_request=0),
@@ -498,7 +635,8 @@ def _request_url() -> str:
 def test_cross_host_redirect_is_rejected_before_a_second_request() -> None:
     """A redirect to an unrelated host never receives the token."""
     evil = (
-        "https://evil.example/v3/historical-candle/x/day/2024-01-02/2024-01-02"
+        "https://evil.example/v3/historical-candle/x/days/1/"
+        "2024-01-02/2024-01-02"
     )
     client = FakeClient([_redirect(evil)])
     outcome = _fetch(client=client)
@@ -535,7 +673,8 @@ def test_unsafe_redirect_targets_are_rejected(location: str) -> None:
     "location",
     [
         _request_url(),
-        "/v3/historical-candle/NSE_EQ%7CINE002A01018/day/2024-01-02/2024-01-02",
+        "/v3/historical-candle/NSE_EQ%7CINE002A01018/days/1/"
+        "2024-01-02/2024-01-02",
     ],
 )
 def test_same_host_redirect_is_followed(location: str) -> None:
