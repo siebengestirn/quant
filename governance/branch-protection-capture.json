@@ -3,7 +3,7 @@
   "allow_force_pushes": false,
   "api_version": "2022-11-28",
   "branch": "main",
-  "captured_at": "2026-11-28T21:01:39Z",
+  "captured_at": "2026-11-28T22:38:18Z",
   "endpoint": "https://api.github.com/repos/siebengestirn/quant/branches/main/protection",
   "enforce_admins": true,
   "historical_captures": [
@@ -237,12 +237,35 @@
       "required_conversation_resolution": true,
       "response_sha256": "de633dabfe3016d17f2885c1179282d68736f50692cacd51e9cbdb31acf02356",
       "strict_checks": true
+    },
+    {
+      "allow_deletions": false,
+      "allow_force_pushes": false,
+      "api_version": "2022-11-28",
+      "branch": "main",
+      "captured_at": "2026-11-28T21:01:39Z",
+      "endpoint": "https://api.github.com/repos/siebengestirn/quant/branches/main/protection",
+      "enforce_admins": true,
+      "http_protocol": "HTTP/2.0",
+      "http_status": 200,
+      "main_sha": "a03ffa09ae470efcc7378e1a1a38e7c345720542",
+      "note": "HISTORICAL point-in-time capture at PR #102; product baseline PR #67. Current volatile state is in the bundle MANIFEST.md. No token, header value or credential stored.",
+      "required_approvals": 0,
+      "required_checks": [
+        "core build and tests",
+        "ASan/UBSan",
+        "Style contract (reference guides)",
+        "Release assurance (offline)"
+      ],
+      "required_conversation_resolution": true,
+      "response_sha256": "de633dabfe3016d17f2885c1179282d68736f50692cacd51e9cbdb31acf02356",
+      "strict_checks": true
     }
   ],
   "http_protocol": "HTTP/2.0",
   "http_status": 200,
-  "main_sha": "a03ffa09ae470efcc7378e1a1a38e7c345720542",
-  "note": "HISTORICAL point-in-time capture at PR #102; product baseline PR #67. Current volatile state is in the bundle MANIFEST.md. No token, header value or credential stored.",
+  "main_sha": "7669dbe1a961514f0b4fa9dd7d1ab9b25a92ad94",
+  "note": "HISTORICAL point-in-time capture at PR #104; product baseline PR #67. Current volatile state is in the bundle MANIFEST.md. No token, header value or credential stored.",
   "required_approvals": 0,
   "required_checks": [
     "core build and tests",
