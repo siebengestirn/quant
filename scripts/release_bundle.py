@@ -108,6 +108,7 @@ GATE_NAMES = (
     "state_freshness",
     "terminology_audit",
     "portable_pytest",
+    "historical_data_and_provenance_tests",
     "w1",
     "audit_disposition_tests",
     "audit_disposition_evidence",
@@ -128,6 +129,7 @@ REQUIRED_COUNTS = {
         "sanitizer_ctest_total",
     ),
     "portable_pytest": PYTEST_COUNT_KEYS,
+    "historical_data_and_provenance_tests": PYTEST_COUNT_KEYS,
     "w1": PYTEST_COUNT_KEYS,
     "release_bundle_tests": PYTEST_COUNT_KEYS,
     "verify_report_tests": PYTEST_COUNT_KEYS,
@@ -159,6 +161,7 @@ PYTHON_GATES = (
     "native_q_checker_tests",
     "ci_security_tests",
     "portable_pytest",
+    "historical_data_and_provenance_tests",
     "w1",
     "verify_report_tests",
     "release_bundle_tests",
@@ -1441,6 +1444,7 @@ def render_verification(report: dict) -> list[str]:
     portable = gate_counts(report, "portable_cpp")
     sanitizer = gate_counts(report, "sanitizer")
     pytest = gate_counts(report, "portable_pytest")
+    historical = gate_counts(report, "historical_data_and_provenance_tests")
     w1 = gate_counts(report, "w1")
     bundle_tests = gate_counts(report, "release_bundle_tests")
     report_tests = gate_counts(report, "verify_report_tests")
@@ -1473,6 +1477,10 @@ def render_verification(report: dict) -> list[str]:
         f"{sanitizer.get('sanitizer_failures')} failures.",
         "- Portable pytest (dataset contract, research, adversarial): "
         f"{pytest_totals(pytest)} (passed/failed/errors/skipped/total).",
+        "- Historical data and provenance suite (FYERS, Upstox V3, research "
+        "provenance, verified calendar, instrument taxonomy): "
+        f"{pytest_totals(historical)} "
+        "(passed/failed/errors/skipped/total).",
         "- Canonical dataset contract binary: "
         f"{pytest.get(BINARY_PATH_KEY, 'missing')} "
         f"(SHA-256 {pytest.get(BINARY_DIGEST_KEY, 'missing')}), "

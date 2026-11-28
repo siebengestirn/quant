@@ -38,6 +38,13 @@ files are absent, so the gate is NOT_APPLICABLE with an explicit reason. It
 is never silently promoted to PASS or FAIL. The native-q tier likewise
 records runner execution separately: a skipped job is GATED_NOT_RUN with
 NOT_OBSERVED runner execution and a CHECKED attestation mechanism.
+
+The ``historical_data_and_provenance_tests`` gate is mandatory and runs the
+FYERS history, Upstox V3, research-provenance, verified-calendar and
+instrument-taxonomy suites with the same strict five-count and skip policy
+as the other pytest gates. Recorded command and output fields replace an
+absolute execution root with ``<ROOT>`` so a report travels between
+machines; the commands passed to gate runners stay unchanged.
 """
 
 from __future__ import annotations
@@ -64,6 +71,7 @@ from quant_common import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+ROOT_TOKEN = "<ROOT>"
 DEFAULT_OUTPUT = ROOT / "data" / "assurance" / "verification-report.json"
 REPOSITORY = "siebengestirn/quant"
 BRANCH = "main"
@@ -111,6 +119,7 @@ REQUIRED_GATES = frozenset(
         "sanitizer",
         "portable_pytest",
         "w1",
+        "historical_data_and_provenance_tests",
         "style",
         "state_freshness",
         "terminology_audit",
@@ -128,6 +137,13 @@ PYTEST_FILES = (
     "tests/test_dataset_contract.py",
     "tests/test_research.py",
     "tests/test_dataset_adversarial.py",
+)
+HISTORICAL_DATA_TEST_FILES = (
+    "tests/test_fyers_history.py",
+    "tests/test_upstox_v3.py",
+    "tests/test_research_provenance.py",
+    "tests/test_verified_calendar.py",
+    "tests/test_instrument_taxonomy.py",
 )
 CI_SECURITY_TEST_FILES = ("tests/test_ci_security.py",)
 AUDIT_DISPOSITION_TEST_FILES = ("tests/test_audit_disposition.py",)
@@ -185,6 +201,11 @@ def command_text(argv: list[str]) -> str:
     return text
 
 
+def normalize_roots(text: str) -> str:
+    """Replace an absolute execution root in recorded text with a token."""
+    return text.replace(str(ROOT), ROOT_TOKEN)
+
+
 def step_result(
     name: str, argv: list[str], env: dict[str, str] | None = None
 ) -> dict:
@@ -207,9 +228,10 @@ def finalize(step: dict, ok: bool) -> dict:
 
 
 def compact(step: dict) -> dict:
-    """Return a step with bounded output for the JSON report."""
+    """Return a step with bounded, root-normalized output for the report."""
     result = dict(step)
-    result["output"] = result["output"][-2000:]
+    result["command"] = normalize_roots(result["command"])
+    result["output"] = normalize_roots(result["output"][-2000:])
     return result
 
 
@@ -220,7 +242,9 @@ def make_gate(
     codes = [step["exit_code"] for step in steps if step["exit_code"]]
     return {
         "name": name,
-        "command": " && ".join(step["command"] for step in steps),
+        "command": normalize_roots(
+            " && ".join(step["command"] for step in steps)
+        ),
         "exit_code": codes[0] if codes else 0,
         "counts": counts,
         "result": (
@@ -606,6 +630,18 @@ def run_pytest(allowed_skips: object = None, commit: str = "") -> dict:
         pre_steps=(binary_step,),
         extra_counts=binary_counts,
         extra_ok=binary_step["result"] == PASS,
+    )
+
+
+def run_historical_data_and_provenance_tests(
+    allowed_skips: object = None,
+) -> dict:
+    """Run the historical-data and research-provenance suites."""
+    return pytest_gate(
+        "historical_data_and_provenance_tests",
+        HISTORICAL_DATA_TEST_FILES,
+        "historical data and provenance tests",
+        allowed_skips,
     )
 
 
@@ -1233,6 +1269,7 @@ def run_gates(
         run_portable(),
         run_sanitizer(),
         run_pytest(allowed, commit),
+        run_historical_data_and_provenance_tests(allowed),
         run_w1_tests(allowed),
         run_release_bundle_tests(allowed),
         run_verify_report_tests(allowed),
@@ -1343,6 +1380,20 @@ def show_report(path: Path) -> int:
     return 0 if overall == PASS else 1
 
 
+def self_test() -> bool:
+    """Check root normalization without running any gate."""
+    sample = f"cmd {ROOT}/build-ci/quant_contract out {ROOT}/build-san"
+    expected = "cmd <ROOT>/build-ci/quant_contract out <ROOT>/build-san"
+    normalized = normalize_roots(sample)
+    if normalized != expected:
+        print(f"self-test mismatch: {normalized}")
+        return False
+    if normalize_roots(expected) != expected:
+        print("self-test mismatch: token normalization is not stable")
+        return False
+    return True
+
+
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     """Parse the command-line interface."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -1371,7 +1422,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     """Dispatch the requested command."""
-    args = parse_args(argv)
+    raw = sys.argv[1:] if argv is None else argv
+    if "--self-test" in raw:
+        passed = self_test()
+        print("self-test: PASS" if passed else "self-test: FAIL")
+        return 0 if passed else 1
+    args = parse_args(raw)
     try:
         if args.command == "run":
             return run_report(args.output, args.scope, args.config)

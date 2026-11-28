@@ -39,6 +39,11 @@ DECODED_BYTES = b"pinned decoded snapshot bytes\n"
 GATED_REASON = "native-q feature is not enabled; hosted job skipped"
 GATE_TEST_FILES = {
     "portable_pytest": "tests/test_dataset_contract.py",
+    "historical_data_and_provenance_tests": (
+        "tests/test_fyers_history.py tests/test_upstox_v3.py "
+        "tests/test_research_provenance.py tests/test_verified_calendar.py "
+        "tests/test_instrument_taxonomy.py"
+    ),
     "w1": "tests/test_instrument_master.py",
     "release_bundle_tests": "tests/test_release_bundle.py",
     "verify_report_tests": "tests/test_verify_report.py",
@@ -381,6 +386,7 @@ def sample_report(commit: str, *, native: dict | None = None) -> dict:
             ),
             RELEASE_BUNDLE.BINARY_COMMIT_KEY: commit,
         },
+        "historical_data_and_provenance_tests": pytest_counts(263),
         "w1": pytest_counts(14),
         "release_bundle_tests": pytest_counts(74),
         "verify_report_tests": pytest_counts(122),
@@ -1078,6 +1084,20 @@ def test_ci_security_gate_has_exact_pinned_command() -> None:
         "python3 -m pytest tests/test_ci_security.py -o addopts='' -q"
     )
     assert gate["counts"] == pytest_counts(11)
+
+
+def test_historical_data_and_provenance_gate_has_exact_command() -> None:
+    """The five-file historical suite command is recorded as evidence."""
+    gate = named_gate(
+        sample_report(COMMIT), "historical_data_and_provenance_tests"
+    )
+    assert gate["command"] == (
+        "python3 -m pytest tests/test_fyers_history.py "
+        "tests/test_upstox_v3.py tests/test_research_provenance.py "
+        "tests/test_verified_calendar.py "
+        "tests/test_instrument_taxonomy.py -o addopts='' -q"
+    )
+    assert gate["counts"] == pytest_counts(263)
 
 
 @pytest.mark.parametrize("test_id", [None, CI_SKIP_ID, OTHER_SKIP_ID])

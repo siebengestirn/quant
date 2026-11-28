@@ -162,6 +162,13 @@
       "retention": "current"
     },
     {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "governance/full-universe-directive.md",
+      "purpose": "Full-universe-first policy, W21-W23 scope, disposition and coverage-versus-qualification rules",
+      "retention": "current"
+    },
+    {
       "class": "historical-evidence",
       "owner": "release coordinator",
       "path": "governance/history/branch-protection-2026-11-26.json",
@@ -356,6 +363,13 @@
       "path": "reference-data/provider-golden/upstox/manifest.json",
       "purpose": "Synthetic provider-schema golden fixture (NOT real provider data)",
       "retention": "pinned-reference"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "Governance",
+      "path": "RULES.md",
+      "purpose": "User-authored full-universe-first development directive",
+      "retention": "current"
     }
   ],
   "policy": {

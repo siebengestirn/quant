@@ -46,6 +46,7 @@ costs, risk, event persistence and replay. Python is a research client only.
 | `src/main.cpp` | CLI orchestration, event-sourced paper portfolio, reports |
 | `python/research.py` | Purged walk-forward IC, baselines, bootstrap, deflated IC, PBO proxy |
 | `python/research_provenance.py` | Verified artifact and content-bound dataset admission (offline, fail closed) |
+| `python/instrument_taxonomy.py` | Full-universe instrument-class identity/contract schemas and field dispositions |
 | `python/upstox_v3.py` | Read-only V3 historical daily adapter; network disabled by default |
 | `python/fyers_history.py` | Read-only FYERS historical candle adapter; network disabled by default |
 | `q/quant.q` | Single q source: canonical schemas, ingestion, queries, features, HDB persist/load |
@@ -53,6 +54,9 @@ costs, risk, event persistence and replay. Python is a research client only.
 | `tests/tests.cpp` | C++ unit/integration/financial/replay tests |
 | `tests/test_research.py` | Pytest research diagnostics |
 | `tests/test_kdbx.py` | KDB-X C++↔q↔PyKX integration tests |
+
+Full-universe scope and disposition policy:
+`governance/full-universe-directive.md`.
 
 `references/` and `STYLES.md` were pre-existing and are preserved.
 `ASSESSMENT.md`
