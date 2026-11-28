@@ -489,10 +489,11 @@ is permitted until the corresponding exit evidence above is recorded.
 
 ## Current source record
 
- Current source record — PR #99; release PR #67; W1 71 tests;
+ Current source record — PR #102; release PR #67; W1 72 tests;
  4 required checks; PORTABLE_RESEARCH;
  GATED_NOT_RUN; NOT_OBSERVED;
  CHECKED; R8.4.3 COMPLETE.
+ R9.0 integration partially verified; no live qualification.
  Full-universe directive active; no live qualification.
  Research admission external; no live qualification.
  Research admission fail closed; no live qualification.

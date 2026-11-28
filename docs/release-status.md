@@ -1,4 +1,4 @@
-# QUANT release status — baseline PR #67 / source PR #99
+# QUANT release status — baseline PR #67 / source PR #102
 
 HISTORICAL records are retained below with explicit HISTORICAL labels.
 
@@ -7,14 +7,12 @@ HISTORICAL records are retained below with explicit HISTORICAL labels.
 Canonical machine-readable state: `governance/release-state.json`, checked
 by `scripts/check_release_state.py`. The authoritative product release
 baseline is R8.4.3 / PR #67, COMPLETE; merged PRs 47-67. The latest source
-revision is PR #86 at the captured `source_commit` in that state; source
+revision is PR #102 at the captured `source_commit` in that state; source
 changes after the baseline do not redefine the released product. Scope
 PORTABLE_RESEARCH; 4 required checks with zero GitHub approvals; native q
 GATED_NOT_RUN, native q runner execution NOT_OBSERVED and runner attestation
 mechanism CHECKED. Trading DISABLED / NO TRADE; independent acceptance
-PENDING. W1 is PARTIAL with 71 offline tests and W1-D PENDING.
-Current source record — PR #86; W1 71 tests; 4 required checks;
-PORTABLE_RESEARCH; GATED_NOT_RUN; NOT_OBSERVED; CHECKED; R8.4.3 COMPLETE.
+PENDING. W1 is PARTIAL with 72 offline tests and W1-D PENDING.
 The exact current main SHA, CI runs and bundle digest are in `MANIFEST.md`
 of the current final
 release bundle (external artifact), with captured pins in the canonical
@@ -388,12 +386,8 @@ the current zero-approval setting.
 
 ## Current source record
 
- Current source record — PR #99; release PR #67; W1 71 tests;
+ Current source record — PR #102; release PR #67; W1 72 tests;
  4 required checks; PORTABLE_RESEARCH;
  GATED_NOT_RUN; NOT_OBSERVED;
  CHECKED; R8.4.3 COMPLETE.
- Full-universe directive active; no live qualification.
- Research admission external; no live qualification.
- Research admission fail closed; no live qualification.
- Research admission fail closed; no live qualification.
- Research evidence quarantined; no live qualification.
+ R9.0 integration partially verified; no live qualification.
