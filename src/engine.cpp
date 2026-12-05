@@ -5131,6 +5131,8 @@ class JsonParser {
       if (c == '"')
         return true;
       if (c != '\\') {
+        if (static_cast<unsigned char>(c) < 0x20)
+          return false;
         out->push_back(c);
         continue;
       }
@@ -5183,26 +5185,51 @@ class JsonParser {
 
   bool Number(Json* out) {
     const size_t start = pos_;
-    if (pos_ < text_.size() && (text_[pos_] == '-' || text_[pos_] == '+'))
+    if (pos_ < text_.size() && text_[pos_] == '-')
       ++pos_;
-    bool digits = false;
-    while (pos_ < text_.size() &&
-           ((text_[pos_] >= '0' && text_[pos_] <= '9') || text_[pos_] == '.' ||
-            text_[pos_] == 'e' || text_[pos_] == 'E' || text_[pos_] == '-' ||
-            text_[pos_] == '+')) {
-      if (text_[pos_] >= '0' && text_[pos_] <= '9')
-        digits = true;
-      ++pos_;
-    }
-    if (!digits)
+    if (pos_ >= text_.size())
       return false;
+    if (text_[pos_] == '0') {
+      ++pos_;
+      if (pos_ < text_.size() && text_[pos_] >= '0' && text_[pos_] <= '9')
+        return false;
+    } else if (text_[pos_] >= '1' && text_[pos_] <= '9') {
+      while (pos_ < text_.size() && text_[pos_] >= '0' &&
+             text_[pos_] <= '9')
+        ++pos_;
+    } else {
+      return false;
+    }
+
+    bool fractional = false;
+    if (pos_ < text_.size() && text_[pos_] == '.') {
+      fractional = true;
+      ++pos_;
+      const size_t fraction_start = pos_;
+      while (pos_ < text_.size() && text_[pos_] >= '0' &&
+             text_[pos_] <= '9')
+        ++pos_;
+      if (pos_ == fraction_start)
+        return false;
+    }
+    if (pos_ < text_.size() && (text_[pos_] == 'e' || text_[pos_] == 'E')) {
+      fractional = true;
+      ++pos_;
+      if (pos_ < text_.size() &&
+          (text_[pos_] == '+' || text_[pos_] == '-'))
+        ++pos_;
+      const size_t exponent_start = pos_;
+      while (pos_ < text_.size() && text_[pos_] >= '0' &&
+             text_[pos_] <= '9')
+        ++pos_;
+      if (pos_ == exponent_start)
+        return false;
+    }
+
     const std::string token(text_.substr(start, pos_ - start));
-    const bool integral = token.find_first_of(".eE") == std::string::npos;
-    if (integral) {
+    if (!fractional) {
       const char* begin = token.data();
       const char* end = begin + token.size();
-      if (token.front() == '+')
-        ++begin;
       if (token.front() == '-') {
         int64_t signed_value = 0;
         const auto parsed = std::from_chars(begin, end, signed_value, 10);

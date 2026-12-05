@@ -1,0 +1,300 @@
+{
+  "fail_closed_conditions": [
+    {
+      "action": "REJECT_AND_HOLD",
+      "id": "FC-001",
+      "name": "stale data",
+      "trigger": "input is older than the declared freshness boundary or its lineage is missing"
+    },
+    {
+      "action": "REJECT_AND_HOLD",
+      "id": "FC-002",
+      "name": "stale ownership",
+      "trigger": "writer epoch, fencing token or ownership evidence is absent or superseded"
+    },
+    {
+      "action": "REJECT_AND_HOLD",
+      "id": "FC-003",
+      "name": "unknown reconciliation",
+      "trigger": "reconciliation outcome is unknown, partial or unresolved"
+    },
+    {
+      "action": "REJECT_AND_HOLD",
+      "id": "FC-004",
+      "name": "risk limit change",
+      "trigger": "limits changed after intent approval or their digest is unavailable"
+    },
+    {
+      "action": "REJECT_AND_HOLD",
+      "id": "FC-005",
+      "name": "duplicate events",
+      "trigger": "identity or sequence already applied at the same durable transition"
+    },
+    {
+      "action": "REJECT_AND_HOLD",
+      "id": "FC-006",
+      "name": "partial fills",
+      "trigger": "a fill is incomplete or cannot be bound to one order lifecycle"
+    },
+    {
+      "action": "REJECT_AND_HOLD",
+      "id": "FC-007",
+      "name": "cancel/fill races",
+      "trigger": "cancel and fill order cannot be totally ordered by durable sequence"
+    },
+    {
+      "action": "REJECT_AND_HOLD",
+      "id": "FC-008",
+      "name": "corrections/busts",
+      "trigger": "a correction or bust is not fully applied and reconciled before the next transition"
+    },
+    {
+      "action": "REJECT_AND_HOLD",
+      "id": "FC-009",
+      "name": "restart at every durable transition",
+      "trigger": "any durable transition lacks a restart boundary and recovery checkpoint"
+    }
+  ],
+  "guarantees": {
+    "no_alpha_claim": true,
+    "no_broker_writes": true,
+    "no_collection": true,
+    "no_live_execution": true,
+    "no_market_shaped_replay_claim": true,
+    "no_provider_contact": true,
+    "specification_only": true
+  },
+  "lifecycle_order_contract": {
+    "every_transition_is_durable": true,
+    "exact_order": [
+      "capture",
+      "validate",
+      "NDC publication",
+      "admission/replay",
+      "strategy",
+      "risk",
+      "OMS",
+      "paper execution",
+      "fees/accounting",
+      "reconciliation",
+      "checkpoint/recovery"
+    ],
+    "no_stage_reordering": true,
+    "no_stage_skipping": true
+  },
+  "lifecycle_stages": [
+    {
+      "fail_closed_on": [
+        "STALE_DATA",
+        "NO_RIGHTS_EVIDENCE_REF"
+      ],
+      "input": "source session observation",
+      "name": "capture",
+      "ordinal": 1,
+      "output": "raw frame and receive timestamps"
+    },
+    {
+      "fail_closed_on": [
+        "ENVELOPE_DIGEST_MISMATCH",
+        "QUARANTINED",
+        "DUPLICATE_EVENT"
+      ],
+      "input": "raw frame and envelope",
+      "name": "validate",
+      "ordinal": 2,
+      "output": "validated or quarantined envelope"
+    },
+    {
+      "fail_closed_on": [
+        "STALE_OWNERSHIP",
+        "MISSING_RELEASE_DIGEST"
+      ],
+      "input": "validated envelope",
+      "name": "NDC publication",
+      "ordinal": 3,
+      "output": "versioned NDC release"
+    },
+    {
+      "fail_closed_on": [
+        "RIGHTS_NOT_APPROVED",
+        "DATASET_NOT_ACCEPTED",
+        "DUPLICATE_EVENT",
+        "CORRECTION_OR_BUST"
+      ],
+      "input": "NDC release",
+      "name": "admission/replay",
+      "ordinal": 4,
+      "output": "admitted replay stream"
+    },
+    {
+      "fail_closed_on": [
+        "STALE_DATA",
+        "NO_LINEAGE"
+      ],
+      "input": "admitted replay stream",
+      "name": "strategy",
+      "ordinal": 5,
+      "output": "intents"
+    },
+    {
+      "fail_closed_on": [
+        "RISK_LIMIT_CHANGE",
+        "STALE_OWNERSHIP",
+        "NO_AUTHORITY"
+      ],
+      "input": "intents and current limits",
+      "name": "risk",
+      "ordinal": 6,
+      "output": "approved or rejected intents"
+    },
+    {
+      "fail_closed_on": [
+        "CANCEL_FILL_RACE",
+        "PARTIAL_FILL",
+        "DUPLICATE_EVENT"
+      ],
+      "input": "approved intents",
+      "name": "OMS",
+      "ordinal": 7,
+      "output": "paper orders and lifecycle events"
+    },
+    {
+      "fail_closed_on": [
+        "NO_BROKER_WRITES_VIOLATION",
+        "STALE_DATA",
+        "PARTIAL_FILL"
+      ],
+      "input": "paper orders",
+      "name": "paper execution",
+      "ordinal": 8,
+      "output": "paper fills"
+    },
+    {
+      "fail_closed_on": [
+        "UNKNOWN_ACCOUNTING_BASIS",
+        "CORRECTION_OR_BUST"
+      ],
+      "input": "paper fills and fee schedule",
+      "name": "fees/accounting",
+      "ordinal": 9,
+      "output": "accounting entries"
+    },
+    {
+      "fail_closed_on": [
+        "UNKNOWN_RECONCILIATION",
+        "CORRECTION_OR_BUST",
+        "DUPLICATE_EVENT"
+      ],
+      "input": "accounting entries and exchange view",
+      "name": "reconciliation",
+      "ordinal": 10,
+      "output": "reconciliation result"
+    },
+    {
+      "fail_closed_on": [
+        "RESTART_AT_EVERY_DURABLE_TRANSITION",
+        "STALE_OWNERSHIP",
+        "UNKNOWN_RECONCILIATION"
+      ],
+      "input": "durable transition state",
+      "name": "checkpoint/recovery",
+      "ordinal": 11,
+      "output": "restart boundary"
+    }
+  ],
+  "name": "continuous-paper-architecture-v1",
+  "negative_cases": [
+    {
+      "case": "advance with stale data",
+      "expected_rejection": "FC-001",
+      "id": "NEG-ARCH-001"
+    },
+    {
+      "case": "write with stale ownership or fencing",
+      "expected_rejection": "FC-002",
+      "id": "NEG-ARCH-002"
+    },
+    {
+      "case": "advance while reconciliation is unknown",
+      "expected_rejection": "FC-003",
+      "id": "NEG-ARCH-003"
+    },
+    {
+      "case": "risk limits change after approval",
+      "expected_rejection": "FC-004",
+      "id": "NEG-ARCH-004"
+    },
+    {
+      "case": "replay a duplicate event at a transition",
+      "expected_rejection": "FC-005",
+      "id": "NEG-ARCH-005"
+    },
+    {
+      "case": "accept a partial fill",
+      "expected_rejection": "FC-006",
+      "id": "NEG-ARCH-006"
+    },
+    {
+      "case": "unresolved cancel/fill race",
+      "expected_rejection": "FC-007",
+      "id": "NEG-ARCH-007"
+    },
+    {
+      "case": "correction or bust not reconciled",
+      "expected_rejection": "FC-008",
+      "id": "NEG-ARCH-008"
+    },
+    {
+      "case": "durable transition without restart boundary",
+      "expected_rejection": "FC-009",
+      "id": "NEG-ARCH-009"
+    },
+    {
+      "case": "attempt a broker order write",
+      "expected_rejection": "NO_BROKER_WRITES",
+      "id": "NEG-ARCH-010"
+    }
+  ],
+  "no_broker_writes": {
+    "enabled": false,
+    "fail_closed_on_attempt": true,
+    "forbidden_operations": [
+      "order_place",
+      "order_amend",
+      "order_cancel",
+      "broker_session_login",
+      "provider_contact",
+      "market_data_collection",
+      "entitlement_acceptance"
+    ],
+    "paper_execution_scope": "LOCAL_PAPER_SIMULATION_ONLY",
+    "statement": "NO_BROKER_WRITES. This architecture must never place, amend or cancel an order at a broker, venue or live adapter, and must never contact a provider, collect market data or authorize an entitlement."
+  },
+  "purpose": "Ordered specification of the continuous capture-to-paper lifecycle and its fail-closed conditions. This document is a specification only, not an implemented service, not a broker or live-trading path, and not a production-readiness claim.",
+  "restart_policy": {
+    "checkpoint_before_advance": true,
+    "no_partial_transition_replay": true,
+    "restart_at_every_durable_transition": true,
+    "unknown_state_after_restart": "FAIL_CLOSED"
+  },
+  "schema_version": 1,
+  "specification_only": {
+    "freeze_binding": {
+      "dataset_acceptance": "BLOCKED",
+      "experiment_registration": "BLOCKED",
+      "live_execution": "DISABLED",
+      "market_data": "BLOCKED",
+      "production_readiness": "BLOCKED",
+      "provider_collection": "DISABLED",
+      "rights": "21 UNKNOWN",
+      "synthetic_market_shaped_tests": "RETIRED_UNDER_D11",
+      "venue_adapters": "NONE_REGISTERED"
+    },
+    "is_implemented_service": false,
+    "is_live_execution_path": false,
+    "is_production_readiness_claim": false,
+    "statement": "SPECIFICATION_ONLY_NOT_AN_IMPLEMENTED_SERVICE. No stage in this document is executed, registered or qualified by publishing this specification."
+  },
+  "status": "SPECIFIED_ONLY",
+  "title": "Continuous paper architecture v1"
+}

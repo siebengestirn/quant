@@ -1,0 +1,1168 @@
+{
+  "approval": {
+    "approved": false,
+    "approved_utc_date": null,
+    "approver": null,
+    "required_before_any_implementation": [
+      "Separate owner approval of an explicit amendment that names this record",
+      "Rights determination and written authority for any proposed reference source",
+      "A new, separately approved fixture amendment if behavioural evidence is needed",
+      "An explicit, separately approved unfreeze decision for the named code path"
+    ]
+  },
+  "code_freeze": "REMAINS_FROZEN_PENDING_APPROVAL",
+  "design_only": true,
+  "examples": {
+    "instrument_universe": {
+      "contract_scope": "current near-month monthly futures series only",
+      "data_admitted": false,
+      "exchange_code": "NSE",
+      "id": "UNIVERSE-EXAMPLE-NSE-NIFTY50-NEARMONTH-FUTIDX",
+      "max_instruments": 1,
+      "product_code": "FUTIDX",
+      "rights_status": "UNKNOWN",
+      "segment": "EQUITY_INDEX_DERIVATIVES",
+      "status": "PROPOSED_NOT_APPROVED",
+      "underlying": "NIFTY 50"
+    },
+    "note": "Both examples are illustrative design inputs only and are explicitly NOT APPROVED. They do not grant rights, authorize collection or admit any data.",
+    "reference_authority": {
+      "contacted": false,
+      "data_obtained": false,
+      "id": "AUTHORITY-EXAMPLE-NSE-OFFICIAL-ARCHIVE",
+      "name": "NSE official historical reference archive",
+      "proposed_role": "reference metadata and revision authority for the example universe",
+      "rights_evidence_ref": null,
+      "rights_status": "UNKNOWN",
+      "status": "PROPOSED_NOT_APPROVED"
+    }
+  },
+  "frozen_scope": {
+    "code_change_authorized": false,
+    "current_status": "FROZEN_UNDER_RRP-004",
+    "effect_of_this_record": "NO_CODE_CHANGE_NO_UNFREEZE_NO_DATA_ADMISSION",
+    "path": "crates/india-reference",
+    "repository": "nirnay",
+    "unfrozen": false
+  },
+  "gate_impact": {
+    "blocked_gates_unchanged": [
+      "G4",
+      "G5",
+      "G9"
+    ],
+    "gate_statuses_changed": false,
+    "overall_status": "BLOCKED",
+    "statement": "No gate status, release condition or freeze value is altered by this design-only record."
+  },
+  "generated_utc_date": "2026-11-28",
+  "model_corrections": {
+    "ambiguity_behaviour": {
+      "fail_closed": true,
+      "resolution": "Return AMBIGUOUS with the competing candidates and digests; require an owner decision. Never pick by arrival, hash, insertion order or silent default.",
+      "result_code": "AMBIGUOUS",
+      "silent_default_allowed": false,
+      "triggers": [
+        "overlapping or missing identity aliases or successor links",
+        "overlapping, gapped or unclassifiable intervals",
+        "incomparable or conflicting revisions under the partial order",
+        "missing or out-of-order knowledge admission controls",
+        "mistyped or conflicting corporate action fields",
+        "conflicting or unversioned calendar definitions",
+        "unverifiable migration checkpoint or duplicate batch sequence",
+        "near-month selector gap, listing gap or multiple qualifying contracts"
+      ]
+    },
+    "calendar_identity": {
+      "ambiguity_policy": "AMBIGUOUS on multiple effective revisions, holiday conflict or unclassified session boundary; no silent default.",
+      "calendar_key": [
+        "venue_id",
+        "market_segment_id",
+        "trading_date",
+        "session_type",
+        "calendar_revision_id"
+      ],
+      "holidays": {
+        "explicit_records_only": true,
+        "required_fields": [
+          "venue_id",
+          "market_segment_id",
+          "trading_date",
+          "holiday_reason",
+          "source_revision_id",
+          "knowledge_from_ns"
+        ]
+      },
+      "revision_fields": [
+        "calendar_revision_id",
+        "effective_from_ns",
+        "effective_to_ns",
+        "knowledge_from_ns",
+        "knowledge_to_ns",
+        "source_revision_id"
+      ],
+      "session_boundary_classification": {
+        "close_boundary": "EXCLUSIVE",
+        "open_boundary": "INCLUSIVE",
+        "unclassified": "AMBIGUOUS"
+      },
+      "special_sessions": {
+        "required_fields": [
+          "session_id",
+          "venue_id",
+          "market_segment_id",
+          "trading_date",
+          "open_ns",
+          "close_ns",
+          "source_revision_id"
+        ],
+        "rule": "SPECIAL sessions must be explicit records with a source revision and boundary classification."
+      }
+    },
+    "corporate_actions": {
+      "action_schemas": {
+        "BONUS": [
+          "action_id",
+          "instrument_id",
+          "currency",
+          "ex_date_ns",
+          "record_date_ns",
+          "payment_date_ns",
+          "adjustment_factor",
+          "methodology",
+          "calculation_version",
+          "source_revision_id",
+          "bonus_shares_per_held_share"
+        ],
+        "DIVIDEND": [
+          "action_id",
+          "instrument_id",
+          "currency",
+          "ex_date_ns",
+          "record_date_ns",
+          "payment_date_ns",
+          "adjustment_factor",
+          "methodology",
+          "calculation_version",
+          "source_revision_id",
+          "amount_per_share"
+        ],
+        "MERGER": [
+          "action_id",
+          "instrument_id",
+          "currency",
+          "ex_date_ns",
+          "record_date_ns",
+          "payment_date_ns",
+          "adjustment_factor",
+          "methodology",
+          "calculation_version",
+          "source_revision_id",
+          "survivor_contract_id"
+        ],
+        "RIGHTS": [
+          "action_id",
+          "instrument_id",
+          "currency",
+          "ex_date_ns",
+          "record_date_ns",
+          "payment_date_ns",
+          "adjustment_factor",
+          "methodology",
+          "calculation_version",
+          "source_revision_id",
+          "subscription_price"
+        ],
+        "SPINOFF": [
+          "action_id",
+          "instrument_id",
+          "currency",
+          "ex_date_ns",
+          "record_date_ns",
+          "payment_date_ns",
+          "adjustment_factor",
+          "methodology",
+          "calculation_version",
+          "source_revision_id",
+          "spun_off_contract_id"
+        ],
+        "SPLIT": [
+          "action_id",
+          "instrument_id",
+          "currency",
+          "ex_date_ns",
+          "record_date_ns",
+          "payment_date_ns",
+          "adjustment_factor",
+          "methodology",
+          "calculation_version",
+          "source_revision_id",
+          "new_shares_per_old_share"
+        ]
+      },
+      "action_types": [
+        "SPLIT",
+        "BONUS",
+        "DIVIDEND",
+        "MERGER",
+        "SPINOFF",
+        "RIGHTS"
+      ],
+      "ambiguity_policy": "AMBIGUOUS on unknown action type, missing typed field, conflicting calculation versions or ambiguous factor series; no silent default.",
+      "common_fields": [
+        "action_id",
+        "instrument_id",
+        "action_type",
+        "currency",
+        "ex_date_ns",
+        "record_date_ns",
+        "payment_date_ns",
+        "adjustment_factor",
+        "methodology",
+        "calculation_version",
+        "source_revision_id"
+      ],
+      "raw_observations": {
+        "link_field": "raw_observation_digest",
+        "rewrite_forbidden": true,
+        "storage": "separate append-only raw observation records"
+      }
+    },
+    "correction_scope": "Corrections to the design of the ten proposed P2 items only. Nothing here approves a record, unfreezes code, admits data or changes a gate.",
+    "historical_near_month_selector": {
+      "ambiguity_policy": "AMBIGUOUS on multiple qualifying contracts, missing calendar revision, listing gap or any use of non-knowledge-time inputs; no silent default.",
+      "calendar_context": "venue_id + market_segment_id + trading_date + session_type + calendar_revision_id from calendar_identity",
+      "expiry_day_rule": "The monthly expiry date comes from the versioned calendar revision for the venue and market segment; if that date is a holiday, the roll occurs at the close boundary of the preceding scheduled session.",
+      "gap_handling": "AMBIGUOUS_NO_SELECTION: a calendar, listing or contract gap produces no silently substituted contract.",
+      "knowledge_time_only_inputs": true,
+      "liquidity_affects_selection": false,
+      "listing_handling": "A qualifying contract without a verified listing record produces no selection and returns AMBIGUOUS; ID reuse is forbidden.",
+      "qualifying_monthly_contract": "The monthly derivative contract whose scheduled expiry is the next monthly expiry after the selector's effective date, identified by versioned contract identity and not by a mutable display symbol.",
+      "required_fields": [
+        "qualifying_monthly_contract",
+        "expiry_day_rule",
+        "roll_instant_ns",
+        "calendar_revision_id",
+        "liquidity_affects_selection",
+        "knowledge_time_only_inputs",
+        "gap_handling",
+        "listing_handling",
+        "universe_revision"
+      ],
+      "roll_instant_ns": "The roll instant is the session close boundary, exclusive, of the applicable calendar session, expressed in UTC nanoseconds.",
+      "universe_revision": "The selector is a versioned universe revision with explicit effective and knowledge intervals; changes append a new revision."
+    },
+    "identity": {
+      "derivative_identity_terms": [
+        "expiry_ns",
+        "strike_price",
+        "option_type",
+        "contract_terms_digest",
+        "contract_terms_version"
+      ],
+      "layer_definitions": {
+        "contract_id": {
+          "alias_link": "contract_alias_records",
+          "forbidden_hash_fields": [
+            "instrument_symbol",
+            "display_symbol",
+            "product_code",
+            "venue_symbol"
+          ],
+          "meaning": "one derivative contract bound to immutable contract terms",
+          "stable_id_hash_fields": [
+            "expiry_ns",
+            "strike_price",
+            "option_type",
+            "contract_terms_digest",
+            "contract_terms_version"
+          ],
+          "successor_link": "successor_contract_id"
+        },
+        "economic_instrument_id": {
+          "alias_link": "alias_records",
+          "forbidden_hash_fields": [
+            "instrument_symbol",
+            "display_symbol",
+            "product_code",
+            "venue_code",
+            "trading_symbol"
+          ],
+          "meaning": "one economic instrument independent of venue, display symbol or product code",
+          "stable_id_hash_fields": [
+            "economic_role",
+            "underlying_economic_key",
+            "settlement_currency"
+          ],
+          "successor_link": "successor_economic_instrument_id"
+        },
+        "venue_instrument_id": {
+          "alias_link": "venue_alias_records",
+          "forbidden_hash_fields": [
+            "instrument_symbol",
+            "display_symbol",
+            "product_code",
+            "trading_symbol"
+          ],
+          "meaning": "one venue listing of an economic instrument, independent of mutable display labels",
+          "stable_id_hash_fields": [
+            "venue_id",
+            "market_segment_id",
+            "listing_terms_digest"
+          ],
+          "successor_link": "successor_venue_instrument_id"
+        }
+      },
+      "layers": [
+        "economic_instrument_id",
+        "venue_instrument_id",
+        "contract_id"
+      ],
+      "stable_id_rule": "Stable ID = versioned SHA-256 of canonical JSON of the immutable stable_id_hash_fields for that layer only. Mutable display symbols and product codes are excluded from every stable-ID hash.",
+      "successor_rule": "A successor link records predecessor_id, successor_id and an effective interval; reuse of a retired ID is forbidden.",
+      "symbol_alias_rule": "Symbols and product codes are time-bounded aliases with effective_from_ns and effective_to_ns; a change appends an alias and never creates a new stable ID.",
+      "universe_selector": {
+        "ambiguity_policy": "AMBIGUOUS when both selector forms are present, neither is present, or a selector revision is missing.",
+        "knowledge_time_only_inputs": true,
+        "required_fields": [
+          "universe_id",
+          "universe_revision",
+          "selector_effective_from_ns",
+          "selector_effective_to_ns",
+          "explicit_historical_contract_ids",
+          "roll_rule"
+        ],
+        "selection_rule": "A universe is a versioned selector that names explicit_historical_contract_ids or an explicit roll_rule; an implicit default universe is forbidden."
+      }
+    },
+    "intervals": {
+      "ambiguity_policy": "AMBIGUOUS on overlap, gap, invalid null start or unresolvable correction overlay; no silent default.",
+      "applies_to": [
+        "lifecycle_transitions",
+        "revisions",
+        "point_in_time_results"
+      ],
+      "boundary_tests": [
+        "at_from",
+        "at_to",
+        "before_from_by_1ns",
+        "after_to_by_1ns",
+        "adjacent",
+        "overlap",
+        "gap",
+        "open_ended",
+        "retrospective_correction"
+      ],
+      "correction_overlay": "A retrospective correction appends a new revision with its own knowledge_from_ns; it overlays prior values only within its declared effective and knowledge intervals, keeps prior revisions digest-addressable, and returns AMBIGUOUS for unresolved overlapping overlays.",
+      "null_handling": {
+        "effective_from_ns": "required, never null",
+        "effective_to_ns": "null means open-ended",
+        "knowledge_from_ns": "required, never null",
+        "knowledge_to_ns": "null means open-ended and does not waive rights or admission controls"
+      },
+      "required_fields": [
+        "effective_from_ns",
+        "effective_to_ns",
+        "knowledge_from_ns",
+        "knowledge_to_ns"
+      ],
+      "semantics": "All intervals are half-open [from, to): effective_from_ns and knowledge_from_ns are inclusive; effective_to_ns and knowledge_to_ns are exclusive."
+    },
+    "knowledge_availability": {
+      "admission_rule": "knowledge_available_at >= max(source_published_at, first_observed_at, first_ingested_at, validated_at, rights_verified_at, accepted_at, recorded_at).",
+      "ambiguity_policy": "Missing, out-of-order or conflicting admission times return AMBIGUOUS; no backdating and no silent default.",
+      "encoding": "Every *_at field is a UTC nanosecond instant; effective and interval fields retain their distinct *_ns names.",
+      "missing_control_policy": "FAIL_CLOSED_NO_DEFAULT",
+      "required_fields": [
+        "source_published_at",
+        "first_observed_at",
+        "first_ingested_at",
+        "validated_at",
+        "rights_verified_at",
+        "accepted_at",
+        "knowledge_available_at",
+        "recorded_at"
+      ],
+      "research_usable_time_rule": "Research usable time = knowledge_available_at; a query is admitted only when as_of_knowledge_ns >= knowledge_available_at and every required admission control is present."
+    },
+    "migration_checkpoint": {
+      "ambiguity_policy": "AMBIGUOUS on duplicate sequence, mismatched digest, unverifiable checkpoint or rights revision change; no silent default.",
+      "checkpoint_digest_rule": "checkpoint_digest = SHA-256 of canonical JSON of all checkpoint_fields except checkpoint_digest.",
+      "checkpoint_fields": [
+        "migration_id",
+        "batch_id",
+        "batch_sequence",
+        "input_manifest_digest",
+        "input_record_count",
+        "last_committed_source_key",
+        "parser_version",
+        "normalisation_version",
+        "reference_schema_version",
+        "rights_revision",
+        "output_manifest_digest",
+        "transaction_id",
+        "checkpoint_digest"
+      ],
+      "idempotent_commit_rule": "A batch commits at most once for (migration_id, batch_id, batch_sequence, input_manifest_digest, checkpoint_digest); an identical replay is a no-op that preserves transaction_id and output_manifest_digest.",
+      "verified_resume_rule": "Resume is permitted only from a verified checkpoint whose checkpoint_digest, transaction_id, output_manifest_digest and last_committed_source_key verify against the recorded batch; any mismatch or gap fails closed."
+    },
+    "p2_item_ambiguity_bindings": {
+      "P2-01": [
+        "overlapping aliases",
+        "duplicate canonical identity",
+        "incomparable successor links"
+      ],
+      "P2-02": [
+        "overlap",
+        "gap",
+        "invalid null start",
+        "unresolved correction overlay"
+      ],
+      "P2-03": [
+        "unknown action type",
+        "missing typed field",
+        "ambiguous factor series"
+      ],
+      "P2-04": [
+        "calendar conflict",
+        "unclassified boundary",
+        "holiday conflict"
+      ],
+      "P2-05": [
+        "missing admission control",
+        "out-of-order admission time"
+      ],
+      "P2-06": [
+        "incomparable revisions",
+        "conflicting revisions",
+        "rights mismatch"
+      ],
+      "P2-07": [
+        "mismatched checkpoint digest",
+        "duplicate batch sequence"
+      ],
+      "P2-08": [
+        "unresolved conflict",
+        "precedence incomparability"
+      ],
+      "P2-09": [
+        "rights not APPROVED",
+        "missing rights_verified_at"
+      ],
+      "P2-10": [
+        "multiple surviving revisions",
+        "missing interval",
+        "missing rights"
+      ]
+    },
+    "revision_precedence": {
+      "ambiguity_policy": "Incomparable or conflicting candidates fail closed with AMBIGUOUS and require an owner decision; no silent default.",
+      "binding_fields": [
+        "authority_id",
+        "authority_policy_revision",
+        "source_revision_id",
+        "source_revision_sequence",
+        "supersedes_revision_id",
+        "correction_reason"
+      ],
+      "conflicting_result": "AMBIGUOUS",
+      "forbidden_tie_breakers": [
+        "arrival_order",
+        "hash_order",
+        "insertion_order",
+        "row_order"
+      ],
+      "incomparable_result": "AMBIGUOUS",
+      "no_total_order_claim": true,
+      "order_kind": "PARTIAL",
+      "rule": "Order is defined only within one authority_id and authority_policy_revision by an explicit supersedes chain or a later source_revision_sequence with a correction_reason. Cross-authority or cross-policy candidates are incomparable unless a versioned authority policy explicitly declares dominance."
+    },
+    "test_matrix": [
+      {
+        "case": "at/from",
+        "expected": "selected at inclusive effective_from_ns and knowledge_from_ns",
+        "id": "BOUND-AT-FROM"
+      },
+      {
+        "case": "at/to",
+        "expected": "not selected at exclusive effective_to_ns or knowledge_to_ns",
+        "id": "BOUND-AT-TO"
+      },
+      {
+        "case": "before from by 1ns",
+        "expected": "not selected",
+        "id": "BOUND-BEFORE-FROM-1NS"
+      },
+      {
+        "case": "after to by 1ns",
+        "expected": "not selected",
+        "id": "BOUND-AFTER-TO-1NS"
+      },
+      {
+        "case": "adjacent intervals",
+        "expected": "exactly one revision at the shared boundary",
+        "id": "BOUND-ADJACENT"
+      },
+      {
+        "case": "overlap",
+        "expected": "AMBIGUOUS",
+        "id": "BOUND-OVERLAP"
+      },
+      {
+        "case": "gap",
+        "expected": "no selection, not a silent default",
+        "id": "BOUND-GAP"
+      },
+      {
+        "case": "open-ended null to",
+        "expected": "selected until an explicit to boundary",
+        "id": "BOUND-OPEN-ENDED"
+      },
+      {
+        "case": "retrospective correction",
+        "expected": "new overlay revision with later knowledge_from_ns; prior revision remains digest-addressable",
+        "id": "BOUND-RETROSPECTIVE-CORRECTION"
+      }
+    ]
+  },
+  "name": "india-reference-migration-v1",
+  "p2_items": [
+    {
+      "acceptance_criteria_proposed": [
+        "Replay of the example universe resolves each historical record to exactly one canonical ID.",
+        "Ambiguous or overlapping alias intervals fail closed with AMBIGUOUS."
+      ],
+      "id": "P2-01",
+      "invariants": [
+        "Exactly one canonical identity per layer per instrument at any instant.",
+        "Stable-ID hashes use immutable identity fields only; mutable display symbols and product codes are time-bounded aliases.",
+        "Derivative contract identity binds immutable expiry, strike, option type and contract terms.",
+        "Every alias and successor link carries an explicit effective interval; ID reuse is forbidden.",
+        "Ambiguous or conflicting identity links return AMBIGUOUS and fail closed."
+      ],
+      "not_authorized": [
+        "code change in crates/india-reference",
+        "data admission",
+        "live execution"
+      ],
+      "problem": "A venue, product or contract reclassification must not silently create a second identity for the same economic instrument, nor merge two different ones.",
+      "proposed_model": {
+        "alias_link_fields": [
+          "alias_value",
+          "alias_type",
+          "canonical_id",
+          "effective_from_ns",
+          "effective_to_ns"
+        ],
+        "ambiguity_policy": "AMBIGUOUS on overlapping alias intervals, duplicate canonical IDs or incomparable successor links; no silent default.",
+        "derivative_identity_terms": [
+          "expiry_ns",
+          "strike_price",
+          "option_type",
+          "contract_terms_digest",
+          "contract_terms_version"
+        ],
+        "id_reuse": "FORBIDDEN",
+        "identity_layer_definition_ref": "model_corrections.identity",
+        "identity_layers": [
+          "economic_instrument_id",
+          "venue_instrument_id",
+          "contract_id"
+        ],
+        "layer_definitions": {
+          "contract_id": {
+            "alias_link": "contract_alias_records",
+            "forbidden_hash_fields": [
+              "instrument_symbol",
+              "display_symbol",
+              "product_code",
+              "venue_symbol"
+            ],
+            "stable_id_hash_fields": [
+              "expiry_ns",
+              "strike_price",
+              "option_type",
+              "contract_terms_digest",
+              "contract_terms_version"
+            ],
+            "successor_link": "successor_contract_id"
+          },
+          "economic_instrument_id": {
+            "alias_link": "alias_records",
+            "forbidden_hash_fields": [
+              "instrument_symbol",
+              "display_symbol",
+              "product_code",
+              "venue_code"
+            ],
+            "stable_id_hash_fields": [
+              "economic_role",
+              "underlying_economic_key",
+              "settlement_currency"
+            ],
+            "successor_link": "successor_economic_instrument_id"
+          },
+          "venue_instrument_id": {
+            "alias_link": "venue_alias_records",
+            "forbidden_hash_fields": [
+              "instrument_symbol",
+              "display_symbol",
+              "product_code",
+              "trading_symbol"
+            ],
+            "stable_id_hash_fields": [
+              "venue_id",
+              "market_segment_id",
+              "listing_terms_digest"
+            ],
+            "successor_link": "successor_venue_instrument_id"
+          }
+        },
+        "successor_link_fields": [
+          "predecessor_id",
+          "successor_id",
+          "link_effective_from_ns",
+          "link_effective_to_ns"
+        ],
+        "symbol_alias_rule": "A display symbol, trading symbol or product code is a time-bounded alias with effective_from_ns and effective_to_ns; it never enters a stable-ID hash.",
+        "universe_selector_required_fields": [
+          "universe_id",
+          "universe_revision",
+          "selector_effective_from_ns",
+          "selector_effective_to_ns",
+          "explicit_historical_contract_ids",
+          "roll_rule"
+        ]
+      },
+      "status": "PROPOSED_NOT_APPROVED",
+      "title": "Instrument identity across exchange/product/contract changes"
+    },
+    {
+      "acceptance_criteria_proposed": [
+        "Interval coverage is contiguous and non-overlapping across the example universe.",
+        "Boundary instants at/from, at/to, plus/minus 1ns, adjacent, overlap, gap, open-ended and retrospective correction are tested explicitly."
+      ],
+      "id": "P2-02",
+      "invariants": [
+        "Exactly one lifecycle state per instrument at any instant on both effective and knowledge axes.",
+        "Every transition carries all four interval fields with half-open semantics and explicit null/open-end handling.",
+        "Symbol changes preserve the stable ID and append an alias.",
+        "Terminal states cannot be silently reopened; a new listing requires a new identity.",
+        "Retrospective corrections append an overlay revision and never rewrite a prior transition."
+      ],
+      "not_authorized": [
+        "code change in crates/india-reference",
+        "data admission",
+        "live execution"
+      ],
+      "problem": "Instrument state transitions must be point-in-time addressable and must not leave gaps or overlapping states.",
+      "proposed_model": {
+        "ambiguity_policy": "AMBIGUOUS on overlap, gap or open-ended state without explicit terminal state; no silent default.",
+        "correction_overlay_ref": "model_corrections.intervals.correction_overlay",
+        "interval_rule": "States are half-open intervals [effective_from_ns, effective_to_ns) with no gaps or overlaps per instrument; knowledge_from_ns/knowledge_to_ns are a separate half-open knowledge interval.",
+        "null_handling": "A null effective_to_ns or knowledge_to_ns means open-ended; a null effective_from_ns or knowledge_from_ns is invalid and fails closed.",
+        "states": [
+          "PRE_LISTING",
+          "LISTED",
+          "SUSPENDED",
+          "SYMBOL_CHANGED",
+          "EXPIRED",
+          "DELISTED"
+        ],
+        "terminal_states": [
+          "EXPIRED",
+          "DELISTED"
+        ],
+        "transition_record_fields": [
+          "instrument_id",
+          "from_state",
+          "to_state",
+          "effective_from_ns",
+          "effective_to_ns",
+          "knowledge_from_ns",
+          "knowledge_to_ns",
+          "source_revision_ref"
+        ]
+      },
+      "status": "PROPOSED_NOT_APPROVED",
+      "title": "Listing, expiry, symbol-change and delisting lifecycle"
+    },
+    {
+      "acceptance_criteria_proposed": [
+        "Reconstructed series match recorded digests before and after each proposed action in the example universe.",
+        "Missing, mistyped or ambiguous factors return AMBIGUOUS."
+      ],
+      "id": "P2-03",
+      "invariants": [
+        "Each action type has its own required schema with currency, ex/record/payment dates, adjustment factor, methodology, calculation version and source revision.",
+        "Raw observations are stored separately from adjustments and are never rewritten.",
+        "Adjustment history is immutable and append-only; corrections are new revisions.",
+        "No factor may be applied before its ex_date_ns or before its knowledge_available_at.",
+        "Missing or ambiguous factors fail closed with AMBIGUOUS."
+      ],
+      "not_authorized": [
+        "code change in crates/india-reference",
+        "data admission",
+        "live execution"
+      ],
+      "problem": "Historical series must remain reproducible after splits, bonuses, dividends, mergers, spin-offs and rights issues.",
+      "proposed_model": {
+        "action_schemas": {
+          "BONUS": [
+            "action_id",
+            "instrument_id",
+            "currency",
+            "ex_date_ns",
+            "record_date_ns",
+            "payment_date_ns",
+            "adjustment_factor",
+            "methodology",
+            "calculation_version",
+            "source_revision_id"
+          ],
+          "DIVIDEND": [
+            "action_id",
+            "instrument_id",
+            "currency",
+            "ex_date_ns",
+            "record_date_ns",
+            "payment_date_ns",
+            "adjustment_factor",
+            "methodology",
+            "calculation_version",
+            "source_revision_id"
+          ],
+          "MERGER": [
+            "action_id",
+            "instrument_id",
+            "currency",
+            "ex_date_ns",
+            "record_date_ns",
+            "payment_date_ns",
+            "adjustment_factor",
+            "methodology",
+            "calculation_version",
+            "source_revision_id",
+            "survivor_contract_id"
+          ],
+          "RIGHTS": [
+            "action_id",
+            "instrument_id",
+            "currency",
+            "ex_date_ns",
+            "record_date_ns",
+            "payment_date_ns",
+            "adjustment_factor",
+            "methodology",
+            "calculation_version",
+            "source_revision_id",
+            "subscription_price"
+          ],
+          "SPINOFF": [
+            "action_id",
+            "instrument_id",
+            "currency",
+            "ex_date_ns",
+            "record_date_ns",
+            "payment_date_ns",
+            "adjustment_factor",
+            "methodology",
+            "calculation_version",
+            "source_revision_id",
+            "spun_off_contract_id"
+          ],
+          "SPLIT": [
+            "action_id",
+            "instrument_id",
+            "currency",
+            "ex_date_ns",
+            "record_date_ns",
+            "payment_date_ns",
+            "adjustment_factor",
+            "methodology",
+            "calculation_version",
+            "source_revision_id"
+          ]
+        },
+        "action_types": [
+          "SPLIT",
+          "BONUS",
+          "DIVIDEND",
+          "MERGER",
+          "SPINOFF",
+          "RIGHTS"
+        ],
+        "adjustment_model": "append-only factor series; never rewrite prior observations or raw observations",
+        "ambiguity_policy": "AMBIGUOUS on missing or conflicting typed fields, unknown action type or ambiguous factor series; no silent default.",
+        "raw_observation_store": "raw_observations stored separately and append-only, linked by raw_observation_digest",
+        "reconstruction": "raw observation plus all applicable typed factors admitted at the query knowledge time",
+        "typed_action_schema_ref": "model_corrections.corporate_actions.action_schemas"
+      },
+      "status": "PROPOSED_NOT_APPROVED",
+      "title": "Corporate actions and adjustment history"
+    },
+    {
+      "acceptance_criteria_proposed": [
+        "Every example-universe observation maps to exactly one effective session.",
+        "Calendar conflicts, overlaps and unclassified boundaries return AMBIGUOUS."
+      ],
+      "id": "P2-04",
+      "invariants": [
+        "Each (venue_id, market_segment_id, trading_date, session_type, calendar_revision_id) has at most one effective definition.",
+        "Calendar definitions are versioned revisions with effective and knowledge intervals.",
+        "Special sessions and holidays are explicit records, not inferred from an absence of data.",
+        "All instants are stored in UTC nanoseconds with the source timezone retained.",
+        "Unclassified session boundaries fail closed with AMBIGUOUS."
+      ],
+      "not_authorized": [
+        "code change in crates/india-reference",
+        "data admission",
+        "live execution"
+      ],
+      "problem": "Session boundaries and holidays must be explicit, versioned and timezone-safe before any time-series alignment is claimable.",
+      "proposed_model": {
+        "ambiguity_policy": "AMBIGUOUS on multiple effective calendar revisions, unclassified boundary or holiday conflict; no silent default.",
+        "calendar_key": [
+          "venue_id",
+          "market_segment_id",
+          "trading_date",
+          "session_type",
+          "calendar_revision_id"
+        ],
+        "calendar_revision_fields": [
+          "calendar_revision_id",
+          "effective_from_ns",
+          "effective_to_ns",
+          "knowledge_from_ns",
+          "knowledge_to_ns",
+          "source_revision_id"
+        ],
+        "effective_ranges": true,
+        "holiday_records": [
+          "venue_id",
+          "market_segment_id",
+          "trading_date",
+          "holiday_reason",
+          "source_revision_id",
+          "knowledge_from_ns"
+        ],
+        "session_boundary_classification": {
+          "close_boundary": "EXCLUSIVE",
+          "open_boundary": "INCLUSIVE",
+          "unclassified": "AMBIGUOUS"
+        },
+        "session_fields": [
+          "open_ns",
+          "close_ns",
+          "timezone",
+          "half_day_flag",
+          "holiday_flag",
+          "source_revision_ref",
+          "segment_session_classification"
+        ],
+        "session_types": [
+          "REGULAR",
+          "PRE_OPEN",
+          "POST_CLOSE",
+          "SPECIAL"
+        ],
+        "special_session_rule": "SPECIAL sessions require an explicit session record, source revision and boundary classification; they are never inferred from an absence of data."
+      },
+      "status": "PROPOSED_NOT_APPROVED",
+      "title": "Exchange calendars, holidays and sessions"
+    },
+    {
+      "acceptance_criteria_proposed": [
+        "A replay with as-of knowledge time immediately before publication returns no record.",
+        "No future-knowledge record appears in any proposed point-in-time result."
+      ],
+      "id": "P2-05",
+      "invariants": [
+        "No record is visible to a query whose as-of knowledge time precedes knowledge_available_at.",
+        "A missing required admission control fails closed; absent values are never defaulted to event_effective_ns or recorded_at.",
+        "Effective and knowledge times are stored in separate named fields.",
+        "Research usable time is never earlier than any required admission control."
+      ],
+      "not_authorized": [
+        "code change in crates/india-reference",
+        "data admission",
+        "live execution"
+      ],
+      "problem": "Using an effective timestamp as if it were known at that time permits look-ahead in point-in-time research.",
+      "proposed_model": {
+        "ambiguity_policy": "AMBIGUOUS on missing, out-of-order or conflicting admission times; no silent default and no backdating.",
+        "ordering_rule": "knowledge_available_at >= max(all required admission controls that exist); every required control must exist or the record fails closed.",
+        "query_gate": "point-in-time queries filter on knowledge_available_at and the admission controls, never on event_effective_ns alone",
+        "required_admission_controls": [
+          "source_published_at",
+          "first_observed_at",
+          "first_ingested_at",
+          "validated_at",
+          "rights_verified_at",
+          "accepted_at",
+          "recorded_at"
+        ],
+        "research_usable_time_rule": "A research query may use the record only when as_of_knowledge_ns >= knowledge_available_at and all required admission controls are present.",
+        "time_axes": {
+          "accepted_at": "when the record was accepted by the admission controls, encoded as UTC nanoseconds",
+          "event_effective_ns": "when the event is stated to take effect",
+          "first_ingested_at": "when the record first entered the ingest path, encoded as UTC nanoseconds",
+          "first_observed_at": "when this workspace first observed the record, encoded as UTC nanoseconds",
+          "knowledge_available_at": "earliest instant at which the record may be used, encoded as UTC nanoseconds",
+          "recorded_at": "when the record was written to the migration store, encoded as UTC nanoseconds",
+          "rights_verified_at": "when rights were verified against an approved evidence reference, encoded as UTC nanoseconds",
+          "source_published_at": "when the authority published the record, encoded as UTC nanoseconds",
+          "validated_at": "when validation completed, encoded as UTC nanoseconds"
+        }
+      },
+      "status": "PROPOSED_NOT_APPROVED",
+      "title": "Effective time versus observation and knowledge time"
+    },
+    {
+      "acceptance_criteria_proposed": [
+        "Every conflict in the example universe resolves to one revision under the partial order, or returns AMBIGUOUS when candidates are incomparable.",
+        "Superseded revisions remain byte-addressable by digest."
+      ],
+      "id": "P2-06",
+      "invariants": [
+        "Corrections append a new revision; they never overwrite a prior revision.",
+        "Precedence is a partial order; incomparable or conflicting candidates are AMBIGUOUS.",
+        "Arrival order, digest/hash order, insertion order and row order are never tie-breakers.",
+        "A source with UNKNOWN rights cannot outrank an approved authority."
+      ],
+      "not_authorized": [
+        "code change in crates/india-reference",
+        "data admission",
+        "live execution"
+      ],
+      "problem": "Multiple revisions and multiple sources require a deterministic precedence rule that never destroys history.",
+      "proposed_model": {
+        "ambiguity_policy": "Incomparable or conflicting candidates return AMBIGUOUS and require an owner decision; no silent default.",
+        "authority_fields": [
+          "authority_id",
+          "authority_policy_revision",
+          "rights_status",
+          "rights_evidence_ref"
+        ],
+        "conflicting_result": "AMBIGUOUS",
+        "forbidden_tie_breakers": [
+          "arrival_order",
+          "hash_order",
+          "insertion_order",
+          "row_order"
+        ],
+        "incomparable_result": "AMBIGUOUS",
+        "precedence_order_kind": "PARTIAL",
+        "precedence_rule": "A revision dominates only when it is in the same authority_id and authority_policy_revision and either supersedes the other through an explicit chain or has a later source_revision_sequence with a stated correction_reason. Candidates from different authorities or policy revisions are incomparable unless the versioned authority policy explicitly declares dominance.",
+        "revision_fields": [
+          "revision_id",
+          "authority_id",
+          "authority_policy_revision",
+          "source_revision_id",
+          "source_revision_sequence",
+          "supersedes_revision_id",
+          "correction_reason",
+          "effective_from_ns",
+          "effective_to_ns",
+          "knowledge_from_ns",
+          "knowledge_to_ns"
+        ],
+        "storage": "append-only revision chain; superseded revisions retained"
+      },
+      "status": "PROPOSED_NOT_APPROVED",
+      "title": "Source authority, revisions and correction precedence"
+    },
+    {
+      "acceptance_criteria_proposed": [
+        "Dry-run digests match staged-load digests for every batch.",
+        "Interrupted migrations resume only from a verified checkpoint."
+      ],
+      "id": "P2-07",
+      "invariants": [
+        "Each batch is content-addressed; a changed input digest invalidates its checkpoint.",
+        "Checkpoint fields are bound by a verified checkpoint_digest and an idempotent transaction_id.",
+        "Replay of the example universe at fixed as-of instants is deterministic.",
+        "No migration result is accepted before an explicitly approved sign-off."
+      ],
+      "not_authorized": [
+        "code change in crates/india-reference",
+        "data admission",
+        "live execution"
+      ],
+      "problem": "Bulk historical loading must be reproducible, resumable and verifiable before it is trusted for any research claim.",
+      "proposed_model": {
+        "ambiguity_policy": "AMBIGUOUS on duplicate batch sequence, mismatched digests or unverifiable checkpoint; no silent default.",
+        "batch_fields": [
+          "migration_id",
+          "batch_id",
+          "batch_sequence",
+          "input_manifest_digest",
+          "input_record_count",
+          "last_committed_source_key",
+          "parser_version",
+          "normalisation_version",
+          "reference_schema_version",
+          "rights_revision",
+          "output_manifest_digest",
+          "transaction_id",
+          "checkpoint_digest"
+        ],
+        "checkpoint_digest_rule": "checkpoint_digest = SHA-256 of canonical JSON of every checkpoint field except checkpoint_digest",
+        "idempotent_commit_rule": "A batch commits at most once per (migration_id, batch_id, batch_sequence, input_manifest_digest, checkpoint_digest); a replay of the same key is a no-op with the same transaction_id and output_manifest_digest.",
+        "no_production_load_before_approval": true,
+        "phases": [
+          "DRY_RUN",
+          "DIGEST_VERIFY",
+          "STAGED_LOAD",
+          "POINT_IN_TIME_REPLAY",
+          "OWNER_SIGN_OFF"
+        ],
+        "resume_rule": "Resume only from a checkpoint whose checkpoint_digest, transaction_id and output_manifest_digest verify; a changed input, version, rights revision or sequencing fails closed."
+      },
+      "status": "PROPOSED_NOT_APPROVED",
+      "title": "Historical backfill and migration"
+    },
+    {
+      "acceptance_criteria_proposed": [
+        "A staged rollback of the example universe restores all prior point-in-time results.",
+        "Every injected conflict produces a named, non-silent failure."
+      ],
+      "id": "P2-08",
+      "invariants": [
+        "Rollback restores a prior verified snapshot and records the reason.",
+        "Audit log entries are append-only and survive rollback.",
+        "Unresolved conflicts, including incomparable revisions, fail closed with AMBIGUOUS."
+      ],
+      "not_authorized": [
+        "code change in crates/india-reference",
+        "data admission",
+        "live execution"
+      ],
+      "problem": "A bad migration must be reversible without silent overwrites or loss of audit history.",
+      "proposed_model": {
+        "ambiguity_policy": "Every unresolved conflict returns AMBIGUOUS; no silent default.",
+        "conflict_detection": [
+          "interval overlap",
+          "identity collision",
+          "precedence incomparability",
+          "precedence conflict",
+          "revision gap",
+          "calendar conflict",
+          "checkpoint mismatch"
+        ],
+        "resolution_policy": "owner decision required for any conflict that the partial order cannot resolve; no silent overwrite and no hash/arrival tie-breaker",
+        "rollback_triggers": [
+          "digest mismatch",
+          "overlapping intervals",
+          "duplicate identity",
+          "rights revocation",
+          "AMBIGUOUS result"
+        ],
+        "rollback_units": [
+          "versioned snapshot",
+          "immutable audit log",
+          "checkpoint pointer"
+        ]
+      },
+      "status": "PROPOSED_NOT_APPROVED",
+      "title": "Rollback and conflict resolution"
+    },
+    {
+      "acceptance_criteria_proposed": [
+        "No example-universe record loads without an explicit rights evidence reference.",
+        "A simulated revocation quarantines all derived records."
+      ],
+      "id": "P2-09",
+      "invariants": [
+        "UNKNOWN, REVIEW_PENDING, REFUSED or REVOKED rights block use.",
+        "A URL, token or checksum is never rights evidence.",
+        "Retention expiry or revocation is enforced by fail-closed quarantine.",
+        "No record is research-usable before rights_verified_at against an approved evidence reference."
+      ],
+      "not_authorized": [
+        "code change in crates/india-reference",
+        "data admission",
+        "live execution",
+        "provider contact"
+      ],
+      "problem": "Reference data can carry redistribution and retention obligations that must be settled before any use.",
+      "proposed_model": {
+        "ambiguity_policy": "Any status other than APPROVED, missing rights_verified_at or missing evidence returns AMBIGUOUS/denied; no silent default.",
+        "retention_rule": "retention_until_ns must be set before load; revocation moves records to quarantine",
+        "rights_fields": [
+          "authority_id",
+          "rights_status",
+          "rights_evidence_ref",
+          "rights_revision",
+          "rights_verified_at",
+          "retention_until_ns",
+          "allowed_uses",
+          "quarantine_on_revocation"
+        ],
+        "rights_status_vocabulary": [
+          "UNKNOWN",
+          "REVIEW_PENDING",
+          "APPROVED",
+          "REFUSED",
+          "REVOKED"
+        ],
+        "url_token_or_checksum_is_rights_evidence": false
+      },
+      "status": "PROPOSED_NOT_APPROVED",
+      "title": "Reference-data rights and retention"
+    },
+    {
+      "acceptance_criteria_proposed": [
+        "Replay of the example universe at declared as-of instants returns one digest-addressable revision or AMBIGUOUS.",
+        "Boundary instants on effective and knowledge axes behave identically across both proposed query paths."
+      ],
+      "id": "P2-10",
+      "invariants": [
+        "No result uses knowledge unavailable at as_of_knowledge_ns.",
+        "Ambiguity, missing interval and missing rights evidence fail closed with AMBIGUOUS.",
+        "The selected revision is digest-addressable for audit.",
+        "Point-in-time results carry complete half-open effective and knowledge intervals."
+      ],
+      "not_authorized": [
+        "code change in crates/india-reference",
+        "data admission",
+        "live execution"
+      ],
+      "problem": "Point-in-time lookup must combine identity, lifecycle, adjustments, calendar, effective time, knowledge time and precedence into one fail-closed rule.",
+      "proposed_model": {
+        "ambiguity_policy": "AMBIGUOUS on incomparable candidates, overlapping intervals, missing rights or missing intervals; no arbitrary pick and no silent default.",
+        "query_fields": [
+          "instrument_id",
+          "as_of_effective_ns",
+          "as_of_knowledge_ns",
+          "calendar_context",
+          "include_adjustments"
+        ],
+        "result_fields": [
+          "instrument_id",
+          "selected_revision_id",
+          "effective_from_ns",
+          "effective_to_ns",
+          "knowledge_from_ns",
+          "knowledge_to_ns",
+          "knowledge_available_at",
+          "source_digest"
+        ],
+        "selection_rule": "Choose the highest-precedence revision on the declared partial order whose effective interval contains as_of_effective_ns and whose knowledge interval contains as_of_knowledge_ns; if candidates are incomparable, conflicting or more than one survives, return AMBIGUOUS."
+      },
+      "status": "PROPOSED_NOT_APPROVED",
+      "title": "Point-in-time lookup semantics"
+    }
+  ],
+  "prohibitions": [
+    "This record does not unfreeze crates/india-reference.",
+    "This record does not change any release gate status or the overall BLOCKED status.",
+    "This record does not admit a dataset, grant rights or authorize provider contact.",
+    "This record does not authorize experiments, market-shaped replay or live execution.",
+    "No implementation may begin until the approvals listed above are separately recorded."
+  ],
+  "purpose": "Design-only, machine-readable specification of the ten proposed P2 reference-data items. This record proposes definitions; it approves nothing, admits no data and authorizes no code change.",
+  "record_type": "PROPOSED_P2_MIGRATION_RECORD",
+  "schema_version": 1,
+  "status": "PROPOSED_NOT_APPROVED"
+}

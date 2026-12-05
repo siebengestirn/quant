@@ -19,7 +19,7 @@
   ],
   "cmakeMinimumRequired": {
     "major": 3,
-    "minor": 20,
+    "minor": 24,
     "patch": 0
   },
   "configurePresets": [
@@ -27,9 +27,10 @@
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "QUANT_WITH_KDBX": "OFF"
       },
-      "displayName": "QUANT local default",
+      "displayName": "Nirnay Prime local default",
       "generator": "Ninja",
       "name": "default"
     },
@@ -39,16 +40,18 @@
         "CMAKE_BUILD_TYPE": "Release",
         "QUANT_WITH_KDBX": "OFF"
       },
-      "displayName": "QUANT portable release",
+      "displayName": "Nirnay Prime portable release",
       "inherits": "default",
       "name": "release"
     },
     {
       "binaryDir": "${sourceDir}/build-san",
       "cacheVariables": {
-        "QUANT_SANITIZERS": "ON"
+        "CMAKE_BUILD_TYPE": "Debug",
+        "QUANT_SANITIZERS": "ON",
+        "QUANT_WITH_KDBX": "OFF"
       },
-      "displayName": "QUANT ASan/UBSan",
+      "displayName": "Nirnay Prime ASan/UBSan",
       "inherits": "default",
       "name": "sanitizers"
     },
@@ -57,7 +60,7 @@
       "cacheVariables": {
         "QUANT_WITH_KDBX": "OFF"
       },
-      "displayName": "QUANT portable CI parity",
+      "displayName": "Nirnay Prime portable CI parity",
       "inherits": "release",
       "name": "portable-ci"
     }
@@ -73,6 +76,13 @@
     {
       "configurePreset": "portable-ci",
       "name": "portable-ci",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "configurePreset": "sanitizers",
+      "name": "sanitizers",
       "output": {
         "outputOnFailure": true
       }

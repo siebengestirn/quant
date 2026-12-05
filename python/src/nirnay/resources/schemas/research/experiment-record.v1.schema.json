@@ -1,0 +1,75 @@
+{
+  "$id": "https://nirnay.dev/schemas/research/experiment-record.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "code_revision": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "config": {
+      "type": "object"
+    },
+    "dataset_manifest_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "dataset_point_in_time": {
+      "type": "boolean"
+    },
+    "dataset_ref": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "economic_rationale": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "experiment_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "falsification_rule": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "hypothesis": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "registered_at_utc": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "result": {
+      "type": "object"
+    },
+    "status": {
+      "enum": [
+        "registered",
+        "running",
+        "rejected",
+        "completed",
+        "candidate"
+      ]
+    },
+    "validation": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "experiment_id",
+    "hypothesis",
+    "economic_rationale",
+    "dataset_ref",
+    "dataset_manifest_sha256",
+    "dataset_point_in_time",
+    "code_revision",
+    "config",
+    "status",
+    "registered_at_utc",
+    "falsification_rule"
+  ],
+  "title": "Pre-registered Experiment Record v1",
+  "type": "object"
+}

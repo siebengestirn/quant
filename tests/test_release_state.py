@@ -548,6 +548,25 @@ def test_bad_csv_field_count_fails(sandbox: Path) -> None:
     assert any("expected 9" in e for e in errors)
 
 
+def test_current_csv_row_cannot_hide_behind_header_or_historical_metadata(
+    sandbox: Path,
+) -> None:
+    """A contradictory CURRENT row fails even when the header is current."""
+    path = sandbox / "governance/requirements-traceability.csv"
+    rows = list(csv.reader(path.read_text(encoding="utf-8").splitlines()))
+    rows[1] = ["outdated", "outdated", "outdated", "CURRENT"] + [
+        "outdated"
+    ] * 4 + ["HISTORICAL trailing metadata"]
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        csv.writer(handle, lineterminator="\n").writerows(rows)
+    errors = CHECK.check(sandbox)
+    assert any("current record missing W1 47 tests" in error for error in errors)
+    assert any(
+        "current record missing PR #78" in error
+        for error in errors
+    )
+
+
 def test_noncanonical_json_fails(sandbox: Path) -> None:
     """Reformatted JSON fails the canonical-form requirement."""
     path = sandbox / CHECK.STATE_RELATIVE

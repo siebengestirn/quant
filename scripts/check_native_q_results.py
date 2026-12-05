@@ -22,12 +22,14 @@ DEFAULT_JUNIT = ROOT / "data" / "assurance" / "native-q-junit.xml"
 DEFAULT_EVIDENCE = ROOT / "data" / "assurance" / "native-q-evidence.json"
 
 REQUIRED_INTEGRATION_TESTS = (
+    "test_q_uses_explicit_quant_binary",
     "test_cpp_verify_uses_isolated_instance",
     "test_pykx_reads_same_events",
     "test_q_feature_math_matches_fixture",
     "test_q_daily_vwap_proxy_uses_typical_price",
     "test_python_and_q_vwap_proxy_agree",
     "test_point_in_time_features_and_recovery",
+    "test_client_tests_reject_non_isolated_service_before_reset",
     "test_production_service_unchanged",
     "test_benchmark_is_isolated",
     "test_new_process_checkpoint_recovery",

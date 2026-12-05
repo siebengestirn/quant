@@ -1,20 +1,20 @@
-# Generated operational state: never commit.
-# reference-data/ is TRACKED immutable pinned input, never generated.
 build/
-build-san/
-build-kdbx/
 build-*/
-data/
-evidence/
-*.o
-*.a
-quant
-quant_tests
-.DS_Store
+dist/
+*.egg-info/
+.venv/
+venv/
 __pycache__/
 .pytest_cache/
 .ruff_cache/
-*.pyc
-
-# Owner-provided prompt backups (local only)
-Pasted *.textClipping
+.mypy_cache/
+.coverage
+htmlcov/
+data/*
+!data/review-fixtures/
+!data/review-fixtures/**
+data/journal/
+data/instrument-master/
+*.log
+*.pid
+.DS_Store

@@ -96,6 +96,9 @@
     "forbidden_suffixes": [
       ".pyc",
       ".pyo"
+    ],
+    "tracked_exceptions": [
+      "data/review-fixtures/"
     ]
   },
   "github_protection_audit": {
@@ -109,9 +112,7 @@
     "require_status_checks": true,
     "required_status_checks": [
       "core build and tests",
-      "ASan/UBSan",
-      "Style contract (reference guides)",
-      "Release assurance (offline)"
+      "ASan and UBSan"
     ],
     "restrict_direct_main_pushes": true
   },

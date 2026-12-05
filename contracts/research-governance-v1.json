@@ -1,0 +1,147 @@
+{
+  "claims_prohibited": [
+    "alpha certification from synthetic evidence",
+    "fresh or untouched holdout based on EXP-M4-0001",
+    "admitted dataset without rights approval and acceptance",
+    "research registration while the freeze holds",
+    "production readiness or live trading permission from any research result"
+  ],
+  "decision_record_required_lineage": [
+    "decision_id",
+    "schema_version",
+    "owner_decision_ref",
+    "rights_evidence_ref",
+    "dataset_digest",
+    "source_heads",
+    "code_digest",
+    "experiment_id",
+    "holdout_disposition",
+    "selection_rule_digest",
+    "result_digest",
+    "recorded_utc_date"
+  ],
+  "experiment_register": {
+    "EXP-M4-0001": {
+      "counts_as_fresh_holdout": false,
+      "holdout_disposition": "CONSUMED_ONCE_POST_SELECTION_DO_NOT_REUSE",
+      "holdout_may_be_relabelled_untouched": false,
+      "holdout_may_be_reused": false,
+      "kind": "HISTORICAL_SYNTHETIC_EXPERIMENT",
+      "status": "COMPLETED_POSITIVE_SCREEN_NOT_ALPHA_CERTIFIED",
+      "supports_alpha_claim": false
+    },
+    "new_registration_while_frozen": "BLOCKED"
+  },
+  "freeze_binding": {
+    "dataset_acceptance": "BLOCKED",
+    "experiment_registration": "BLOCKED",
+    "incremental_data_budget_inr": 0,
+    "live_execution": "DISABLED",
+    "m4_holdout": "NOT_DEFINED",
+    "market_data": "BLOCKED",
+    "production_readiness": "BLOCKED",
+    "rights": "21 UNKNOWN",
+    "synthetic_market_shaped_tests": "RETIRED_UNDER_D11"
+  },
+  "lineage_policy": {
+    "code_digest_is_not_a_rights_grant": true,
+    "missing_field_action": "REJECT_DECISION_RECORD",
+    "no_collection": true,
+    "no_live_execution": true,
+    "no_provider_contact": true,
+    "unknown_or_unset_values": "NOT_EVIDENCE"
+  },
+  "name": "research-governance-v1",
+  "negative_cases": [
+    {
+      "case": "reuse EXP-M4-0001 holdout for a new decision",
+      "expected_rejection": "RG-001",
+      "id": "NEG-RG-001"
+    },
+    {
+      "case": "register a new experiment while freeze holds",
+      "expected_rejection": "RG-002",
+      "id": "NEG-RG-002"
+    },
+    {
+      "case": "select on the historical synthetic holdout and call it fresh",
+      "expected_rejection": "RG-003",
+      "id": "NEG-RG-003"
+    },
+    {
+      "case": "treat UNKNOWN-rights data as admitted evidence",
+      "expected_rejection": "RG-004",
+      "id": "NEG-RG-004"
+    },
+    {
+      "case": "claim alpha from the EXP-M4-0001 positive screen",
+      "expected_rejection": "RG-005",
+      "id": "NEG-RG-005"
+    },
+    {
+      "case": "decision record missing code_digest or holdout_disposition",
+      "expected_rejection": "RG-006",
+      "id": "NEG-RG-006"
+    }
+  ],
+  "purpose": "Machine-readable research governance rules under the standing freeze. These rules bind any future experiment, holdout, dataset use and decision record; they do not authorize research, collection or trading.",
+  "rules": [
+    {
+      "enforcement": "FAIL_CLOSED",
+      "id": "RG-001",
+      "predicate": "is_consumed_once_post_selection",
+      "priority": 1,
+      "required_value": "CONSUMED_ONCE_POST_SELECTION_DO_NOT_REUSE",
+      "statement": "EXP-M4-0001 is a historical synthetic experiment whose holdout was consumed once after selection; it must not be relabelled UNTOUCHED, reused, extended or re-split for any new decision.",
+      "subject": "EXP-M4-0001"
+    },
+    {
+      "enforcement": "FAIL_CLOSED",
+      "id": "RG-002",
+      "predicate": "blocked_while_freeze_holds",
+      "priority": 2,
+      "required_value": "BLOCKED",
+      "statement": "No new experiment registration, variant, rerun or holdout selection is permitted while the freeze holds; registration requires a separate versioned owner decision that explicitly lifts this rule.",
+      "subject": "experiment_registration"
+    },
+    {
+      "enforcement": "FAIL_CLOSED",
+      "id": "RG-003",
+      "predicate": "fresh_holdout_required",
+      "priority": 3,
+      "required_value": "FRESH_HOLDOUT_REQUIRED_BEFORE_ANY_FUTURE_RESEARCH",
+      "statement": "Any future research must define and record a fresh, previously unused holdout before selection; no prior synthetic holdout may serve as that holdout.",
+      "subject": "future_research_holdout"
+    },
+    {
+      "enforcement": "FAIL_CLOSED",
+      "id": "RG-004",
+      "predicate": "rights_approved_dataset_required",
+      "priority": 4,
+      "required_value": "RIGHTS_APPROVED_DATASET_REQUIRED",
+      "statement": "A rights-approved, accepted dataset with written owner authorization is required before any research result may be treated as admitted evidence; UNKNOWN rights and BLOCKED acceptance remain blocking.",
+      "subject": "dataset"
+    },
+    {
+      "enforcement": "FAIL_CLOSED",
+      "id": "RG-005",
+      "predicate": "no_alpha_claim_from_synthetic_evidence",
+      "priority": 5,
+      "required_value": "NO_ALPHA_CLAIM_FROM_SYNTHETIC_EVIDENCE",
+      "statement": "A positive synthetic screen, including EXP-M4-0001, is not alpha certification, not a production-readiness claim and not permission to trade or to contact a provider.",
+      "subject": "alpha_claims"
+    },
+    {
+      "enforcement": "FAIL_CLOSED",
+      "id": "RG-006",
+      "predicate": "lineage_fields_required",
+      "priority": 6,
+      "required_value": "LINEAGE_REQUIRED",
+      "statement": "Any future decision record must carry the lineage fields listed in decision_record_required_lineage; a record without them is rejected, not treated as partial evidence.",
+      "subject": "future_decision_record"
+    }
+  ],
+  "schema_version": 1,
+  "status": "SPECIFIED_ONLY",
+  "title": "Research governance v1"
+}

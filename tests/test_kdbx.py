@@ -27,7 +27,15 @@ QUANT = Path(
     __import__("os").environ.get("QUANT_BIN", str(ROOT / "build" / "quant"))
 )
 RESEARCH = ROOT / "python" / "research.py"
-PYKX_PYTHON = ROOT / "data" / "venv" / "bin" / "python"
+PYKX_PYTHON = Path(
+    os.environ.get("PYKX_PYTHON", str(ROOT / "data" / "venv" / "bin" / "python"))
+)
+KDBX_SAFETY_TEST = Path(
+    os.environ.get(
+        "QUANT_KDBX_SAFETY_TEST_BIN",
+        str(ROOT / "build" / "quant_kdbx_safety_tests"),
+    )
+)
 CANONICAL_ID = "NSE-CASH-14cfc95d85251914eae612536c350312"
 SCHEMA_TABLES = (
     "quotes",
@@ -205,6 +213,20 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     shutil.rmtree(directory, ignore_errors=True)
 
 
+def test_q_uses_explicit_quant_binary(isolated_q):
+    """q must retain the selected digest helper after startup."""
+    script = """
+import pykx as kx
+
+with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+    value = q(".quant.commandPath[]").py()
+    print(value.decode() if isinstance(value, bytes) else value)
+""".replace("PORT", str(isolated_q.port))
+    code, out = run([str(PYKX_PYTHON), "-c", script])
+    assert code == 0, out
+    assert Path(out.strip().splitlines()[-1]) == QUANT
+
+
 def test_cpp_verify_uses_isolated_instance():
     """Enforce the QUANT style contract."""
     if not q_runtime_available():
@@ -235,9 +257,9 @@ def ingest(seq, seq_id, price):
 with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     q(".quant.reset[]")
 ingest(1, "e1", 100.0)
+ingest(3, "e3", 102.0)
 ingest(2, "e2", 101.0)
-ingest(1, "e1b", 99.0)
-ingest(2, "e2", 101.0)
+ingest(3, "e3", 102.0)
 with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     identity = q(".quant.instanceJson[]").py()
     if isinstance(identity, bytes):
@@ -265,7 +287,7 @@ import pykx as kx
 
 
 def sym(value):
-    return kx.q("`" + value)
+    return kx.SymbolAtom(value)
 
 
 with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
@@ -277,8 +299,8 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
                             101.0, 99.0, 100.0, 1000.0])
     values = {
         "schemaVersion": int(q(".quant.state[]").py()["schemaVersion"]),
-        "quoteCols": [str(c) for c in q("`columns quotes").py()],
-        "barCols": [str(c) for c in q("`columns bars").py()],
+        "quoteCols": [str(c) for c in q("cols quotes").py()],
+        "barCols": [str(c) for c in q("cols bars").py()],
         "quoteId": str(q(
             "string first exec canonicalInstrumentId from quotes").py()),
         "barId": str(q(
@@ -345,7 +367,7 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     for i in range(1, 21):
         close = 100.0 + i
         size = 1000.0 + 10.0 * i
-        typical = (close + (close - 3.0) + close) / 3.0
+        typical = ((close + 6.0) + (close - 3.0) + close) / 3.0
         weighted += typical * size
         volume += size
     expected = 120.0 / (weighted / volume) - 1.0
@@ -450,22 +472,66 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     assert data["recovered"] == "recovered"
 
 
-def test_production_service_unchanged():
-    """Enforce the QUANT style contract."""
+def test_client_tests_reject_non_isolated_service_before_reset(isolated_q):
+    """Public test methods fail before mutating a production-mode q."""
     if not q_runtime_available():
         pytest.skip("KDB-X q runtime not available")
-    code, before = run([str(QUANT), "db", "status"], timeout=30)
-    if code != 0 or "connected=false" in before:
-        pytest.skip("no production q instance to compare")
-    counts_before = next(
-        (line for line in before.splitlines() if "connected=true" in line), ""
-    )
-    assert run([str(QUANT), "db", "verify"], timeout=90)[0] == 0
-    assert run([str(QUANT), "db", "benchmark"], timeout=180)[0] == 0
-    code, after = run([str(QUANT), "db", "status"], timeout=30)
-    counts_after = next(
-        (line for line in after.splitlines() if "connected=true" in line), ""
-    )
+    seed = """
+import pykx as kx
+
+with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+    q(".quant.reset[]")
+    q(".quant.ingestBar", [9845, kx.SymbolAtom("NSE-CASH-GUARD"),
+                            kx.SymbolAtom("GUARD"),
+                            100.0, 101.0, 99.0, 100.0, 1000.0])
+""".replace("PORT", str(isolated_q.port))
+    code, out = run([str(PYKX_PYTHON), "-c", seed])
+    assert code == 0, out
+    probe = """
+import json
+import pykx as kx
+
+with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+    print(json.dumps({"counts": q(".quant.counts[]").py(),
+                      "state": q(".quant.state[]").py(),
+                      "testMode": bool(q(".quant.testMode").py())}))
+""".replace("PORT", str(isolated_q.port))
+    code, out = run([str(PYKX_PYTHON), "-c", probe])
+    assert code == 0, out
+    before = json.loads(out.strip().splitlines()[-1])
+    assert before["counts"]["bars"] == 1
+    assert before["testMode"] is False
+
+    rejected = run([str(KDBX_SAFETY_TEST), str(isolated_q.port)], timeout=30)
+    assert rejected[0] == 0, rejected[1]
+    assert "rejected_before_reset" in rejected[1]
+
+    code, out = run([str(PYKX_PYTHON), "-c", probe])
+    assert code == 0, out
+    assert json.loads(out.strip().splitlines()[-1]) == before
+
+
+def test_production_service_unchanged(isolated_q):
+    """Isolated verification must not mutate a running production-mode q."""
+    if not q_runtime_available():
+        pytest.skip("KDB-X q runtime not available")
+    script = """
+import json
+import pykx as kx
+
+with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+    print(json.dumps(q(".quant.counts[]").py()))
+""".replace("PORT", str(isolated_q.port))
+    code, out = run([str(PYKX_PYTHON), "-c", script])
+    assert code == 0, out
+    counts_before = json.loads(out.strip().splitlines()[-1])
+    verified = run([str(QUANT), "db", "verify"], timeout=90)
+    assert verified[0] == 0, verified[1]
+    benchmarked = run([str(QUANT), "db", "benchmark"], timeout=180)
+    assert benchmarked[0] == 0, benchmarked[1]
+    code, out = run([str(PYKX_PYTHON), "-c", script])
+    assert code == 0, out
+    counts_after = json.loads(out.strip().splitlines()[-1])
     assert counts_before == counts_after
 
 
@@ -953,7 +1019,7 @@ import pykx as kx
 
 
 def sym(value):
-    return kx.q("`" + value)
+    return kx.SymbolAtom(value)
 
 
 with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
@@ -961,16 +1027,22 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
             1, 1, 1, 1, 100.0, 99.9, 100.1, 1000.0, sym("ok")]
     q(".quant.reset[]")
     first = q(".quant.ingest", base).py()
+    first_count = q(".quant.counts[]").py()["quotes"]
     retry = q(".quant.ingest", base).py()
+    retry_count = q(".quant.counts[]").py()["quotes"]
     changed = list(base)
     changed[1] = sym("e2")
     changed[9] = 200.0
     conflict = q(".quant.ingest", changed).py()
+    conflict_count = q(".quant.counts[]").py()["quotes"]
+    state = q(".quant.state[]").py()
     values = {
         "first": first.decode() if isinstance(first, bytes) else first,
         "retry": retry.decode() if isinstance(retry, bytes) else retry,
         "conflict": (conflict.decode() if isinstance(conflict, bytes)
                      else conflict),
+        "counts": [first_count, retry_count, conflict_count],
+        "duplicates": state["duplicates"],
     }
     print(json.dumps(values))
 """.replace("PORT", str(isolated_q.port))
@@ -980,6 +1052,8 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     assert result["first"] == "ok"
     assert result["retry"] == "duplicate_identical"
     assert result["conflict"] == "sequence_conflict"
+    assert result["counts"] == [1, 1, 1]
+    assert result["duplicates"] == 1
 
 
 def test_executable_allowlist_and_secure_temp(isolated_q):

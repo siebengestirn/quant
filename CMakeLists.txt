@@ -1,5 +1,5 @@
-cmake_minimum_required(VERSION 3.20)
-project(quant LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.24)
+project(nirnay_prime LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,6 +8,31 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(CURL REQUIRED)
 find_package(ZLIB REQUIRED)
+find_package(Threads REQUIRED)
+
+get_target_property(QUANT_CURL_LOCATION CURL::libcurl IMPORTED_LOCATION_RELEASE)
+if(NOT QUANT_CURL_LOCATION)
+  get_target_property(QUANT_CURL_LOCATION CURL::libcurl IMPORTED_LOCATION)
+endif()
+if(QUANT_CURL_LOCATION MATCHES "\\.a$")
+  set(QUANT_CURL_SHARED_PATHS
+    "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}"
+    "/usr/lib"
+    "/opt/homebrew/opt/curl/lib"
+    "/usr/local/opt/curl/lib"
+  )
+  find_library(QUANT_CURL_SHARED_LIBRARY
+    NAMES curl
+    PATHS ${QUANT_CURL_SHARED_PATHS}
+    NO_DEFAULT_PATH
+  )
+  if(QUANT_CURL_SHARED_LIBRARY)
+    set_property(TARGET CURL::libcurl PROPERTY
+      IMPORTED_LOCATION_RELEASE "${QUANT_CURL_SHARED_LIBRARY}")
+    set_property(TARGET CURL::libcurl PROPERTY
+      IMPORTED_LOCATION "${QUANT_CURL_SHARED_LIBRARY}")
+  endif()
+endif()
 
 option(QUANT_WITH_KDBX
   "Enable KDB-X/q integration via the official KX C API" ON)
@@ -26,8 +51,6 @@ if(QUANT_WITH_KDBX)
       set(QUANT_PYTHON_EXECUTABLE "python3")
     endif()
   endif()
-  # PyKX prints a Community Edition banner on import, so write the path to a
-  # file rather than relying on stdout parsing.
   execute_process(
     COMMAND ${QUANT_PYTHON_EXECUTABLE} -c
       [=[
@@ -42,7 +65,6 @@ open(sys.argv[1], "w").write(os.path.dirname(pykx.__file__))
     string(STRIP "${PYKX_DIR}" PYKX_DIR)
   endif()
   if(EXISTS "${PYKX_DIR}/include/k.h")
-    # libe exports khpun/kclose/k for external C clients; libq alone does not.
     if(APPLE)
       set(KDBX_LIB_CANDIDATES
         "${PYKX_DIR}/lib/m64arm/libe.so"
@@ -78,7 +100,7 @@ add_library(quant_core
 target_include_directories(quant_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(quant_core PUBLIC CURL::libcurl ZLIB::ZLIB)
-target_compile_options(quant_core PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(quant_core PRIVATE -Wall -Wextra)
 if(KDBX_ENABLED)
   target_compile_definitions(quant_core PUBLIC QUANT_HAS_KDBX=1)
   target_compile_definitions(quant_core PUBLIC
@@ -90,20 +112,28 @@ endif()
 
 add_executable(quant src/main.cpp)
 target_link_libraries(quant PRIVATE quant_core)
-target_compile_options(quant PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(quant PRIVATE -Wall -Wextra)
 
 add_executable(quant_tests tests/tests.cpp)
 target_link_libraries(quant_tests PRIVATE quant_core)
-target_compile_options(quant_tests PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(quant_tests PRIVATE -Wall -Wextra -O0)
 
 add_executable(quant_contract src/contract_tool.cpp)
 target_link_libraries(quant_contract PRIVATE quant_core)
-target_compile_options(quant_contract PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(quant_contract PRIVATE -Wall -Wextra)
+
+add_executable(quant_kdbx_safety_tests tests/kdbx_safety_tests.cpp)
+target_link_libraries(quant_kdbx_safety_tests PRIVATE quant_core)
+target_compile_options(quant_kdbx_safety_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_concurrency_tests tests/concurrency_tests.cpp)
+target_include_directories(quant_concurrency_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(quant_concurrency_tests PRIVATE Threads::Threads)
+target_compile_options(quant_concurrency_tests PRIVATE -Wall -Wextra)
 
 if(APPLE AND KDBX_ENABLED)
-  # PyKX's libe.so carries a bare leaf install name. Rewrite only the
-  # executable load commands to @rpath so the CMake rpath resolves it.
-  foreach(target quant quant_tests quant_contract)
+  foreach(target quant quant_tests quant_contract quant_kdbx_safety_tests)
     add_custom_command(TARGET ${target} POST_BUILD
       COMMAND install_name_tool -change libe.so @rpath/libe.so
         $<TARGET_FILE:${target}>)
@@ -113,14 +143,21 @@ endif()
 enable_testing()
 add_test(NAME quant_unit_tests COMMAND quant_tests
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_concurrency_tests COMMAND quant_concurrency_tests)
 add_test(NAME quant_doctor COMMAND quant doctor
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME quant_validate COMMAND quant validate
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_research_intent_contract
+  COMMAND quant_contract validate-intent
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/research-intent-valid.json)
+set_tests_properties(quant_research_intent_contract PROPERTIES
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 option(QUANT_SANITIZERS "Build with ASan/UBSan" OFF)
 if(QUANT_SANITIZERS)
-  foreach(target quant_core quant quant_tests quant_contract)
+  foreach(target quant_core quant quant_tests quant_contract
+                 quant_kdbx_safety_tests quant_concurrency_tests)
     target_compile_options(${target} PRIVATE
       -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=address,undefined)

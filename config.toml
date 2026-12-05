@@ -1,4 +1,4 @@
-# QUANT authoritative configuration. Credentials are NEVER stored here.
+# NIRNAY authoritative configuration. Credentials are NEVER stored here.
 # Change risk limits only through an explicitly versioned, reviewed revision.
 
 [mode]
@@ -49,7 +49,7 @@ INDEX_SYMBOLS = ["NIFTY 50", "NIFTY BANK", "INDIA VIX"]
 
 [kdbx]
 # Local, loopback-only KDB-X analytics server. No broker or risk authority.
-ENABLED = true
+ENABLED = false
 HOST = "127.0.0.1"
 PORT = 5001
 TIMEOUT_MS = 2000

@@ -838,7 +838,7 @@ class RiskAuthorization {
   std::string venue_;
   std::string listing_id_;
   Provider market_data_source_ = Provider::kUnknown;
-  int64_t market_data_version_ = 0;
+  uint64_t market_data_version_ = 0;
   std::string symbol_;
   OrderSide side_ = OrderSide::kBuy;
   int quantity_ = 0;

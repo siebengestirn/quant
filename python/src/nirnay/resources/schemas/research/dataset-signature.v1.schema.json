@@ -1,0 +1,35 @@
+{
+  "$id": "https://nirnay.dev/schemas/research/dataset-signature.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Detached Ed25519 signature over a domain-separated SHA-256 digest of the canonical publication manifest. The signature proves publisher-key control and manifest integrity, not source authenticity, entitlements or data completeness.",
+  "properties": {
+    "algorithm": {
+      "const": "Ed25519"
+    },
+    "key_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "manifest_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "signature_b64": {
+      "pattern": "^[A-Za-z0-9+/]{86}==$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "algorithm",
+    "key_id",
+    "manifest_sha256",
+    "signature_b64"
+  ],
+  "title": "Nirnay detached point-in-time dataset signature v1",
+  "type": "object"
+}

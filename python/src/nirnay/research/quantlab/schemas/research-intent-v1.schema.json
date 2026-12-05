@@ -1,0 +1,142 @@
+{
+  "$id": "urn:nirnay:research-intent:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "created_at_ns": {
+      "maximum": 9223372036854775807,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "dataset_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[!-~]+$",
+      "type": "string"
+    },
+    "dataset_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "experiment_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[!-~]+$",
+      "type": "string"
+    },
+    "experiment_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "expires_at_ns": {
+      "maximum": 9223372036854775807,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "feature_set_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "instrument_id": {
+      "maxLength": 128,
+      "minLength": 3,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/|+-]+$",
+      "type": "string"
+    },
+    "intent_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "type": "string"
+    },
+    "kind": {
+      "const": "RESEARCH_INTENT",
+      "type": "string"
+    },
+    "limit_price_paise": {
+      "maximum": 9000000000000000,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "order_type": {
+      "const": "LIMIT",
+      "type": "string"
+    },
+    "product": {
+      "enum": [
+        "CASH",
+        "FUTURES",
+        "OPTIONS"
+      ],
+      "type": "string"
+    },
+    "quantity": {
+      "maximum": 1000000000,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "research_only": {
+      "const": true,
+      "type": "boolean"
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "side": {
+      "enum": [
+        "BUY",
+        "SELL"
+      ],
+      "type": "string"
+    },
+    "strategy_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._:-]+$",
+      "type": "string"
+    },
+    "strategy_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "strategy_version": {
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._+-]+$",
+      "type": "string"
+    },
+    "venue": {
+      "enum": [
+        "NSE",
+        "BSE"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "intent_id",
+    "strategy_id",
+    "strategy_version",
+    "instrument_id",
+    "venue",
+    "product",
+    "side",
+    "order_type",
+    "quantity",
+    "limit_price_paise",
+    "created_at_ns",
+    "expires_at_ns",
+    "dataset_id",
+    "dataset_sha256",
+    "experiment_id",
+    "experiment_sha256",
+    "strategy_sha256",
+    "feature_set_sha256",
+    "research_only"
+  ],
+  "title": "Nirnay Research Intent",
+  "type": "object"
+}
