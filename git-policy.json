@@ -98,7 +98,8 @@
       ".pyo"
     ],
     "tracked_exceptions": [
-      "data/review-fixtures/"
+      "data/review-fixtures/",
+      "python/src/nirnay/research/quantlab/data/"
     ]
   },
   "github_protection_audit": {
