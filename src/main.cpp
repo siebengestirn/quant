@@ -9,6 +9,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
 #include <cctype>
 #include <array>
 #include <cerrno>
@@ -31,6 +35,7 @@ namespace quant {
 namespace {
 
 const char* kConfigPath = "config.toml";
+std::string kQuantExecutablePath = "build/quant";
 
 const char* StatusName(DatasetStatus status) {
   switch (status) {
@@ -165,6 +170,34 @@ std::string QBinary() {
   return "q";
 }
 
+std::string CurrentExecutablePath(const char* argv0) {
+  std::error_code error;
+#if defined(__APPLE__)
+  char placeholder[1];
+  uint32_t size = 0;
+  (void)_NSGetExecutablePath(placeholder, &size);
+  if (size > 1) {
+    std::vector<char> buffer(size);
+    if (_NSGetExecutablePath(buffer.data(), &size) == 0) {
+      const auto path =
+          std::filesystem::weakly_canonical(std::string(buffer.data()), error);
+      if (!error)
+        return path.string();
+    }
+  }
+#elif defined(__linux__)
+  const auto path = std::filesystem::canonical("/proc/self/exe", error);
+  if (!error)
+    return path.string();
+#endif
+  if (argv0 != nullptr && *argv0 != '\0') {
+    const auto fallback = std::filesystem::absolute(std::string(argv0), error);
+    if (!error)
+      return fallback.lexically_normal().string();
+  }
+  return "build/quant";
+}
+
 bool QProcessAlive(const std::string& pid_path) {
   std::ifstream input(pid_path);
   std::string text;
@@ -229,6 +262,7 @@ bool StartIsolatedQ(const Config& config, IsolatedQ* out, std::string* error) {
   }
   out->directory = std::string(buffer.data());
   out->config = config.kdbx;
+  out->config.enabled = true;
   out->config.port = port;
   out->config.hdb_dir = out->directory + "/hdb";
   out->config.log_path = out->directory + "/q-client.log";
@@ -261,6 +295,8 @@ bool StartIsolatedQ(const Config& config, IsolatedQ* out, std::string* error) {
                   const_cast<char*>(endpoint.data()),
                   const_cast<char*>("-instanceId"),
                   const_cast<char*>(out->instance_id.data()),
+                  const_cast<char*>("-quantBin"),
+                  const_cast<char*>(kQuantExecutablePath.data()),
                   nullptr};
   pid_t pid = 0;
   const int spawn_error =
@@ -279,7 +315,8 @@ bool StartIsolatedQ(const Config& config, IsolatedQ* out, std::string* error) {
       CaptureCommand("ps -p " + std::to_string(pid) + " -o command=");
   if (command.find(config.kdbx.script) == std::string::npos ||
       command.find(endpoint) == std::string::npos ||
-      command.find(out->instance_id) == std::string::npos) {
+      command.find(out->instance_id) == std::string::npos ||
+      command.find(kQuantExecutablePath) == std::string::npos) {
     *error = "isolated q process identity verification failed";
     return false;
   }
@@ -1334,6 +1371,8 @@ int CommandFsync(const std::string& path) {
 }
 
 int RunCli(int argc, char** argv) {
+  if (argc > 0)
+    kQuantExecutablePath = CurrentExecutablePath(argv[0]);
   if (argc < 2) {
     PrintHelp();
     return 0;

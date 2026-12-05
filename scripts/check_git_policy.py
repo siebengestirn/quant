@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from style_contract import generated_rules, is_generated
+
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = json.loads((ROOT / "git-policy.json").read_text())
 
@@ -46,15 +48,21 @@ def policy_consistency_violations() -> list[str]:
         )
     if not review.get("ci_evidence_required", False):
         out.append("CI evidence must be required for every PR")
-    workflow = (ROOT / "docs" / "git-workflow.md").read_text()
-    expected = (
-        "requires one independent approving review"
-        if required == 1
-        else "uses self-review plus independent CI with zero required "
-        "GitHub approvals"
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    for required_text in (
+        "pull_request:",
+        "permissions:\n  contents: read",
+        "runs-on: ubuntu-latest",
+    ):
+        if required_text not in workflow:
+            out.append("CI workflow lacks a required pull-request control")
+    job_names = set(re.findall(r"^    name:\s*(.+?)\s*$", workflow, re.MULTILINE))
+    required_checks = set(
+        POLICY["github_protection_audit"]["required_status_checks"]
     )
-    if expected not in " ".join(workflow.split()):
-        out.append("git-workflow.md does not state the required review policy")
+    missing_checks = sorted(required_checks - job_names)
+    if missing_checks:
+        out.append(f"CI workflow lacks required jobs: {missing_checks}")
     if not POLICY["pr_review"].get("ci_evidence_per_pr_head", False):
         out.append("CI evidence must be recorded per exact PR head")
     if POLICY["pr_review"].get("ci_evidence_reuse_final_main_run", True):
@@ -87,13 +95,10 @@ def violations(allow_dirty: bool) -> list[str]:
     if not allow_dirty and git("status", "--porcelain"):
         out.append("working tree is not clean")
 
-    forbidden = set(POLICY["generated_paths"]["forbidden_components"])
-    forbidden.update(POLICY["generated_paths"]["forbidden_component_prefixes"])
-    suffixes = tuple(POLICY["generated_paths"]["forbidden_suffixes"])
+    generated = generated_rules()
     tracked = git("ls-files").splitlines()
     for path in tracked:
-        components = set(path.split("/"))
-        if components & forbidden or path.endswith(suffixes):
+        if is_generated(path, generated):
             out.append(f"generated file is tracked: {path}")
 
     stashes = git("stash", "list").splitlines()

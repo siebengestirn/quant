@@ -210,24 +210,6 @@ std::string ReadFile(const std::string& path, std::string* error) {
                      std::istreambuf_iterator<char>());
 }
 
-bool WriteFile(const std::string& path,
-               const std::string& content,
-               std::string* error) {
-  std::ofstream output(path, std::ios::binary | std::ios::trunc);
-  if (!output.is_open()) {
-    if (error)
-      *error = "cannot write " + path;
-    return false;
-  }
-  output << content;
-  output.flush();
-  if (!output.good()) {
-    if (error)
-      *error = "failed to write " + path;
-    return false;
-  }
-  return true;
-}
 int OpenDatasetObject(int root_fd, const char* name, std::string* error) {
   int fd =
       openat(root_fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);

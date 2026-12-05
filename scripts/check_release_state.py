@@ -33,16 +33,17 @@ STATE_RELATIVE = "governance/release-state.json"
 REPORT_RELATIVE = "data/assurance/verification-report.json"
 INVENTORY_RELATIVE = "governance/inventory.json"
 BRANCH_PROTECTION_CAPTURE_RELATIVE = "governance/branch-protection-capture.json"
-DOC_PATHS = (
-    "docs/master-acceptance-register.md",
-    "docs/release-status.md",
-    "governance/architecture-current.md",
-)
+DOC_PATHS = ("governance/current-state.md",)
 CSV_FIELDS = {
     "governance/requirements-traceability.csv": 9,
     "governance/technical-debt-register.csv": 9,
     "governance/security-findings.csv": 9,
     "governance/research-report-registry.csv": 14,
+}
+CSV_STATUS_FIELDS = {
+    "governance/requirements-traceability.csv": 3,
+    "governance/technical-debt-register.csv": 5,
+    "governance/security-findings.csv": 5,
 }
 REQUIRED_FIELDS = (
     "branch_protection",
@@ -458,6 +459,20 @@ def token_errors(label: str, current_text: str, state: dict) -> list[str]:
     ]
 
 
+def current_csv_row_errors(
+    relative: str, row: list[str], state: dict
+) -> list[str]:
+    """Validate a current row independently of header or trailing metadata."""
+    current = row[0] == "CURRENT-RELEASE"
+    index = CSV_STATUS_FIELDS.get(relative)
+    if index is not None:
+        status = row[index].upper()
+        current = "CURRENT" in status and "NOT CURRENT" not in status
+    if not current:
+        return []
+    return token_errors(relative, "\n".join(row), state)
+
+
 def csv_errors(root: pathlib.Path, state: dict) -> list[str]:
     """Require governed CSV field counts, current tokens and no stale claims."""
     errors: list[str] = []
@@ -481,6 +496,9 @@ def csv_errors(root: pathlib.Path, state: dict) -> list[str]:
                 errors.append(
                     f"{relative}:{number}: {len(row)} fields, expected {count}"
                 )
+                continue
+            for detail in current_csv_row_errors(relative, row, state):
+                errors.append(f"{relative}:{number}: {detail}")
         # Stale-claim detection uses historical labels; the current record
         # is independently located by the canonical release version token.
         for detail in stale_errors(lines, labelled_lines(lines), state):

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "RESEARCH_INTENT",
+  "intent_id": "intent-test-0001",
+  "strategy_id": "mean-reversion-v1",
+  "strategy_version": "1.0.0",
+  "instrument_id": "NSE_EQ|INE002A01018",
+  "venue": "NSE",
+  "product": "CASH",
+  "side": "BUY",
+  "order_type": "LIMIT",
+  "quantity": 1,
+  "limit_price_paise": 10000,
+  "created_at_ns": 1000000,
+  "expires_at_ns": 2000000,
+  "dataset_id": "fixture-dataset-v1",
+  "dataset_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+  "experiment_id": "fixture-experiment-1",
+  "experiment_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+  "strategy_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+  "feature_set_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+  "research_only": true
+}

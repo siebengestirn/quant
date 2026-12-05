@@ -1,0 +1,35 @@
+{
+  "$id": "https://nirnay.dev/schemas/research/dataset-publication.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "artifacts": {
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "events.jsonl": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "events.parquet": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "dataset": {
+      "$ref": "dataset-manifest.v1.schema.json"
+    },
+    "publication": {
+      "const": "atomic_directory_rename"
+    }
+  },
+  "required": [
+    "dataset",
+    "artifacts",
+    "publication"
+  ],
+  "title": "Nirnay immutable dataset publication envelope v1",
+  "type": "object"
+}

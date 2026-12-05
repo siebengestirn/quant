@@ -1,0 +1,167 @@
+{
+  "authority_boundary": {
+    "collection": "DISABLED",
+    "contract_status_note": "This contract and registry v2 are locally implemented in this candidate only. Workspace ratification and migration approval are not claimed.",
+    "dataset_acceptance": "BLOCKED",
+    "live_execution": "DISABLED",
+    "market_data_admission": "BLOCKED",
+    "note": "A structural VerificationReceipt and artifact-membership proof establish byte provenance only. They are not a provider rights grant, an exchange reference approval, dataset acceptance or trading permission.",
+    "rights": "UNKNOWN"
+  },
+  "canonicalization": {
+    "embedded_source_event_envelope": {
+      "canonical_form": "Python-compatible json.dumps(sort_keys=True,separators=(',', ':'),ensure_ascii=False) over all 18 source-event envelope members, including envelope_digest.",
+      "digest_algorithm": "SHA-256",
+      "digest_encoding": "64 lowercase hexadecimal characters",
+      "digest_input": "The same canonical sorted-key JSON over the 17 source-event members other than envelope_digest; explicit nulls remain present.",
+      "encoding": "UTF-8",
+      "format": "SOURCE_EVENT_ENVELOPE_V1_JSON",
+      "implementation_note": "The current source-event envelope field names are ASCII. Both canonicalization forms serialize UTF-8 string values without escaping non-ASCII code points; tests must include non-ASCII values and strings requiring JSON escaping.",
+      "jcs_must_not_be_applied_to_embedded_envelope": true
+    },
+    "outer_ndc_record": {
+      "format": "RFC8785_JCS",
+      "scope": "The complete NDC record JSON object, including the payload field whose value is the embedded envelope string."
+    }
+  },
+  "fixtures": {
+    "market_data": false,
+    "note": "Fixture identities, timestamps, prices and event payloads are invented test values. They are not an observation, a provider feed, a dataset, or a rights record.",
+    "path": "contracts/fixtures/ndc-source-event-binding/",
+    "rights_grant": false,
+    "synthetic_conformance_material": true
+  },
+  "membership_binding": {
+    "event_source": "EventMembership is created while parsing the exact canonical NDC record line; membership is not accepted from producer metadata or consumer arguments.",
+    "fields": [
+      "release_id",
+      "manifest_sha256",
+      "artifact_path",
+      "logical_partition_id",
+      "shard_ordinal",
+      "record_ordinal",
+      "record_sha256",
+      "envelope_sha256",
+      "source_id",
+      "session_ref",
+      "connection_epoch",
+      "capture_sequence",
+      "canonical_sequence"
+    ],
+    "membership_set_digest": {
+      "algorithm": "SHA-256",
+      "canonicalization": "Compact UTF-8 JSON with object keys sorted lexicographically; array order sorted by release_id, manifest_sha256, artifact_path, shard_ordinal, record_ordinal. Integer tokens retain exact integer values.",
+      "domain_prefix_ascii": "NDC-SOURCE-EVENT-MEMBERSHIP-SET-V1",
+      "domain_prefix_hex": "4e44432d534f555243452d4556454e542d4d454d424552534849502d5345542d563100",
+      "encoding": "64 lowercase hexadecimal characters",
+      "terminator_hex": "00"
+    },
+    "record_digest": "SHA-256 over exact canonical NDC record line bytes, excluding the trailing LF record separator.",
+    "record_ordinal_base": 1,
+    "release_binding": "Every EventMembership stores the release_id and canonical manifest_sha256 of the release whose artifact bytes were parsed. Admission compares both fields to the receipt before checking artifact coordinates. Copying an event or membership from another release is refused even when artifact paths and source sequence identities match.",
+    "retained_event_memory_bound": "Retained typed events are capped by min(max_records_per_release, floor(memory_budget_bytes / 4 / (2 * max_record_bytes + 512))). This is a conservative candidate bound, not a constant-memory claim."
+  },
+  "name": "ndc-source-event-binding-v1",
+  "opaque_release_boundary": {
+    "admission_construction": "The public method currently refuses before stage six because no authority-verified rights evaluator is installed; it disposes of the snapshot. It cannot construct AdmittedRelease in this candidate. A future reviewed change may connect an approved rights authority and then run stages 6-12.",
+    "admission_owns": [
+      "VerifiedRelease",
+      "AdmissionReceipt"
+    ],
+    "admission_type": "AdmittedRelease",
+    "caller_assertions_removed": [
+      "expected_envelope_digest",
+      "expected_receipt_digest",
+      "caller_supplied_event_membership",
+      "caller_supplied_rights_boolean",
+      "caller_supplied_dataset_acceptance"
+    ],
+    "construction": "Only ReleaseVerifier after streaming verification stages one through five complete.",
+    "consumer_api": "verify_release_bound(locator, request) -> VerifiedRelease; then admit_verified_release(verified) -> AdmittedRelease (currently hard-refused by the production rights-authority gate); admit_verified(admitted_release, event_index, sink) is the only consumer sink API.",
+    "lifecycle_note": "The consumer must call discard_snapshot to obtain a cleanup result. PrivateSnapshot performs one best-effort cleanup on drop if explicit cleanup was not attempted; an explicit incomplete cleanup remains an operational incident and must be recorded.",
+    "owns": [
+      "VerificationReceipt",
+      "PrivateSnapshot",
+      "typed source events with verifier-derived membership"
+    ],
+    "production_gates": {
+      "admission_method": "admit_verified_release currently returns RIGHTS_NOT_ADMITTED unconditionally and proves snapshot cleanup. No caller-provided RightsEvaluator implementation can override this.",
+      "dataset_acceptance": "BLOCKED; downstream admission has a compile-time refusal. No public constructor, caller boolean or test fixture can enable a production positive route.",
+      "legacy_receipt_api": "verify_release_streaming remains a receipt-only compatibility API; it does not return VerifiedRelease or an event consumer capability.",
+      "rights": "Current external rights authority returns UNKNOWN. Admission stages refuse unless there is an explicit PERMIT with exactly one matching grant; downstream gate also has a compile-time refusal until a separately reviewed authority integration is approved.",
+      "trusted_rights_authority_installed": false
+    },
+    "receipt_roles": {
+      "AdmissionReceipt": "Created only after verifier admission stages six through twelve pass; additionally binds rights, coverage, full AdmissionRequest, use profile, result and membership-set digest.",
+      "VerificationReceipt": "Bound structural verification: release identity, manifest and dataset digests, publisher/key/trust revision, artifact bindings, verifier policy/build and membership-set digest."
+    },
+    "structural_construction": "Only ReleaseVerifier after stages 1-5 complete in canonical NDC mode with a locally installed source-event payload registry v2, at least one extracted source event, snapshot re-verification and membership-set digest construction. Legacy internal/v1 records cannot produce this public opaque type.",
+    "structural_owns": [
+      "VerificationReceipt",
+      "private sealed snapshot",
+      "typed source events parsed from exact canonical NDC record bytes",
+      "verifier-derived event-to-artifact membership set"
+    ],
+    "structural_type": "VerifiedRelease"
+  },
+  "ordering_binding": {
+    "capture_sequence": "Checked separately by SequenceLedger within (source_id, session_ref).",
+    "comparison": "Exact equality after parsing the NDC decimal string as u64. The decimal grammar is canonical and forbids leading zeroes except the literal zero; zero itself is rejected by the source-event envelope validator.",
+    "continuity": "NDC visible gaps remain governed by the selected artifact order profile. The source-event ledger requires strict increase but does not require contiguous sequence values. A gap is not synthesized or hidden.",
+    "exact_tuple": {
+      "NDC.sequence_domain_id": "SourceEvent.source_id",
+      "NDC.sequence_epoch": "SourceEvent.session_ref",
+      "NDC.sequence_number": "SourceEvent.canonical_sequence"
+    },
+    "provider_sequence": "Preserve null when the provider does not supply a sequence. Never copy capture_sequence or canonical_sequence into provider_sequence.",
+    "record_kind": "sequenced"
+  },
+  "payload_schema": {
+    "declaration_rule": "The publisher manifest declaration and the consumer's locally installed registry must match event type, schema id, schema version and exact schema bytes digest. The local structural schema must declare this field as required with kind string.",
+    "forbidden_for": "Non-source objects and reference records. They use a separate release and a registry/profile that does not claim source-event binding.",
+    "kind": "string",
+    "note": "Every entry in a locally installed v2 source-event registry must require source_event_envelope_json as a string. A mixed registry containing an unbound type is refused. Registry bytes and digests are versioned together.",
+    "registry_digest": "6d1ee49143d15e066b4010c8946dd68ee1843d394d849e1fe5058f484683281e",
+    "registry_scope": "Source-event-bearing market observations only. Keep reference-data objects and non-observation entities in separate NDC releases and registries.",
+    "registry_version": "nirnay-payload-registry-v2",
+    "required_for": "Every event type in a registry using nirnay-payload-registry-v2; each v2 registry is dedicated to source-event-bearing market observations.",
+    "reserved_field": "source_event_envelope_json"
+  },
+  "purpose": "Bind a source-event envelope to the exact canonical NDC record bytes and the verified artifact that contains that record.",
+  "receipt_digest": {
+    "algorithm": "SHA-256",
+    "bound_fields": "Every AdmissionReceipt field except its digest: release identity, manifest and dataset digests, publisher and key, trust registry revision, contract version and revision, verification policy version, every ArtifactBinding field, complete rights decision including matching grant IDs, complete coverage decision including used_implicit_all, full nested AdmissionRequest, consumer use profile, verifier commit, membership-set digest and terminal result. It must match the complete structural VerificationReceipt.",
+    "canonicalization": "Compact UTF-8 JSON with sorted object keys and exact integer tokens. This is a receipt-specific canonical representation, not the source-event envelope canonicalization and not JCS.",
+    "constructor": "AdmissionReceipt construction is verifier-private. Downstream code cannot construct a receipt from caller assertions.",
+    "domain_prefix_ascii": "NDC-ADMISSION-RECEIPT-V2",
+    "domain_prefix_hex": "4e44432d41444d495353494f4e2d524543454950542d563200",
+    "terminator_hex": "00",
+    "version": 2
+  },
+  "required_tests": [
+    "embedded envelope uses envelope-v1 canonicalization and is not JCS-canonicalized independently",
+    "outer NDC record remains RFC8785 JCS",
+    "exact sequence tuple mismatch refuses",
+    "source capture and canonical sequences are monotonic per source/session while gaps remain visible",
+    "event extracted from record has exact artifact, partition, shard, one-based ordinal and record digest",
+    "cross-release event replay changes receipt binding and cannot be constructed through public API",
+    "cross-release event replay is refused by comparing membership release_id and manifest_sha256",
+    "membership swap between verified artifacts changes membership-set and receipt digests",
+    "mutating every mutable receipt field changes the recomputed receipt digest",
+    "UNKNOWN rights refuse and BLOCKED dataset acceptance cannot reach a sink",
+    "stage-one-to-five VerifiedRelease can be returned while rights remain UNKNOWN, without creating an AdmissionReceipt",
+    "a permissive injected RightsEvaluator cannot construct AdmittedRelease while the production trusted-rights-authority gate is false",
+    "admission receipt must match the exact VerificationReceipt before a sink can be invoked"
+  ],
+  "schema_version": 1,
+  "status": "LOCAL_IMPLEMENTATION_PRESENT_NOT_AUTHORITY_APPROVED",
+  "verification_receipt": {
+    "algorithm": "SHA-256",
+    "bound_fields": "All structural verification fields: release id, manifest digest, ordered decoded data digest, publisher id, signing key id, trust registry revision, NDC contract version and revision, verifier policy version, every complete ArtifactBinding member, membership-set digest, verifier commit and VERIFIED result.",
+    "domain_prefix_ascii": "NDC-VERIFIED-RELEASE-RECEIPT-V1",
+    "domain_prefix_hex": "4e44432d56455249464945442d52454c454153452d524543454950542d563100",
+    "stage_boundary": "Created after stages 1-5 and sealed snapshot binding. It has no rights, coverage admission or dataset acceptance claim.",
+    "terminator_hex": "00",
+    "version": 1
+  }
+}

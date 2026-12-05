@@ -1,0 +1,138 @@
+{
+  "$defs": {
+    "environment": {
+      "additionalProperties": false,
+      "properties": {
+        "code_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "code_paths": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "commit": {
+          "pattern": "^[0-9a-f]{40}$",
+          "type": "string"
+        },
+        "constraint_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "python_constraint_file": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "python_version": {
+          "pattern": "^3\\.12(\\.[0-9]+)?$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "python_version",
+        "python_constraint_file",
+        "constraint_sha256",
+        "code_paths",
+        "code_digest"
+      ],
+      "type": "object"
+    },
+    "job": {
+      "additionalProperties": false,
+      "properties": {
+        "code_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "command": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "constraint_file": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "dataset_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "dataset_ref": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "dataset_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "dataset_version": {
+          "$ref": "#/$defs/version"
+        },
+        "dry_run": {
+          "const": true
+        },
+        "job_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "type": "string"
+        },
+        "schedule_hint": {
+          "enum": [
+            "manual-opt-in",
+            "ci-nightly-hint"
+          ]
+        }
+      },
+      "required": [
+        "job_id",
+        "dataset_ref",
+        "dataset_id",
+        "dataset_version",
+        "dataset_sha256",
+        "code_digest",
+        "constraint_file",
+        "command",
+        "schedule_hint",
+        "dry_run"
+      ],
+      "type": "object"
+    },
+    "sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "version": {
+      "pattern": "^[^:]+:[0-9a-f]{16}$",
+      "type": "string"
+    }
+  },
+  "$id": "https://nirnay.dev/schemas/research/research-job-manifest.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Declarative, checked-in research job inputs. This schema describes a local opt-in runner, not a scheduler service, distributed executor or resource allocator.",
+  "properties": {
+    "environment": {
+      "$ref": "#/$defs/environment"
+    },
+    "jobs": {
+      "description": "An empty array is a valid retired manifest: no job may run until a job bound to an already admitted dataset is registered.",
+      "items": {
+        "$ref": "#/$defs/job"
+      },
+      "minItems": 0,
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "environment",
+    "jobs"
+  ],
+  "title": "Local opt-in research job manifest v1",
+  "type": "object"
+}

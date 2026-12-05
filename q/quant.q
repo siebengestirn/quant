@@ -10,7 +10,7 @@
   hits:where .z.x ~\: name;
   if[0=count hits; :""];
   i:hits[0];
-  if[i+1>=count .z.x; :""];
+  if[(i+1)>=count .z.x; :""];
   :.z.x[i+1]}
 
 .quant.instanceId:.quant.cliArg["-instanceId"]

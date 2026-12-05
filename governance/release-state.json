@@ -14,9 +14,9 @@
   "current_workstreams": {
     "W1": "PARTIAL",
     "W1-D": "PENDING",
-    "W10": "NOT IMPLEMENTED",
-    "W11": "GATED",
-    "W12": "NOT PROVEN",
+    "W10": "IMPLEMENTED (LOCAL) / NOT QUALIFIED",
+    "W11": "LOCAL PASS / HOSTED GATED",
+    "W12": "PARTIAL / POWER-LOSS NOT PROVEN",
     "W13": "FUTURE",
     "W14": "FUTURE",
     "W15": "FUTURE",

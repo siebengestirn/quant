@@ -1,0 +1,27 @@
+{
+  "policy": "This file records verification state; it does not grant or infer market-data, retention, research, or redistribution rights.",
+  "providers": {
+    "fyers": {
+      "account_entitlement_verified": false,
+      "historical_retention_rights_verified": false,
+      "non_secret_reference_required": true,
+      "owner_reported_access": true,
+      "redistribution_rights_verified": false
+    },
+    "upstox": {
+      "account_entitlement_verified": false,
+      "historical_retention_rights_verified": false,
+      "non_secret_reference_required": true,
+      "owner_reported_access": true,
+      "redistribution_rights_verified": false
+    },
+    "zerodha_kite": {
+      "account_identity_verified": false,
+      "daily_authentication_verified": false,
+      "market_data_entitlement_inferred": false,
+      "owner_reported_order_api_access": true,
+      "registered_static_ip_verified": false
+    }
+  },
+  "schema_version": 1
+}

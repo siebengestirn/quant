@@ -1,32 +1,68 @@
 [build-system]
-requires = ["setuptools>=80"]
+requires = ["setuptools>=75", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "quant-research"
-version = "0.1.0"
-description = "QUANT research support package"
+name = "nirnay-prime-research"
+version = "0.5.0"
+description = "Research and quantitative analytics runtime for Nirnay Prime"
 requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+dependencies = [
+  "cryptography>=43.0",
+  "httpx>=0.27",
+  "jsonschema>=4.23",
+  "protobuf>=5.28",
+  "websockets>=13.1",
+]
 
-[tool.black]
-line-length = 80
-target-version = ["py312"]
+[project.optional-dependencies]
+kdbx = ["pykx>=4.2"]
+research = [
+  "duckdb>=1.1",
+  "matplotlib>=3.9",
+  "numpy>=2.0",
+  "pandas>=2.2",
+  "polars>=1.0",
+  "pyarrow>=18.0",
+  "scipy>=1.14",
+  "statsmodels>=0.14",
+]
+test = [
+  "coverage>=7.6",
+  "hypothesis>=6.100",
+  "pytest>=8.0",
+]
+security = ["cryptography>=44.0"]
+
+[project.scripts]
+nirnay-quantlab = "nirnay.research.quantlab.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "python/src"}
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["python/src"]
+
+[tool.setuptools.package-data]
+"nirnay.research.quantlab" = ["schemas/*.json"]
+"nirnay" = ["resources/schemas/research/*.json"]
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers --import-mode=importlib"
+markers = [
+  "market_shaped_fixture: retired synthetic market-shaped fixture; deselected from required CI and retained only so legacy consumers remain detectable",
+]
+testpaths = ["tests"]
+pythonpath = ["python", "python/src", "tests", "tests/quantlab"]
 
 [tool.ruff]
-line-length = 80
+line-length = 88
 target-version = "py312"
-extend-exclude = ["data", "build", "build-san", "references"]
+src = ["python", "python/src"]
+extend-exclude = ["build", "build-release", "build-san", "reference-data"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
 ignore = []
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "-q"
-
-[tool.pylint.format]
-max-line-length = 80
-
-[tool.pylint.messages_control]
-disable = []

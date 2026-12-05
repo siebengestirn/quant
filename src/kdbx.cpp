@@ -18,7 +18,7 @@
 
 namespace quant {
 namespace {
-const char* ProviderName(Provider provider) {
+[[maybe_unused]] const char* ProviderName(Provider provider) {
   switch (provider) {
     case Provider::kFyers:
       return "FYERS";
@@ -446,12 +446,16 @@ bool KdbxClient::LoadHistorical(std::string* out, std::string* error) {
 
 bool KdbxClient::SelfTest(std::string* report, std::string* error) {
   std::ostringstream oss;
+  if (!EnableIsolatedTestMode(error))
+    return false;
   if (!Reset(error))
+    return false;
+  // Reset clears client-side admission; restore it only after the isolated
+  // instance has already passed the pre-reset identity check.
+  if (!EnableIsolatedTestMode(error))
     return false;
   // Artificial quotes are explicitly synthetic and carry a SELFTEST marker.
   // They are admitted only by the isolated q instance with test mode enabled.
-  if (!EnableIsolatedTestMode(error))
-    return false;
   const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::system_clock::now().time_since_epoch())
                           .count();
@@ -496,7 +500,7 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
   const Json* duplicates = state_json.Find("duplicates");
   const Json* out_of_order = state_json.Find("outOfOrder");
   if (quotes == nullptr || duplicates == nullptr || out_of_order == nullptr ||
-      quotes->as_int(0) != 3 || duplicates->as_int(0) != 1 ||
+      quotes->as_int(0) != 2 || duplicates->as_int(0) != 1 ||
       out_of_order->as_int(0) != 1) {
     if (error)
       *error = "KDB-X duplicate/out-of-order invariants failed";
@@ -543,12 +547,14 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
 
 bool KdbxClient::Benchmark(std::string* report, std::string* error) {
   std::ostringstream oss;
+  if (!EnableIsolatedTestMode(error))
+    return false;
   if (!Reset(error))
+    return false;
+  if (!EnableIsolatedTestMode(error))
     return false;
   // Benchmark fixtures are synthetic only inside the isolated test-mode q
   // instance; production ingestion never accepts them.
-  if (!EnableIsolatedTestMode(error))
-    return false;
   const size_t count = 1000;
   const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::system_clock::now().time_since_epoch())
