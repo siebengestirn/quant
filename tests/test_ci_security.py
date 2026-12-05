@@ -66,10 +66,15 @@ def test_generated_path_prefixes_are_enforced(monkeypatch) -> None:
         if args == ("rev-parse", "--abbrev-ref", "HEAD"):
             return "main"
         if args == ("ls-files",):
-            return "build-ci/quant"
+            return (
+                "build-ci/quant\n"
+                "python/src/nirnay/research/quantlab/data/universe.py"
+            )
         if args == ("remote",):
             return "origin"
         return ""
 
     monkeypatch.setattr(module, "git", fake_git)
-    assert "generated file is tracked: build-ci/quant" in module.violations(True)
+    violations = module.violations(True)
+    assert "generated file is tracked: build-ci/quant" in violations
+    assert not any("quantlab/data" in violation for violation in violations)
