@@ -131,10 +131,13 @@ def is_generated(path: str, rules: dict) -> bool:
     prefixes = tuple(rules.get("forbidden_component_prefixes", []))
     suffixes = tuple(rules.get("forbidden_suffixes", []))
     exceptions = tuple(rules.get("tracked_exceptions", []))
-    if any(path.startswith(exception) for exception in exceptions):
-        return False
+    excepted_data = any(path.startswith(exception) for exception in exceptions)
     for part in path.split("/"):
-        if part in forbidden or part.startswith(prefixes):
+        if part.startswith(prefixes):
+            return True
+        if part in forbidden:
+            if part == "data" and excepted_data:
+                continue
             return True
     return path.endswith(suffixes)
 
