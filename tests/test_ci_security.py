@@ -68,6 +68,7 @@ def test_generated_path_prefixes_are_enforced(monkeypatch) -> None:
         if args == ("ls-files",):
             return (
                 "build-ci/quant\n"
+                "data/review-fixtures/dataset-adversarial/manifest.json\n"
                 "python/src/nirnay/research/quantlab/data/universe.py\n"
                 "python/src/nirnay/research/quantlab/data/__pycache__/"
                 "universe.cpython-312.pyc\n"
@@ -81,6 +82,10 @@ def test_generated_path_prefixes_are_enforced(monkeypatch) -> None:
     monkeypatch.setattr(module, "git", fake_git)
     violations = module.violations(True)
     assert "generated file is tracked: build-ci/quant" in violations
+    assert not any(
+        violation.endswith("data/review-fixtures/dataset-adversarial/manifest.json")
+        for violation in violations
+    )
     assert not any("data/universe.py" in violation for violation in violations)
     for generated in (
         "data/__pycache__/universe.cpython-312.pyc",
@@ -99,7 +104,8 @@ def test_assurance_generated_path_gate_uses_the_same_exceptions(monkeypatch) -> 
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     legitimate = "python/src/nirnay/research/quantlab/data/universe.py"
-    monkeypatch.setattr(module, "tracked", lambda: [legitimate])
+    review_fixture = "data/review-fixtures/dataset-adversarial/manifest.json"
+    monkeypatch.setattr(module, "tracked", lambda: [legitimate, review_fixture])
     assert module.check_generated_paths()
     monkeypatch.setattr(
         module,
