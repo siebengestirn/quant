@@ -72,6 +72,10 @@ def _request():
         product="CNC",
         quantity=1,
         notional_paise=50_000,
+        client_order_id="client-risk-evidence-1",
+        limit_price_paise=50_000,
+        currency="INR",
+        time_in_force="day",
     )
 
 

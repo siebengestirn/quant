@@ -24,6 +24,7 @@ from .live_auth import (
     _decode_key,
     _decode_signature,
     _verify,
+    order_contract_sha256,
 )
 from .market import canonical_bytes
 from .risk_service import (
@@ -202,6 +203,10 @@ class OrderRiskRequest:
     product: str
     quantity: int
     notional_paise: int
+    client_order_id: str = ""
+    limit_price_paise: int | None = None
+    currency: str = "INR"
+    time_in_force: str = ""
 
     def validate(self) -> None:
         for name in (
@@ -226,6 +231,24 @@ class OrderRiskRequest:
             raise RiskServiceError("order risk request quantity must be positive")
         if type(self.notional_paise) is not int or self.notional_paise <= 0:
             raise RiskServiceError("order risk request notional must be positive")
+        if self.currency != "INR":
+            raise RiskServiceError("order risk request currency must be INR")
+        try:
+            order_contract_sha256(
+                client_order_id=self.client_order_id,
+                account=self.account,
+                instrument_id=self.instrument_id,
+                venue=self.venue,
+                side=self.side,
+                order_type=self.order_type,
+                product=self.product,
+                quantity=self.quantity,
+                limit_price_paise=self.limit_price_paise,
+                currency=self.currency,
+                time_in_force=self.time_in_force,
+            )
+        except AuthorizationError as exc:
+            raise RiskServiceError(str(exc)) from exc
 
 
 @dataclass(frozen=True, slots=True)
@@ -673,6 +696,10 @@ class SignedEvidenceRiskGate:
             strategy_artifact_sha256=artifact_hash,
             attested_at_utc_ns=latest_attestation,
             expires_at_utc_ns=expiry,
+            client_order_id=request.client_order_id,
+            limit_price_paise=request.limit_price_paise,
+            currency=request.currency,
+            time_in_force=request.time_in_force,
         )
         # Consume sequences transactionally only after all signatures, roles,
         # scopes and payloads have passed. A signing failure burns

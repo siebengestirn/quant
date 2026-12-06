@@ -135,6 +135,10 @@ def _facts():
         strategy_artifact_sha256="b" * 64,
         attested_at_utc_ns=now - 100_000_000,
         expires_at_utc_ns=now + 2_000_000_000,
+        client_order_id="client-risk-facts-1",
+        limit_price_paise=50_000,
+        currency="INR",
+        time_in_force="day",
     )
 
 

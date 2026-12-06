@@ -14,7 +14,12 @@ import hashlib
 from dataclasses import asdict, dataclass
 from typing import Protocol
 
-from .live_auth import RUNTIME_EVIDENCE_DOMAIN, RuntimeEvidence
+from .live_auth import (
+    RUNTIME_EVIDENCE_DOMAIN,
+    AuthorizationError,
+    RuntimeEvidence,
+    order_contract_sha256,
+)
 from .market import canonical_bytes
 
 
@@ -112,6 +117,10 @@ class RiskFacts:
     strategy_artifact_sha256: str
     attested_at_utc_ns: int
     expires_at_utc_ns: int
+    client_order_id: str = ""
+    limit_price_paise: int | None = None
+    currency: str = "INR"
+    time_in_force: str = ""
 
 
 class IndependentRiskService:
@@ -203,6 +212,22 @@ class IndependentRiskService:
             c not in "0123456789abcdef" for c in facts.strategy_artifact_sha256
         ):
             raise RiskServiceError("strategy_artifact_sha256 must be lowercase SHA-256")
+        try:
+            order_hash = order_contract_sha256(
+                client_order_id=facts.client_order_id,
+                account=facts.account,
+                instrument_id=facts.instrument_id,
+                venue=facts.venue,
+                side=facts.side,
+                order_type=facts.order_type,
+                product=facts.product,
+                quantity=facts.quantity,
+                limit_price_paise=facts.limit_price_paise,
+                currency=facts.currency,
+                time_in_force=facts.time_in_force,
+            )
+        except AuthorizationError as exc:
+            raise RiskServiceError(str(exc)) from exc
         return RuntimeEvidence(
             commit_sha=facts.commit_sha,
             broker=facts.broker,
@@ -232,6 +257,11 @@ class IndependentRiskService:
             attested_at_utc_ns=facts.attested_at_utc_ns,
             expires_at_utc_ns=facts.expires_at_utc_ns,
             signature_b64="",
+            client_order_id=facts.client_order_id,
+            limit_price_paise=facts.limit_price_paise,
+            currency=facts.currency,
+            time_in_force=facts.time_in_force,
+            order_contract_sha256=order_hash,
         )
 
     def _sign_after_verified_sources(

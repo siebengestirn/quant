@@ -26,6 +26,88 @@ APPROVAL_DOMAIN = b"NIRNAY-LIVE-RISK-APPROVAL-V1\x00"
 RUNTIME_EVIDENCE_DOMAIN = b"NIRNAY-RUNTIME-RISK-EVIDENCE-V1\x00"
 
 
+def _fsync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _create_private_file(path: Path) -> bool:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags, 0o600)
+    except FileExistsError:
+        return False
+    else:
+        os.close(descriptor)
+        return True
+
+
+ORDER_CONTRACT_DOMAIN = b"NIRNAY-SIGNED-ORDER-CONTRACT-V1\x00"
+VERIFIED_AUTHORIZATION_CAPABILITY = object()
+
+
+def order_contract_sha256(
+    *,
+    client_order_id: str,
+    account: str,
+    instrument_id: str,
+    venue: str,
+    side: str,
+    order_type: str,
+    product: str,
+    quantity: int,
+    limit_price_paise: int | None,
+    currency: str,
+    time_in_force: str,
+) -> str:
+    """Hash every execution-shaping field of one order contract."""
+    for name, value in (
+        ("client_order_id", client_order_id),
+        ("account", account),
+        ("instrument_id", instrument_id),
+        ("venue", venue),
+        ("side", side),
+        ("order_type", order_type),
+        ("product", product),
+        ("currency", currency),
+        ("time_in_force", time_in_force),
+    ):
+        if not isinstance(value, str) or not value.strip():
+            raise AuthorizationError(f"order contract {name} is required")
+    if type(quantity) is not int or quantity <= 0:
+        raise AuthorizationError("order contract quantity must be positive")
+    if order_type not in {"market", "limit"}:
+        raise AuthorizationError("order contract type must be market or limit")
+    if side not in {"buy", "sell"}:
+        raise AuthorizationError("order contract side must be buy or sell")
+    if time_in_force not in {"day", "ioc"}:
+        raise AuthorizationError("order contract time_in_force must be day or ioc")
+    if order_type == "market" and limit_price_paise is not None:
+        raise AuthorizationError("market order must not carry a limit price")
+    if order_type == "limit" and (
+        type(limit_price_paise) is not int or limit_price_paise <= 0
+    ):
+        raise AuthorizationError("limit order requires positive integer minor-unit price")
+    body = {
+        "schema_version": 1,
+        "client_order_id": client_order_id,
+        "account": account,
+        "instrument_id": instrument_id,
+        "venue": venue,
+        "side": side,
+        "order_type": order_type,
+        "product": product,
+        "quantity": quantity,
+        "limit_price_paise": limit_price_paise,
+        "currency": currency,
+        "time_in_force": time_in_force,
+    }
+    return hashlib.sha256(ORDER_CONTRACT_DOMAIN + canonical_bytes(body)).hexdigest()
+
+
 class AuthorizationError(ValueError):
     pass
 
@@ -61,6 +143,38 @@ def _verify(public_key: bytes, signature: bytes, payload: bytes) -> None:
         raise AuthorizationError("Ed25519 signature verification failed") from exc
 
 
+def _validate_registry_signer_records(registry: dict[str, Any]) -> None:
+    """Validate every signer record, including records unused by this permit."""
+    contracts = {
+        "issuers": ({"public_key_b64", "principal_id", "revoked"}, ("principal_id",)),
+        "risk_services": ({"public_key_b64", "principal_id", "revoked"}, ("principal_id",)),
+        "approvers": (
+            {"approver_id", "public_key_b64", "role", "revoked"},
+            ("approver_id", "role"),
+        ),
+    }
+    for collection_name, (required, identity_fields) in contracts.items():
+        collection = registry.get(collection_name)
+        if not isinstance(collection, dict):
+            raise AuthorizationError(f"trust registry {collection_name} must be an object")
+        for key_id, record in collection.items():
+            if (
+                not isinstance(key_id, str)
+                or not key_id
+                or not isinstance(record, dict)
+                or set(record) != required
+            ):
+                raise AuthorizationError(f"{collection_name} trust record schema mismatch")
+            if type(record["revoked"]) is not bool:
+                raise AuthorizationError(f"{collection_name} revoked flag must be a boolean")
+            for field in identity_fields:
+                if not isinstance(record[field], str) or not record[field]:
+                    raise AuthorizationError(
+                        f"{collection_name} {field} must be a non-empty string"
+                    )
+            _decode_key(record["public_key_b64"], f"{collection_name} public key")
+
+
 @dataclass(frozen=True, slots=True)
 class RuntimeEvidence:
     commit_sha: str
@@ -91,6 +205,11 @@ class RuntimeEvidence:
     attested_at_utc_ns: int
     expires_at_utc_ns: int
     signature_b64: str
+    client_order_id: str = ""
+    limit_price_paise: int | None = None
+    currency: str = "INR"
+    time_in_force: str = ""
+    order_contract_sha256: str = ""
 
     def signed_body(self) -> dict[str, Any]:
         """Exact canonical runtime facts covered by the independent risk signature."""
@@ -112,6 +231,8 @@ class VerifiedAuthorization:
     exposure_limit_paise: int
     risk_service_key_id: str
     runtime_evidence_sha256: str
+    order_contract_sha256: str = ""
+    verification_capability: object = None
 
 
 def verify_live_permit(
@@ -155,7 +276,7 @@ def verify_live_permit(
         raise AuthorizationError(
             f"permit body field mismatch: missing={sorted(required - set(body))}, unknown={sorted(set(body) - required)}"
         )
-    if body["schema_version"] != 1:
+    if type(body["schema_version"]) is not int or body["schema_version"] != 1:
         raise AuthorizationError("unsupported live permit schema version")
     for field in ("permit_id", "commit_sha", "broker", "account", "strategy", "issuer_key_id"):
         if not isinstance(body[field], str) or not body[field].strip():
@@ -207,7 +328,11 @@ def verify_live_permit(
     }:
         raise AuthorizationError("trust registry must be a root-signed envelope")
     registry = registry_envelope["body"]
-    if not isinstance(registry, dict) or registry.get("schema_version") != 1:
+    if (
+        not isinstance(registry, dict)
+        or type(registry.get("schema_version")) is not int
+        or registry.get("schema_version") != 1
+    ):
         raise AuthorizationError("invalid trust registry")
     registry_required = {
         "schema_version",
@@ -225,6 +350,7 @@ def verify_live_permit(
     }
     if set(registry) != registry_required:
         raise AuthorizationError("trust registry field mismatch")
+    _validate_registry_signer_records(registry)
     root_public_key = _decode_key(registry_root_public_key_b64, "registry root key")
     _verify(
         root_public_key,
@@ -556,6 +682,21 @@ def verify_live_permit(
         raise AuthorizationError(
             "cryptographic public keys must be distinct across root, risk, issuer and approver roles"
         )
+    expected_order_hash = order_contract_sha256(
+        client_order_id=evidence.client_order_id,
+        account=evidence.account,
+        instrument_id=evidence.instrument_id,
+        venue=evidence.venue,
+        side=evidence.side,
+        order_type=evidence.order_type,
+        product=evidence.product,
+        quantity=evidence.quantity,
+        limit_price_paise=evidence.limit_price_paise,
+        currency=evidence.currency,
+        time_in_force=evidence.time_in_force,
+    )
+    if evidence.order_contract_sha256 != expected_order_hash:
+        raise AuthorizationError("runtime evidence order contract digest mismatch")
     return VerifiedAuthorization(
         body["permit_id"],
         hashlib.sha256(canonical_bytes(body)).hexdigest(),
@@ -566,7 +707,42 @@ def verify_live_permit(
         body["max_open_exposure_paise"],
         evidence.risk_service_key_id,
         hashlib.sha256(runtime_bytes).hexdigest(),
+        expected_order_hash,
+        VERIFIED_AUTHORIZATION_CAPABILITY,
     )
+
+
+_DISPATCH_CAPABILITY = object()
+
+
+@dataclass(frozen=True, slots=True)
+class DispatchAuthorization:
+    permit_id: str
+    client_order_id: str
+    order_contract_sha256: str
+    permit_use_record_hash: str
+    expires_at_utc_ns: int
+    _capability: object = None
+
+
+def verify_dispatch_authorization(
+    authorization: DispatchAuthorization,
+    *,
+    client_order_id: str,
+    order_contract_sha256: str,
+    now_utc_ns: int,
+) -> None:
+    if (
+        not isinstance(authorization, DispatchAuthorization)
+        or authorization._capability is not _DISPATCH_CAPABILITY
+    ):
+        raise AuthorizationError("dispatch authorization was not issued by the permit ledger")
+    if authorization.client_order_id != client_order_id:
+        raise AuthorizationError("dispatch authorization client order mismatch")
+    if authorization.order_contract_sha256 != order_contract_sha256:
+        raise AuthorizationError("dispatch authorization order contract mismatch")
+    if type(now_utc_ns) is not int or not 0 < now_utc_ns < authorization.expires_at_utc_ns:
+        raise AuthorizationError("dispatch authorization is expired or has an invalid clock")
 
 
 class AuthorizationUseLedger:
@@ -580,13 +756,64 @@ class AuthorizationUseLedger:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.touch(mode=0o600, exist_ok=True)
+        ledger_created = _create_private_file(self.path)
         if os.name == "posix":
             os.chmod(self.path, 0o600)
         self.lock_path = self.path.with_name(self.path.name + ".lock")
-        self.lock_path.touch(mode=0o600, exist_ok=True)
+        lock_created = _create_private_file(self.lock_path)
         if os.name == "posix":
             os.chmod(self.lock_path, 0o600)
+        if ledger_created or lock_created:
+            _fsync_directory(self.path.parent)
+
+    def consume_for_dispatch(
+        self,
+        authorization: VerifiedAuthorization,
+        *,
+        client_order_id: str,
+        order_contract_sha256: str,
+        now_utc_ns: int,
+    ) -> DispatchAuthorization:
+        record = self.consume(
+            authorization,
+            client_order_id=client_order_id,
+            order_contract_sha256=order_contract_sha256,
+            now_utc_ns=now_utc_ns,
+        )
+        return DispatchAuthorization(
+            permit_id=authorization.permit_id,
+            client_order_id=client_order_id,
+            order_contract_sha256=order_contract_sha256,
+            permit_use_record_hash=record["record_hash"],
+            expires_at_utc_ns=authorization.expires_at_utc_ns,
+            _capability=_DISPATCH_CAPABILITY,
+        )
+
+    def consume_for_cancel(
+        self,
+        authorization: VerifiedAuthorization,
+        *,
+        client_order_id: str,
+        order_contract_sha256: str,
+        now_utc_ns: int,
+    ) -> DispatchAuthorization:
+        """Bind cancellation to the prior order use without extending order authority."""
+        if type(now_utc_ns) is not int or now_utc_ns <= 0:
+            raise AuthorizationError("cancellation use timestamp is invalid")
+        record = self.consume(
+            authorization,
+            client_order_id=client_order_id,
+            order_contract_sha256=order_contract_sha256,
+            now_utc_ns=now_utc_ns,
+        )
+        return DispatchAuthorization(
+            permit_id=authorization.permit_id,
+            client_order_id=client_order_id,
+            order_contract_sha256=order_contract_sha256,
+            permit_use_record_hash=record["record_hash"],
+            expires_at_utc_ns=now_utc_ns + 5_000_000_000,
+            _capability=_DISPATCH_CAPABILITY,
+        )
 
     def consume(
         self,
@@ -598,6 +825,18 @@ class AuthorizationUseLedger:
     ) -> dict[str, Any]:
         if not isinstance(authorization, VerifiedAuthorization):
             raise AuthorizationError("only a verified authorization can be consumed")
+        if authorization.verification_capability is not VERIFIED_AUTHORIZATION_CAPABILITY:
+            raise AuthorizationError("authorization was not produced by the permit verifier")
+        if authorization.order_contract_sha256 != order_contract_sha256:
+            raise AuthorizationError("authorization does not cover this exact order contract")
+        if not isinstance(authorization.permit_id, str) or not authorization.permit_id.strip():
+            raise AuthorizationError("verified authorization permit_id is invalid")
+        if (
+            not isinstance(authorization.permit_sha256, str)
+            or len(authorization.permit_sha256) != 64
+            or any(c not in "0123456789abcdef" for c in authorization.permit_sha256)
+        ):
+            raise AuthorizationError("verified authorization permit_sha256 is invalid")
         if not isinstance(client_order_id, str) or not client_order_id.strip():
             raise AuthorizationError("client_order_id is required for permit consumption")
         if (
@@ -606,12 +845,8 @@ class AuthorizationUseLedger:
             or any(c not in "0123456789abcdef" for c in order_contract_sha256)
         ):
             raise AuthorizationError("order_contract_sha256 must be lowercase SHA-256")
-        if (
-            type(now_utc_ns) is not int
-            or now_utc_ns <= 0
-            or now_utc_ns >= authorization.expires_at_utc_ns
-        ):
-            raise AuthorizationError("authorization is expired or use timestamp is invalid")
+        if type(now_utc_ns) is not int or now_utc_ns <= 0:
+            raise AuthorizationError("authorization use timestamp is invalid")
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
         with self.lock_path.open("a+b") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
@@ -649,6 +884,34 @@ class AuthorizationUseLedger:
                         raise AuthorizationError(
                             f"permit-use ledger chain/sequence is invalid at line {i}"
                         )
+                    payload = row["payload"]
+                    if set(payload) != {
+                        "permit_id",
+                        "permit_sha256",
+                        "client_order_id",
+                        "order_contract_sha256",
+                        "consumed_at_utc_ns",
+                    }:
+                        raise AuthorizationError(
+                            f"permit-use ledger payload schema is invalid at line {i}"
+                        )
+                    for field in (
+                        "permit_id",
+                        "permit_sha256",
+                        "client_order_id",
+                        "order_contract_sha256",
+                    ):
+                        if not isinstance(payload[field], str) or not payload[field]:
+                            raise AuthorizationError(
+                                f"permit-use ledger payload identity is invalid at line {i}"
+                            )
+                    if (
+                        type(payload["consumed_at_utc_ns"]) is not int
+                        or payload["consumed_at_utc_ns"] <= 0
+                    ):
+                        raise AuthorizationError(
+                            f"permit-use ledger timestamp is invalid at line {i}"
+                        )
                     expected = hashlib.sha256(
                         canonical_bytes({k: v for k, v in row.items() if k != "record_hash"})
                     ).hexdigest()
@@ -656,8 +919,31 @@ class AuthorizationUseLedger:
                         raise AuthorizationError(f"permit-use ledger hash mismatch at line {i}")
                     records.append(row)
                     previous = expected
-                if any(r["payload"].get("permit_id") == authorization.permit_id for r in records):
-                    raise AuthorizationError("permit has already been consumed")
+                permit_uses = [
+                    row
+                    for row in records
+                    if row["payload"]["permit_id"] == authorization.permit_id
+                ]
+                if permit_uses:
+                    prior = permit_uses[0]
+                    prior_payload = prior["payload"]
+                    if (
+                        prior_payload["permit_sha256"] == authorization.permit_sha256
+                        and prior_payload["client_order_id"] == client_order_id
+                        and prior_payload["order_contract_sha256"] == order_contract_sha256
+                    ):
+                        return prior  # Exact retry: no second append and no expiry race.
+                    raise AuthorizationError(
+                        "permit has already been consumed; permit/client/order binding conflict"
+                    )
+                if any(
+                    row["payload"]["client_order_id"] == client_order_id for row in records
+                ):
+                    raise AuthorizationError(
+                        "client_order_id uniqueness conflict with an earlier permit consumption"
+                    )
+                if now_utc_ns >= authorization.expires_at_utc_ns:
+                    raise AuthorizationError("authorization is expired or use timestamp is invalid")
                 payload = {
                     "permit_id": authorization.permit_id,
                     "permit_sha256": authorization.permit_sha256,
@@ -676,6 +962,7 @@ class AuthorizationUseLedger:
                     stream.write(canonical_bytes(body) + b"\n")
                     stream.flush()
                     os.fsync(stream.fileno())
+                    _fsync_directory(self.path.parent)
                 return body
             finally:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)

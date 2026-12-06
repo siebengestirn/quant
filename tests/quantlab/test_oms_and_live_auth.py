@@ -11,9 +11,11 @@ from nirnay.research.quantlab.live_auth import (
     APPROVAL_DOMAIN,
     PERMIT_DOMAIN,
     RUNTIME_EVIDENCE_DOMAIN,
+    VERIFIED_AUTHORIZATION_CAPABILITY,
     AuthorizationError,
     AuthorizationUseLedger,
     RuntimeEvidence,
+    order_contract_sha256,
     verify_live_permit,
 )
 from nirnay.research.quantlab.market import canonical_bytes
@@ -149,6 +151,19 @@ def signed_authorisation(now=1_800_000_000_000_000_000):
             },
         ],
     }
+    order_hash = order_contract_sha256(
+        client_order_id="client-1",
+        account="acct-test",
+        instrument_id="in.sbin",
+        venue="NSE",
+        side="buy",
+        order_type="limit",
+        product="CNC",
+        quantity=1,
+        limit_price_paise=50000,
+        currency="INR",
+        time_in_force="day",
+    )
     evidence = RuntimeEvidence(
         commit_sha="a" * 40,
         broker="upstox",
@@ -178,6 +193,11 @@ def signed_authorisation(now=1_800_000_000_000_000_000):
         attested_at_utc_ns=now - 1_000_000_000,
         expires_at_utc_ns=now + 4_000_000_000,
         signature_b64="",
+        client_order_id="client-1",
+        limit_price_paise=50000,
+        currency="INR",
+        time_in_force="day",
+        order_contract_sha256=order_hash,
     )
     evidence = replace(
         evidence,
@@ -267,6 +287,63 @@ class LiveAuthorizationTests(unittest.TestCase):
             )
 
 
+    def test_registry_signer_records_have_exact_schemas_and_boolean_revocation(self):
+        mutations = (
+            ("issuer container", lambda r: r["body"].__setitem__("issuers", [])),
+            ("risk container", lambda r: r["body"].__setitem__("risk_services", None)),
+            ("approver container", lambda r: r["body"].__setitem__("approvers", [])),
+            (
+                "issuer integer revocation",
+                lambda r: r["body"]["issuers"]["release-1"].__setitem__("revoked", 1),
+            ),
+            (
+                "risk string revocation",
+                lambda r: r["body"]["risk_services"]["risk-service-1"].__setitem__(
+                    "revoked", "false"
+                ),
+            ),
+            (
+                "approver integer revocation",
+                lambda r: r["body"]["approvers"]["risk-key"].__setitem__("revoked", 0),
+            ),
+            (
+                "issuer extra field",
+                lambda r: r["body"]["issuers"]["release-1"].__setitem__("comment", "unknown"),
+            ),
+            (
+                "unused malformed record",
+                lambda r: r["body"]["issuers"].__setitem__(
+                    "unused",
+                    {
+                        "public_key_b64": r["body"]["issuers"]["release-1"]["public_key_b64"],
+                        "principal_id": "unused",
+                    },
+                ),
+            ),
+            (
+                "selected revoked issuer",
+                lambda r: r["body"]["issuers"]["release-1"].__setitem__("revoked", True),
+            ),
+        )
+        for name, mutate in mutations:
+            with self.subTest(name=name):
+                root, registry, envelope, evidence, _ = signed_authorisation()
+                mutate(registry)
+                registry["root_signature"] = base64.b64encode(
+                    root.sign(
+                        b"NIRNAY-TRUST-REGISTRY-V1\x00" + canonical_bytes(registry["body"])
+                    )
+                ).decode()
+                with self.assertRaises(AuthorizationError):
+                    verify_live_permit(
+                        envelope,
+                        registry,
+                        _pub(root),
+                        evidence,
+                        evaluation_time_utc_ns=evidence.now_utc_ns,
+                    )
+
+
 class OMSTests(unittest.TestCase):
     def intent(self, cid="c1"):
         return BrokerOrderIntent(
@@ -286,6 +363,8 @@ class OMSTests(unittest.TestCase):
             20000,
             "risk-service",
             "b" * 64,
+            order_contract_sha256="c" * 64,
+            verification_capability=VERIFIED_AUTHORIZATION_CAPABILITY,
         )
         with tempfile.TemporaryDirectory() as tmp:
             ledger = AuthorizationUseLedger(Path(tmp) / "permit-uses.jsonl")
@@ -294,7 +373,7 @@ class OMSTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(AuthorizationError, "already been consumed"):
                 ledger.consume(
-                    auth, client_order_id="client-2", order_contract_sha256="d" * 64, now_utc_ns=999
+                    auth, client_order_id="client-2", order_contract_sha256="c" * 64, now_utc_ns=999
                 )
             with self.assertRaisesRegex(AuthorizationError, "expired"):
                 ledger.consume(
@@ -308,11 +387,73 @@ class OMSTests(unittest.TestCase):
                         20000,
                         "risk-service",
                         "b" * 64,
+                        order_contract_sha256="e" * 64,
+                        verification_capability=VERIFIED_AUTHORIZATION_CAPABILITY,
                     ),
                     client_order_id="client-3",
                     order_contract_sha256="e" * 64,
                     now_utc_ns=999,
                 )
+
+    def test_authorization_exact_retry_is_idempotent_and_bindings_are_unique(self):
+        from nirnay.research.quantlab.live_auth import VerifiedAuthorization
+
+        auth = VerifiedAuthorization(
+            "one-shot-retry",
+            "a" * 64,
+            "issuer",
+            ("risk", "ops"),
+            1000,
+            10000,
+            20000,
+            "risk-service",
+            "b" * 64,
+            order_contract_sha256="c" * 64,
+            verification_capability=VERIFIED_AUTHORIZATION_CAPABILITY,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "permit-uses.jsonl"
+            ledger = AuthorizationUseLedger(path)
+            first = ledger.consume(
+                auth, client_order_id="client-1", order_contract_sha256="c" * 64, now_utc_ns=999
+            )
+            # A transport retry may arrive at/after expiry; it is a read of the
+            # original consumption, not a new authorization use.
+            retry = AuthorizationUseLedger(path).consume(
+                auth, client_order_id="client-1", order_contract_sha256="c" * 64, now_utc_ns=1000
+            )
+            self.assertEqual(retry, first)
+            with self.assertRaisesRegex(AuthorizationError, "binding conflict"):
+                ledger.consume(
+                    auth,
+                    client_order_id="client-2",
+                    order_contract_sha256="c" * 64,
+                    now_utc_ns=999,
+                )
+            with self.assertRaisesRegex(
+                AuthorizationError, "does not cover this exact order contract"
+            ):
+                ledger.consume(
+                    auth,
+                    client_order_id="client-1",
+                    order_contract_sha256="d" * 64,
+                    now_utc_ns=999,
+                )
+            with self.assertRaisesRegex(AuthorizationError, "binding conflict"):
+                ledger.consume(
+                    replace(auth, permit_sha256="f" * 64),
+                    client_order_id="client-1",
+                    order_contract_sha256="c" * 64,
+                    now_utc_ns=999,
+                )
+            with self.assertRaisesRegex(AuthorizationError, "client_order_id uniqueness conflict"):
+                ledger.consume(
+                    replace(auth, permit_id="another-permit"),
+                    client_order_id="client-1",
+                    order_contract_sha256="c" * 64,
+                    now_utc_ns=999,
+                )
+            self.assertEqual(len(path.read_text(encoding="utf-8").splitlines()), 1)
 
     def test_event_sourced_order_state_partial_fills_and_replay(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -512,6 +653,73 @@ class OMSTests(unittest.TestCase):
             oms.mark_submitted("c1", "same-broker-id", now_ns=3)
             with self.assertRaises(IdempotencyConflict):
                 oms.mark_submitted("c2", "same-broker-id", now_ns=4)
+
+    def test_execution_ids_are_unique_per_broker_across_orders_and_restore(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "orders.jsonl"
+            oms = OrderManagementSystem(path, mode="paper")
+            for client_id in ("c1", "c2"):
+                oms.submit(self.intent(client_id), broker="upstox", now_ns=1)
+                oms.mark_submitted(client_id, f"broker-{client_id}", now_ns=2)
+
+            def update(event_id, execution_id, broker_id):
+                return {
+                    "event_id": event_id,
+                    "status": "partially_filled",
+                    "execution_id": execution_id,
+                    "last_fill_quantity": 1,
+                    "last_fill_price": "500",
+                    "sequence": 1,
+                    "broker_order_id": broker_id,
+                }
+
+            oms.apply_broker_update("c1", update("event-c1", "shared-exec", "broker-c1"), now_ns=3)
+            with self.assertRaisesRegex(IdempotencyConflict, "across orders"):
+                oms.apply_broker_update(
+                    "c2", update("event-c2", "shared-exec", "broker-c2"), now_ns=4
+                )
+            self.assertEqual(oms.orders["c2"].execution_ids, set())
+            oms.apply_broker_update("c2", update("event-c2", "unique-exec", "broker-c2"), now_ns=5)
+            restored = OrderManagementSystem(path, mode="paper")
+            self.assertEqual(restored.orders["c2"].execution_ids, {"unique-exec"})
+
+            # The namespace is per broker, not an unnecessary global restriction.
+            oms.submit(self.intent("c3"), broker="other", now_ns=6)
+            oms.mark_submitted("c3", "other-broker-order", now_ns=7)
+            oms.apply_broker_update(
+                "c3", update("event-c3", "shared-exec", "other-broker-order"), now_ns=8
+            )
+            self.assertEqual(oms.orders["c3"].execution_ids, {"shared-exec"})
+
+    def test_restore_rejects_cross_order_execution_id_reuse_in_journal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "orders.jsonl"
+            oms = OrderManagementSystem(path, mode="paper")
+            for client_id in ("c1", "c2"):
+                oms.submit(self.intent(client_id), broker="upstox", now_ns=1)
+                oms.mark_submitted(client_id, f"broker-{client_id}", now_ns=2)
+
+            def update(event_id, broker_id):
+                return {
+                    "event_id": event_id,
+                    "status": "partially_filled",
+                    "execution_id": "duplicate-on-restore",
+                    "last_fill_quantity": 1,
+                    "last_fill_price": "500",
+                    "sequence": 1,
+                    "broker_order_id": broker_id,
+                }
+
+            oms.apply_broker_update("c1", update("event-c1", "broker-c1"), now_ns=3)
+            # Simulate an old/corrupt writer that emitted a valid hash-chain event
+            # without the broker-wide uniqueness check.
+            oms.journal.append(
+                "broker_update",
+                {"client_order_id": "c2", **update("event-c2", "broker-c2")},
+                4,
+            )
+            with self.assertRaisesRegex(IdempotencyConflict, "across orders"):
+                OrderManagementSystem(path, mode="paper")
 
     def test_live_mode_never_routes_even_with_permit(self):
         from nirnay.research.quantlab.live_auth import VerifiedAuthorization
