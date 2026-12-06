@@ -345,3 +345,187 @@ def test_cancel_timeout_after_terminal_fill_preserves_known_terminal_order_state
     store.mark_unknown(command.outbox_id, now_ns=8, reason_code="late_cancel_timeout")
     assert store.outbox(command.outbox_id).state == "UNKNOWN"
     assert store.order("c-1").status == "FILLED"
+
+
+def test_late_submit_return_recovers_after_crash_and_lease_expiry_without_resubmit(tmp_path):
+    path = tmp_path / "oms.sqlite3"
+    store = DurableOMSStore(path)
+    order_intent = intent()
+    store.accept_intent(order_intent, broker="paper", now_ns=1)
+    claimed = store.claim_next(worker_id="worker-1", now_ns=2, lease_ns=10)
+    started = store.mark_dispatch_started(
+        claimed.outbox_id, worker_id="worker-1", now_ns=3, dispatch_lease_ns=10
+    )
+    broker = FakePaperBroker()
+    returned_id = broker.submit(order_intent, client_order_id="c-1")
+    assert returned_id == "broker-c-1"
+
+    # Simulate a crash after the broker returned but before its ID was committed.
+    restarted = DurableOMSStore(path)
+    assert restarted.claim_next(worker_id="worker-2", now_ns=14) is None
+    assert restarted.outbox(started.outbox_id).state == "UNKNOWN"
+    with pytest.raises(OutboxError, match="attempt identity"):
+        restarted.acknowledge_submission(
+            started.outbox_id,
+            returned_id,
+            now_ns=15,
+            attempt=started.attempts + 1,
+            worker_id="worker-1",
+        )
+    with pytest.raises(OutboxError, match="requires its attempt identity"):
+        restarted.acknowledge_submission(started.outbox_id, returned_id, now_ns=15)
+
+    recovered = restarted.acknowledge_submission(
+        started.outbox_id,
+        returned_id,
+        now_ns=16,
+        attempt=started.attempts,
+        worker_id="worker-1",
+    )
+    assert recovered.status == "WORKING"
+    assert recovered.broker_order_id == returned_id
+    assert restarted.outbox(started.outbox_id).state == "ACKNOWLEDGED"
+    event_count = restarted.verify_event_chain()["event_count"]
+    assert restarted.acknowledge_submission(
+        started.outbox_id,
+        returned_id,
+        now_ns=17,
+        attempt=started.attempts,
+        worker_id="worker-1",
+    ) == recovered
+    assert restarted.verify_event_chain()["event_count"] == event_count
+    with pytest.raises(IdempotencyConflict, match="changes the bound"):
+        restarted.acknowledge_submission(
+            started.outbox_id,
+            "different-broker-id",
+            now_ns=18,
+            attempt=started.attempts,
+        )
+    assert len(broker.submits) == 1
+    assert restarted.claim_next(worker_id="worker-2", now_ns=19) is None
+
+
+def test_unknown_submit_can_be_closed_by_authoritative_broker_query(tmp_path):
+    store = DurableOMSStore(tmp_path / "oms.sqlite3")
+    store.accept_intent(intent(), broker="paper", now_ns=1)
+    command = store.claim_next(worker_id="w", now_ns=2)
+    store.mark_dispatch_started(command.outbox_id, worker_id="w", now_ns=3)
+    store.mark_unknown(command.outbox_id, now_ns=4, reason_code="connection_lost")
+
+    recovered = store.reconcile_submission(
+        command.outbox_id, "broker-from-query", now_ns=5, evidence_id="query-event-1"
+    )
+    assert recovered.status == "WORKING"
+    assert recovered.broker_order_id == "broker-from-query"
+    assert store.outbox(command.outbox_id).state == "ACKNOWLEDGED"
+    event_count = store.verify_event_chain()["event_count"]
+    assert store.reconcile_submission(
+        command.outbox_id, "broker-from-query", now_ns=6, evidence_id="query-event-1"
+    ) == recovered
+    assert store.verify_event_chain()["event_count"] == event_count
+
+
+def test_unknown_cancel_reconciles_to_working_and_allows_new_cancel_attempt(tmp_path):
+    store = DurableOMSStore(tmp_path / "oms.sqlite3")
+    _working_order(store)
+    first = store.request_cancel("c-1", now_ns=5)
+    store.claim_next(worker_id="cancel-worker-1", now_ns=6)
+    first_started = store.mark_dispatch_started(
+        first.outbox_id, worker_id="cancel-worker-1", now_ns=6
+    )
+    store.mark_unknown(first.outbox_id, now_ns=7, reason_code="timeout")
+
+    working = store.apply_broker_event(
+        broker="paper",
+        client_order_id="c-1",
+        event_id="authoritative-working",
+        status="WORKING",
+        sequence=1,
+        fill_quantity=0,
+        fill_price=None,
+        execution_id=None,
+        broker_order_id="broker-c-1",
+        now_ns=8,
+    )
+    assert working.status == "WORKING"
+    store.reconcile_cancel(
+        first.outbox_id,
+        broker_status="WORKING",
+        broker_order_id="broker-c-1",
+        evidence_id="authoritative-working",
+        now_ns=9,
+    )
+    assert store.outbox(first.outbox_id).state == "REJECTED"
+
+    second = store.request_cancel("c-1", now_ns=10)
+    assert second.outbox_id == first.outbox_id and second.state == "PENDING"
+    store.claim_next(worker_id="cancel-worker-2", now_ns=11)
+    second_started = store.mark_dispatch_started(
+        second.outbox_id, worker_id="cancel-worker-2", now_ns=11
+    )
+    assert second_started.attempts == first_started.attempts + 1
+    with pytest.raises(OutboxError, match="attempt identity"):
+        store.acknowledge_cancel_request(
+            first.outbox_id,
+            now_ns=12,
+            attempt=first_started.attempts,
+            worker_id="cancel-worker-1",
+        )
+    assert store.outbox(first.outbox_id).state == "DISPATCHING"
+    store.acknowledge_cancel_request(
+        first.outbox_id,
+        now_ns=13,
+        attempt=second_started.attempts,
+        worker_id="cancel-worker-2",
+    )
+    assert store.outbox(first.outbox_id).state == "ACKNOWLEDGED"
+
+
+@pytest.mark.parametrize("terminal_status", ["CANCELLED", "EXPIRED"])
+def test_late_fill_on_same_terminal_update_is_monotonic_and_full_fill_wins(
+    tmp_path, terminal_status
+):
+    store = DurableOMSStore(tmp_path / "oms.sqlite3")
+    _working_order(store)
+    common = {
+        "broker": "paper",
+        "client_order_id": "c-1",
+        "broker_order_id": "broker-c-1",
+        "status": terminal_status,
+    }
+    terminal = store.apply_broker_event(
+        **common,
+        event_id=f"{terminal_status}-partial",
+        sequence=1,
+        fill_quantity=4,
+        fill_price="499",
+        execution_id=f"{terminal_status}-exec-1",
+        now_ns=5,
+    )
+    assert terminal.status == terminal_status
+    assert terminal.filled_quantity == 4
+
+    late_fill = {
+        **common,
+        "event_id": f"{terminal_status}-late-fill",
+        "sequence": 2,
+        "fill_quantity": 6,
+        "fill_price": "501",
+        "execution_id": f"{terminal_status}-exec-2",
+        "now_ns": 6,
+    }
+    filled = store.apply_broker_event(**late_fill)
+    assert filled.status == "FILLED"
+    assert filled.filled_quantity == 10
+    assert Decimal(filled.average_fill_price) == Decimal("500.2")
+    assert store.apply_broker_event(**late_fill) == filled
+    with pytest.raises(OutboxError, match="invalid broker order status transition"):
+        store.apply_broker_event(
+            **common,
+            event_id=f"{terminal_status}-too-late",
+            sequence=3,
+            fill_quantity=0,
+            fill_price=None,
+            execution_id=None,
+            now_ns=7,
+        )

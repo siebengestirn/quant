@@ -40,6 +40,7 @@ class OutboxCommand:
     attempts: int
     lease_owner: str | None
     lease_until_ns: int | None
+    dispatch_context: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +136,9 @@ class DurableOMSStore:
                     attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
                     lease_owner TEXT,
                     lease_until_ns INTEGER,
+                    dispatch_attempt INTEGER CHECK(dispatch_attempt > 0),
+                    dispatch_worker_id TEXT,
+                    dispatch_context_json TEXT,
                     created_at_ns INTEGER NOT NULL CHECK(created_at_ns > 0),
                     UNIQUE(client_order_id, command_type)
                 );
@@ -165,6 +169,15 @@ class DurableOMSStore:
                 db.execute(
                     "ALTER TABLE oms_orders ADD COLUMN last_update_sequence INTEGER NOT NULL DEFAULT 0"
                 )
+            outbox_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(oms_outbox)").fetchall()
+            }
+            if "dispatch_attempt" not in outbox_columns:
+                db.execute("ALTER TABLE oms_outbox ADD COLUMN dispatch_attempt INTEGER")
+            if "dispatch_worker_id" not in outbox_columns:
+                db.execute("ALTER TABLE oms_outbox ADD COLUMN dispatch_worker_id TEXT")
+            if "dispatch_context_json" not in outbox_columns:
+                db.execute("ALTER TABLE oms_outbox ADD COLUMN dispatch_context_json TEXT")
 
     @staticmethod
     def _intent_dict(intent: BrokerOrderIntent) -> dict[str, Any]:
@@ -407,7 +420,8 @@ class DurableOMSStore:
                         }
                         db.execute(
                             "UPDATE oms_outbox SET payload_json=?,state='PENDING',"
-                            "lease_owner=NULL,lease_until_ns=NULL,created_at_ns=? WHERE outbox_id=?",
+                            "lease_owner=NULL,lease_until_ns=NULL,dispatch_attempt=NULL,"
+                            "dispatch_worker_id=NULL,dispatch_context_json=NULL,created_at_ns=? WHERE outbox_id=?",
                             (
                                 json.dumps(payload, sort_keys=True, separators=(",", ":")),
                                 now_ns,
@@ -467,21 +481,40 @@ class DurableOMSStore:
                 db.rollback()
                 raise
 
-    def acknowledge_cancel_request(self, outbox_id: str, *, now_ns: int) -> None:
+    def acknowledge_cancel_request(
+        self,
+        outbox_id: str,
+        *,
+        now_ns: int,
+        attempt: int | None = None,
+        worker_id: str | None = None,
+    ) -> None:
         """Record broker acceptance of a cancel request, not terminal cancellation."""
+        if attempt is not None and (type(attempt) is not int or attempt <= 0):
+            raise ValueError("attempt must be a positive integer")
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
                 row = db.execute(
                     "SELECT * FROM oms_outbox WHERE outbox_id=?", (outbox_id,)
                 ).fetchone()
-                if not row or row["command_type"] != "CANCEL" or row["state"] != "DISPATCHING":
+                if not row or row["command_type"] != "CANCEL":
+                    raise OutboxError("only a cancel request can be acknowledged")
+                self._validate_dispatch_identity(row, attempt=attempt, worker_id=worker_id)
+                if row["state"] == "ACKNOWLEDGED":
+                    db.commit()
+                    return
+                if row["state"] != "DISPATCHING":
                     raise OutboxError("only a dispatching cancel request can be acknowledged")
                 self._event(
                     db,
                     "CANCEL_REQUEST_ACKNOWLEDGED",
                     row["client_order_id"],
-                    {"outbox_id": outbox_id},
+                    {
+                        "outbox_id": outbox_id,
+                        "attempt": row["dispatch_attempt"],
+                        "worker_id": row["dispatch_worker_id"],
+                    },
                     now_ns,
                 )
                 db.execute(
@@ -506,9 +539,17 @@ class DurableOMSStore:
         worker_id: str,
         now_ns: int,
         dispatch_lease_ns: int = 15_000_000_000,
+        dispatch_context: dict[str, Any] | None = None,
     ) -> OutboxCommand:
         if type(dispatch_lease_ns) is not int or dispatch_lease_ns <= 0:
             raise ValueError("dispatch_lease_ns must be positive")
+        context_json = None
+        if dispatch_context is not None:
+            if not isinstance(dispatch_context, dict):
+                raise ValueError("dispatch_context must be an object")
+            context_json = json.dumps(
+                dispatch_context, sort_keys=True, separators=(",", ":"), allow_nan=False
+            )
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
@@ -524,14 +565,25 @@ class DurableOMSStore:
                     raise OutboxError("outbox lease is absent, expired or owned by another worker")
                 new_until = now_ns + dispatch_lease_ns
                 db.execute(
-                    "UPDATE oms_outbox SET state='DISPATCHING',lease_until_ns=? WHERE outbox_id=?",
-                    (new_until, outbox_id),
+                    "UPDATE oms_outbox SET state='DISPATCHING',lease_until_ns=?,"
+                    "dispatch_attempt=?,dispatch_worker_id=?,dispatch_context_json=? WHERE outbox_id=?",
+                    (new_until, row["attempts"], worker_id, context_json, outbox_id),
                 )
                 self._event(
                     db,
                     "SUBMISSION_ATTEMPT_STARTED",
                     row["client_order_id"],
-                    {"outbox_id": outbox_id, "worker_id": worker_id},
+                    {
+                        "outbox_id": outbox_id,
+                        "worker_id": worker_id,
+                        "attempt": row["attempts"],
+                        "command_type": row["command_type"],
+                        "dispatch_context_sha256": (
+                            None
+                            if context_json is None
+                            else hashlib.sha256(context_json.encode("utf-8")).hexdigest()
+                        ),
+                    },
                     now_ns,
                 )
                 current = db.execute(
@@ -544,45 +596,234 @@ class DurableOMSStore:
                 raise
 
     def acknowledge_submission(
-        self, outbox_id: str, broker_order_id: str, *, now_ns: int
+        self,
+        outbox_id: str,
+        broker_order_id: str,
+        *,
+        now_ns: int,
+        attempt: int | None = None,
+        worker_id: str | None = None,
     ) -> DurableOrder:
-        if not broker_order_id:
+        """Bind a broker return without repeating submit, including after a crash.
+
+        A late acknowledgement for an UNKNOWN command must identify the dispatch
+        attempt that produced it. The attempt and worker are durably recorded at
+        dispatch start, so a stale worker cannot acknowledge a later attempt.
+        """
+        if not isinstance(broker_order_id, str) or not broker_order_id:
             raise ValueError("broker_order_id is required")
+        if attempt is not None and (type(attempt) is not int or attempt <= 0):
+            raise ValueError("attempt must be a positive integer")
+        if worker_id is not None and (not isinstance(worker_id, str) or not worker_id):
+            raise ValueError("worker_id must be a non-empty string")
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
                 row = db.execute(
                     "SELECT * FROM oms_outbox WHERE outbox_id=?", (outbox_id,)
                 ).fetchone()
-                if not row or row["command_type"] != "SUBMIT" or row["state"] != "DISPATCHING":
-                    raise OutboxError(
-                        "only a dispatching SUBMIT command can be acknowledged as a submission"
-                    )
-                self._event(
-                    db,
-                    "SUBMISSION_ACKNOWLEDGED",
-                    row["client_order_id"],
-                    {"outbox_id": outbox_id, "broker_order_id": broker_order_id},
-                    now_ns,
-                )
-                db.execute(
-                    "UPDATE oms_orders SET status='WORKING',broker_order_id=?,updated_at_ns=? WHERE client_order_id=?",
-                    (broker_order_id, now_ns, row["client_order_id"]),
-                )
-                db.execute(
-                    "UPDATE oms_outbox SET state='ACKNOWLEDGED',lease_owner=NULL,lease_until_ns=NULL WHERE outbox_id=?",
-                    (outbox_id,),
-                )
+                if not row or row["command_type"] != "SUBMIT":
+                    raise OutboxError("only a SUBMIT command can be acknowledged as a submission")
+                self._validate_dispatch_identity(row, attempt=attempt, worker_id=worker_id)
                 order = db.execute(
                     "SELECT * FROM oms_orders WHERE client_order_id=?", (row["client_order_id"],)
                 ).fetchone()
+                if row["state"] == "ACKNOWLEDGED":
+                    if order["broker_order_id"] != broker_order_id:
+                        raise IdempotencyConflict(
+                            "submission acknowledgement changes the bound broker order id"
+                        )
+                    db.commit()
+                    return self._row_order(order)
+                if row["state"] == "UNKNOWN" and attempt is None:
+                    raise OutboxError("late submission acknowledgement requires its attempt identity")
+                if row["state"] not in {"DISPATCHING", "UNKNOWN"}:
+                    raise OutboxError(
+                        "only a dispatching or unknown SUBMIT command can be acknowledged"
+                    )
+                result = self._commit_submission_binding(
+                    db,
+                    row,
+                    order,
+                    broker_order_id,
+                    now_ns=now_ns,
+                    event_type="SUBMISSION_ACKNOWLEDGED",
+                )
                 db.commit()
-                return self._row_order(order)
+                return result
             except sqlite3.IntegrityError as exc:
                 db.rollback()
                 raise IdempotencyConflict(
                     "broker order id is already bound to another local order"
                 ) from exc
+            except Exception:
+                db.rollback()
+                raise
+
+    def reconcile_submission(
+        self,
+        outbox_id: str,
+        broker_order_id: str,
+        *,
+        now_ns: int,
+        evidence_id: str | None = None,
+    ) -> DurableOrder:
+        """Close an UNKNOWN submit from an authoritative broker query, never a retry."""
+        if not isinstance(broker_order_id, str) or not broker_order_id:
+            raise ValueError("broker_order_id is required")
+        if evidence_id is not None and (not isinstance(evidence_id, str) or not evidence_id):
+            raise ValueError("evidence_id must be a non-empty string when supplied")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute(
+                    "SELECT * FROM oms_outbox WHERE outbox_id=?", (outbox_id,)
+                ).fetchone()
+                if not row or row["command_type"] != "SUBMIT" or row["state"] not in {
+                    "UNKNOWN",
+                    "ACKNOWLEDGED",
+                }:
+                    raise OutboxError("only an UNKNOWN SUBMIT command can be reconciled")
+                order = db.execute(
+                    "SELECT * FROM oms_orders WHERE client_order_id=?", (row["client_order_id"],)
+                ).fetchone()
+                if row["state"] == "ACKNOWLEDGED":
+                    if order["broker_order_id"] != broker_order_id:
+                        raise IdempotencyConflict(
+                            "submission reconciliation changes the bound broker order id"
+                        )
+                    db.commit()
+                    return self._row_order(order)
+                result = self._commit_submission_binding(
+                    db,
+                    row,
+                    order,
+                    broker_order_id,
+                    now_ns=now_ns,
+                    event_type="SUBMISSION_RECONCILED",
+                    evidence_id=evidence_id,
+                )
+                db.commit()
+                return result
+            except sqlite3.IntegrityError as exc:
+                db.rollback()
+                raise IdempotencyConflict(
+                    "broker order id is already bound to another local order"
+                ) from exc
+            except Exception:
+                db.rollback()
+                raise
+
+    @staticmethod
+    def _validate_dispatch_identity(
+        row: sqlite3.Row, *, attempt: int | None, worker_id: str | None
+    ) -> None:
+        if attempt is not None and row["dispatch_attempt"] != attempt:
+            raise OutboxError("command attempt identity does not match the dispatch record")
+        if worker_id is not None and row["dispatch_worker_id"] != worker_id:
+            raise OutboxError("command worker identity does not match the dispatch record")
+
+    def _commit_submission_binding(
+        self,
+        db: sqlite3.Connection,
+        row: sqlite3.Row,
+        order: sqlite3.Row,
+        broker_order_id: str,
+        *,
+        now_ns: int,
+        event_type: str,
+        evidence_id: str | None = None,
+    ) -> DurableOrder:
+        if order["broker_order_id"] not in {None, broker_order_id}:
+            raise IdempotencyConflict("local order is already bound to another broker order id")
+        status = order["status"]
+        if order["filled_quantity"] >= order["quantity"]:
+            status = "FILLED"
+        elif status in {"PENDING_NEW", "UNKNOWN"}:
+            status = "WORKING"
+        payload = {
+            "outbox_id": row["outbox_id"],
+            "broker_order_id": broker_order_id,
+            "attempt": row["dispatch_attempt"],
+            "worker_id": row["dispatch_worker_id"],
+            "evidence_id": evidence_id,
+        }
+        self._event(db, event_type, row["client_order_id"], payload, now_ns)
+        db.execute(
+            "UPDATE oms_orders SET status=?,broker_order_id=?,updated_at_ns=? WHERE client_order_id=?",
+            (status, broker_order_id, now_ns, row["client_order_id"]),
+        )
+        db.execute(
+            "UPDATE oms_outbox SET state='ACKNOWLEDGED',lease_owner=NULL,lease_until_ns=NULL WHERE outbox_id=?",
+            (row["outbox_id"],),
+        )
+        result = db.execute(
+            "SELECT * FROM oms_orders WHERE client_order_id=?", (row["client_order_id"],)
+        ).fetchone()
+        return self._row_order(result)
+
+    def reconcile_cancel(
+        self,
+        outbox_id: str,
+        *,
+        broker_status: str,
+        now_ns: int,
+        broker_order_id: str | None = None,
+        evidence_id: str | None = None,
+    ) -> DurableOrder:
+        """Close an UNKNOWN cancel after an authoritative order update.
+
+        The broker event must be applied first. WORKING/PARTIALLY_FILLED evidence
+        resolves the old command as ineffective and makes it eligible for a new,
+        explicit cancel request; terminal evidence closes it without a retry.
+        """
+        retryable = {"WORKING", "PARTIALLY_FILLED"}
+        closed = {"CANCEL_PENDING", "FILLED", "CANCELLED", "EXPIRED"}
+        if broker_status not in retryable | closed:
+            raise ValueError("broker_status must be an authoritative non-unknown order state")
+        if broker_order_id is not None and (
+            not isinstance(broker_order_id, str) or not broker_order_id
+        ):
+            raise ValueError("broker_order_id must be a non-empty string when supplied")
+        if evidence_id is not None and (not isinstance(evidence_id, str) or not evidence_id):
+            raise ValueError("evidence_id must be a non-empty string when supplied")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute(
+                    "SELECT * FROM oms_outbox WHERE outbox_id=?", (outbox_id,)
+                ).fetchone()
+                if not row or row["command_type"] != "CANCEL" or row["state"] != "UNKNOWN":
+                    raise OutboxError("only an UNKNOWN CANCEL command can be reconciled")
+                order = db.execute(
+                    "SELECT * FROM oms_orders WHERE client_order_id=?", (row["client_order_id"],)
+                ).fetchone()
+                if order["status"] != broker_status:
+                    raise OutboxError(
+                        "authoritative broker order update must be applied before cancel reconciliation"
+                    )
+                if broker_order_id is not None and order["broker_order_id"] != broker_order_id:
+                    raise OutboxError("cancel reconciliation broker order identity mismatch")
+                resolution = "REJECTED" if broker_status in retryable else "ACKNOWLEDGED"
+                self._event(
+                    db,
+                    "CANCEL_OUTCOME_RECONCILED",
+                    row["client_order_id"],
+                    {
+                        "outbox_id": outbox_id,
+                        "broker_status": broker_status,
+                        "broker_order_id": order["broker_order_id"],
+                        "evidence_id": evidence_id,
+                        "resolution": resolution,
+                    },
+                    now_ns,
+                )
+                db.execute(
+                    "UPDATE oms_outbox SET state=?,lease_owner=NULL,lease_until_ns=NULL WHERE outbox_id=?",
+                    (resolution, outbox_id),
+                )
+                db.commit()
+                return self._row_order(order)
             except Exception:
                 db.rollback()
                 raise
@@ -703,7 +944,16 @@ class DurableOMSStore:
         execution_id: str | None,
         broker_order_id: str,
         now_ns: int,
+        execution_ids: tuple[str, ...] | None = None,
     ) -> DurableOrder:
+        if execution_ids is None:
+            execution_ids = () if execution_id is None else (execution_id,)
+        elif execution_id is not None and execution_ids != (execution_id,):
+            raise ValueError("legacy execution_id and execution_ids disagree")
+        if any(not isinstance(item, str) or not item for item in execution_ids):
+            raise ValueError("execution identifiers must be non-empty strings")
+        if len(execution_ids) != len(set(execution_ids)):
+            raise ValueError("execution identifiers must be unique within an event")
         if not all(
             isinstance(x, str) and x
             for x in (broker, client_order_id, event_id, status, broker_order_id)
@@ -716,14 +966,10 @@ class DurableOMSStore:
             or fill_quantity < 0
         ):
             raise ValueError("broker event sequence/fill quantity is invalid")
-        if fill_quantity and (not execution_id or fill_price is None):
-            raise ValueError("fill event requires execution id and price")
-        if not fill_quantity and (execution_id is not None or fill_price is not None):
+        if fill_quantity and (not execution_ids or fill_price is None):
+            raise ValueError("fill event requires execution ids and price")
+        if not fill_quantity and (execution_ids or fill_price is not None):
             raise ValueError("zero-fill event must not carry execution data")
-        if status == "PARTIALLY_FILLED" and fill_quantity == 0:
-            # Cumulative partial status may legitimately repeat with zero delta,
-            # but a no-change update is represented as WORKING by this contract.
-            raise ValueError("PARTIALLY_FILLED broker event must carry a positive fill delta")
         payload = {
             "broker": broker,
             "client_order_id": client_order_id,
@@ -735,6 +981,8 @@ class DurableOMSStore:
             "execution_id": execution_id,
             "broker_order_id": broker_order_id,
         }
+        if execution_id is None and execution_ids:
+            payload["execution_ids"] = list(execution_ids)
         digest = hashlib.sha256(canonical_bytes(payload)).hexdigest()
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -795,6 +1043,7 @@ class DurableOMSStore:
                         "PARTIALLY_FILLED",
                         "FILLED",
                         "CANCELLED",
+                        "EXPIRED",
                         "UNKNOWN",
                     },
                     "UNKNOWN": {
@@ -843,6 +1092,17 @@ class DurableOMSStore:
                     "UNKNOWN",
                 }:
                     raise OutboxError("unsupported broker order status")
+                # Execution evidence dominates a cancel/expiry race. A broker may
+                # report a late fill alongside the same terminal CANCELLED/EXPIRED
+                # state; once cumulative executions reach the full quantity, the
+                # local order is irrevocably FILLED, never a contradictory terminal
+                # state with no remainder. The same rule covers an UNKNOWN cancel.
+                if filled == row["quantity"] and status in {
+                    "CANCELLED",
+                    "EXPIRED",
+                    "UNKNOWN",
+                }:
+                    status = "FILLED"
                 if status == "FILLED" and filled != row["quantity"]:
                     raise OutboxError("FILLED requires cumulative fill equal to order quantity")
                 if status == "PARTIALLY_FILLED" and not (0 < filled < row["quantity"]):
@@ -857,11 +1117,13 @@ class DurableOMSStore:
                     raise OutboxError("REJECTED cannot contain executed quantity")
                 if status == "CANCELLED" and filled > row["quantity"]:
                     raise OutboxError("CANCELLED cannot contain overfilled quantity")
-                if execution_id:
+                if filled == row["quantity"] and status != "FILLED":
+                    raise OutboxError("a fully executed order must be projected as FILLED")
+                for execution_identifier in execution_ids:
                     try:
                         db.execute(
                             "INSERT INTO oms_execution_ids(broker,execution_id,client_order_id,created_at_ns) VALUES(?,?,?,?)",
-                            (broker, execution_id, client_order_id, now_ns),
+                            (broker, execution_identifier, client_order_id, now_ns),
                         )
                     except sqlite3.IntegrityError as exc:
                         raise IdempotencyConflict("execution_id was reused") from exc
@@ -893,6 +1155,18 @@ class DurableOMSStore:
     def outbox(self, outbox_id: str) -> OutboxCommand | None:
         with self._db() as db:
             row = db.execute("SELECT * FROM oms_outbox WHERE outbox_id=?", (outbox_id,)).fetchone()
+            return None if row is None else self._row_outbox(row)
+
+    def command_for_order(
+        self, client_order_id: str, command_type: str
+    ) -> OutboxCommand | None:
+        if command_type not in {"SUBMIT", "CANCEL"}:
+            raise ValueError("unsupported outbox command type")
+        with self._db() as db:
+            row = db.execute(
+                "SELECT * FROM oms_outbox WHERE client_order_id=? AND command_type=?",
+                (client_order_id, command_type),
+            ).fetchone()
             return None if row is None else self._row_outbox(row)
 
     def verify_event_chain(self) -> dict[str, Any]:
@@ -947,14 +1221,30 @@ class DurableOMSStore:
             row["attempts"],
             row["lease_owner"],
             row["lease_until_ns"],
+            (
+                None
+                if row["dispatch_context_json"] is None
+                else strict_json_loads(row["dispatch_context_json"])
+            ),
         )
 
 
 class OutboxBroker(Protocol):
+    """Broker boundary, including read-only evidence needed for recovery."""
+
     broker_id: str
 
     def submit(self, intent: BrokerOrderIntent, *, client_order_id: str) -> str: ...
     def cancel(self, broker_order_id: str, *, client_order_id: str) -> None: ...
+    def query_submission(self, *, client_order_id: str) -> dict[str, Any] | None:
+        """Find an accepted submission by its unique client-supplied identity."""
+        ...
+
+    def query_order(
+        self, broker_order_id: str, *, client_order_id: str
+    ) -> dict[str, Any] | None:
+        """Return authoritative current order evidence for cancel reconciliation."""
+        ...
 
 
 class PaperOutboxDispatcher:
@@ -978,7 +1268,9 @@ class PaperOutboxDispatcher:
                 command.outbox_id, now_ns=now_ns, broker_reason_code="adapter_mismatch"
             )
             raise OutboxError("outbox command does not match the configured broker adapter")
-        self.store.mark_dispatch_started(command.outbox_id, worker_id=worker_id, now_ns=now_ns)
+        started = self.store.mark_dispatch_started(
+            command.outbox_id, worker_id=worker_id, now_ns=now_ns
+        )
         if command.command_type == "CANCEL":
             broker_order_id = command.payload.get("broker_order_id")
             client_order_id = command.client_order_id
@@ -996,7 +1288,12 @@ class PaperOutboxDispatcher:
                     command.outbox_id, now_ns=now_ns + 1, reason_code=type(exc).__name__
                 )
             else:
-                self.store.acknowledge_cancel_request(command.outbox_id, now_ns=now_ns + 1)
+                self.store.acknowledge_cancel_request(
+                    command.outbox_id,
+                    now_ns=now_ns + 1,
+                    attempt=started.attempts,
+                    worker_id=worker_id,
+                )
             return self.store.order(client_order_id)
         if command.command_type != "SUBMIT":
             self.store.record_definitive_rejection(
@@ -1019,5 +1316,9 @@ class PaperOutboxDispatcher:
             )
             return self.store.order(intent.client_order_id)
         return self.store.acknowledge_submission(
-            command.outbox_id, broker_order_id, now_ns=now_ns + 1
+            command.outbox_id,
+            broker_order_id,
+            now_ns=now_ns + 1,
+            attempt=started.attempts,
+            worker_id=worker_id,
         )
