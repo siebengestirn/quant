@@ -92,6 +92,7 @@ endif()
 
 add_library(quant_core
   src/market_data.cpp
+  src/instrument_identity.cpp
   src/engine.cpp
   src/dataset.cpp
   src/zerodha.cpp
@@ -152,6 +153,11 @@ add_test(NAME quant_research_intent_contract
   COMMAND quant_contract validate-intent
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/research-intent-valid.json)
 set_tests_properties(quant_research_intent_contract PROPERTIES
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_identity_cli_rejects_missing_fields
+  COMMAND quant_contract identity derive CASH_EQUITY NSE NSE_EQ)
+set_tests_properties(quant_identity_cli_rejects_missing_fields PROPERTIES
+  WILL_FAIL TRUE
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 option(QUANT_SANITIZERS "Build with ASan/UBSan" OFF)

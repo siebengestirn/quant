@@ -224,14 +224,18 @@ class NetworkFakeTransport(FakeTransport):
     requires_network = True
 
 
-def _resolver(symbol: str, kind: str) -> str | None:
+def _resolver(
+    symbol: str, kind: str, market_date: str, known_at_utc_ns: int
+) -> str | None:
     """Resolve a canonical instrument id without any external lookup."""
+    assert market_date
+    assert known_at_utc_ns > 0
     return f"ID::{kind}::{symbol}"
 
 
 def _canonical(symbol: str, kind: str = fyers_socket.KIND_SYMBOL) -> str:
     """Return the canonical id the test resolver assigns to an instrument."""
-    result = _resolver(symbol, kind)
+    result = _resolver(symbol, kind, "2023-11-14", 1)
     assert result is not None
     return result
 
@@ -1121,6 +1125,69 @@ def test_full_backfill_preserves_every_record():
         and event.completeness == fyers_socket.COMPLETE
         for event in emitted
     )
+
+
+@pytest.mark.parametrize(
+    "historical_identity",
+    [None, "ID::symbol::NSE:OTHER-EQ"],
+    ids=["unresolved", "mismatched"],
+)
+def test_backfill_identity_uses_each_records_historical_cutoff(
+    historical_identity: str | None,
+):
+    """REGRESSION: a current alias cannot validate historical backfill."""
+    clock = FakeClock()
+    transport = FakeTransport()
+    cutoff_ns = 0
+
+    def time_varying_resolver(
+        symbol: str, kind: str, market_date: str, known_at_utc_ns: int
+    ) -> str | None:
+        assert market_date
+        if known_at_utc_ns >= cutoff_ns:
+            return _resolver(symbol, kind, market_date, known_at_utc_ns)
+        return historical_identity
+
+    adapter = _connected(
+        transport,
+        fyers_socket.AdapterOptions(
+            clock=clock, resolver=time_varying_resolver
+        ),
+    )
+    adapter.subscribe(SYMBOL)
+    gap = _reconnect_with_gap(adapter, transport, clock)
+    records = _backfill_records(
+        _canonical(SYMBOL), gap.started_wall_clock_ns, gap.ended_wall_clock_ns
+    )
+
+    # The alias resolves at the recovery clock, but every record was received
+    # before that knowledge cutoff and must use its own historical resolution.
+    clock.advance(2)
+    cutoff_ns = clock.wall_clock_ns()
+    assert all(record.receive_timestamp < cutoff_ns for record in records)
+
+    emitted = adapter.recover_event_history(records, authoritative=True)
+    closed = adapter.status()["gaps"][0]
+
+    assert closed.classification == fyers_socket.UNRECOVERABLE
+    assert closed.classification != fyers_socket.HISTORY_RECOVERED
+    assert closed.covered_symbols == ()
+    assert closed.missing_symbols == (SYMBOL,)
+    assert closed.backfill_records == ()
+    expected_reason = (
+        "unresolved" if historical_identity is None else "mismatches"
+    )
+    assert len(closed.validation_reasons) == len(records)
+    assert all(
+        expected_reason in reason
+        and "event date and receive knowledge time" in reason
+        for reason in closed.validation_reasons
+    )
+    assert len(emitted) == 1
+    assert emitted[0].event_type == fyers_socket.EVENT_GAP_MARKER
+    assert emitted[0].completeness == fyers_socket.INCOMPLETE
+    assert emitted[0].canonical_instrument_id == _canonical(SYMBOL)
+    assert emitted[0].gap is closed
 
 
 def test_missing_middle_interval_is_history_incomplete():

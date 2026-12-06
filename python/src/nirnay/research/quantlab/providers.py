@@ -10,10 +10,18 @@ inferred from a quote.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
 from .market import BookLevel, MarketEvent, _decimal, _integer, raw_hash
+
+
+def _resolve_proof(resolver, identifier: str, received_utc_ns: int):
+    if resolver is None:
+        return None
+    market_date = datetime.fromtimestamp(received_utc_ns / 1_000_000_000, UTC).date().isoformat()
+    return resolver(identifier, market_date, received_utc_ns)
 
 
 def _epoch_ns(value: Any, *, unit: str, field: str) -> int | None:
@@ -74,10 +82,14 @@ class UpstoxV3Normalizer:
     """Normalise decoded Market Data Feed V3 payloads plus capture metadata."""
 
     def __init__(
-        self, instrument_map: dict[str, str] | None = None, venue_map: dict[str, str] | None = None
+        self,
+        instrument_map: dict[str, str] | None = None,
+        venue_map: dict[str, str] | None = None,
+        identity_resolver=None,
     ) -> None:
         self.instrument_map = instrument_map or {}
         self.venue_map = venue_map or {}
+        self.identity_resolver = identity_resolver
         self._last_trade: dict[str, tuple[int | None, Decimal | None, int | None, int | None]] = {}
 
     def normalize(
@@ -173,15 +185,22 @@ class UpstoxV3Normalizer:
                 else ("depth" if depth else "quote")
             )
             digest = raw_hash({"key": provider_key, "wrapped": wrapped})
+            proof = _resolve_proof(self.identity_resolver, provider_key, received_utc_ns)
+            if proof is None:
+                flags.append("identity_unresolved")
             venue = (
-                self.venue_map.get(provider_key) or provider_key.split("|", 1)[0].split("_", 1)[0]
+                proof.exchange
+                if proof is not None
+                else self.venue_map.get(provider_key)
+                or provider_key.split("|", 1)[0].split("_", 1)[0]
             )
+            instrument_id = proof.canonical_instrument_id if proof is not None else None
             quote = MarketEvent(
                 schema_version=1,
                 event_id=f"upstox:{local_sequence if local_sequence is not None else received_utc_ns}:{provider_key}:{digest[:16]}:book",
                 provider="upstox",
                 provider_instrument_id=provider_key,
-                instrument_id=self.instrument_map.get(provider_key),
+                instrument_id=instrument_id,
                 venue=venue,
                 event_kind=event_kind,
                 received_utc_ns=received_utc_ns,
@@ -211,7 +230,7 @@ class UpstoxV3Normalizer:
                         event_id=f"upstox:{local_sequence if local_sequence is not None else received_utc_ns}:{provider_key}:{digest[:16]}:trade",
                         provider="upstox",
                         provider_instrument_id=provider_key,
-                        instrument_id=self.instrument_map.get(provider_key),
+                        instrument_id=instrument_id,
                         venue=venue,
                         event_kind="last_trade_observation",
                         received_utc_ns=received_utc_ns,
@@ -250,8 +269,9 @@ class UpstoxV3Normalizer:
 class FyersV3Normalizer:
     """Normalise FYERS SDK-decoded SymbolUpdate/DepthUpdate callbacks."""
 
-    def __init__(self, instrument_map: dict[str, str] | None = None) -> None:
+    def __init__(self, instrument_map: dict[str, str] | None = None, identity_resolver=None) -> None:
         self.instrument_map = instrument_map or {}
+        self.identity_resolver = identity_resolver
         self._last_trade: dict[str, tuple[int | None, Decimal | None, int | None, int | None]] = {}
 
     def normalize_observations(
@@ -334,13 +354,17 @@ class FyersV3Normalizer:
         if bids and asks and bids[0].price > asks[0].price:
             flags.append("crossed_book")
         digest = raw_hash(message)
-        venue = symbol.split(":", 1)[0] if ":" in symbol else None
+        proof = _resolve_proof(self.identity_resolver, symbol, received_utc_ns)
+        if proof is None:
+            flags.append("identity_unresolved")
+        venue = proof.exchange if proof is not None else symbol.split(":", 1)[0] if ":" in symbol else None
+        instrument_id = proof.canonical_instrument_id if proof is not None else None
         quote = MarketEvent(
             schema_version=1,
             event_id=f"fyers:{local_sequence if local_sequence is not None else received_utc_ns}:{symbol}:{digest[:16]}:book",
             provider="fyers",
             provider_instrument_id=symbol,
-            instrument_id=self.instrument_map.get(symbol),
+            instrument_id=instrument_id,
             venue=venue,
             event_kind=event_kind,
             received_utc_ns=received_utc_ns,
@@ -368,7 +392,7 @@ class FyersV3Normalizer:
                     event_id=f"fyers:{local_sequence if local_sequence is not None else received_utc_ns}:{symbol}:{digest[:16]}:trade",
                     provider="fyers",
                     provider_instrument_id=symbol,
-                    instrument_id=self.instrument_map.get(symbol),
+                    instrument_id=instrument_id,
                     venue=venue,
                     event_kind="last_trade_observation",
                     received_utc_ns=received_utc_ns,

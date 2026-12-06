@@ -59,6 +59,13 @@
     {
       "class": "policy",
       "owner": "maintainer",
+      "path": "contracts/dataset-identity-v1.schema.json",
+      "purpose": "Machine-readable project record at contracts/dataset-identity-v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
       "path": "contracts/executable-inventory-2026-11-29.json",
       "purpose": "Machine-readable project record at contracts/executable-inventory-2026-11-29.json",
       "retention": "current"
@@ -82,6 +89,41 @@
       "owner": "QA",
       "path": "contracts/fixtures/accept-escaped-unicode-canonical.json",
       "purpose": "Machine-readable project record at contracts/fixtures/accept-escaped-unicode-canonical.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/instrument-canonical-json.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/instrument-canonical-json.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/instrument-identity-invalid.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/instrument-identity-invalid.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/instrument-identity-valid.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/instrument-identity-valid.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/instrument-registry-invalid.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/instrument-registry-invalid.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/instrument-registry-revision.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/instrument-registry-revision.json",
       "retention": "current"
     },
     {
@@ -334,6 +376,27 @@
       "owner": "maintainer",
       "path": "contracts/india-reference-migration-v1.json",
       "purpose": "Machine-readable project record at contracts/india-reference-migration-v1.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/instrument-capability-v1.json",
+      "purpose": "Machine-readable project record at contracts/instrument-capability-v1.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/instrument-identity-v1.schema.json",
+      "purpose": "Machine-readable project record at contracts/instrument-identity-v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/instrument-registry-v2.schema.json",
+      "purpose": "Machine-readable project record at contracts/instrument-registry-v2.schema.json",
       "retention": "current"
     },
     {
@@ -628,6 +691,27 @@
       "owner": "maintainer",
       "path": "python/src/nirnay/research/quantlab/schemas/research-intent-v1.schema.json",
       "purpose": "Machine-readable project record at python/src/nirnay/research/quantlab/schemas/research-intent-v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/instrument/dataset-identity-v1.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/instrument/dataset-identity-v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/instrument/identity-v1.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/instrument/identity-v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/instrument/registry-v2.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/instrument/registry-v2.schema.json",
       "retention": "current"
     },
     {

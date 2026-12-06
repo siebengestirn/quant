@@ -1,5 +1,7 @@
 #include "quant.hpp"
 
+#include "quant/instrument_identity.hpp"
+
 #include <zlib.h>
 
 #include <chrono>
@@ -44,6 +46,79 @@ void Near(double actual,
 std::string TempPath(const std::string& name) {
   return (std::filesystem::temp_directory_path() / ("quant_test_" + name))
       .string();
+}
+
+Json ReadIdentityFixtureFile(const std::string& name) {
+  std::ifstream input("contracts/fixtures/" + name);
+  if (!input.is_open())
+    throw std::runtime_error("cannot open identity fixture: " + name);
+  const std::string text((std::istreambuf_iterator<char>(input)),
+                         std::istreambuf_iterator<char>());
+  Json value;
+  std::string error;
+  if (!Json::Parse(text, &value, &error))
+    throw std::runtime_error("invalid identity fixture: " + error);
+  return value;
+}
+
+RegistryRecord ParseRegistryRecord(const Json& value) {
+  RegistryRecord record;
+  record.record_kind = value.Find("record_kind")->as_string();
+  record.record_id = value.Find("record_id")->as_string();
+  record.family_id = value.Find("family_id")->as_string();
+  record.payload = value.Find("payload")->object();
+  record.payload_digest = value.Find("payload_digest")->as_string();
+  record.valid_from = value.Find("valid_from")->is_null()
+                          ? ""
+                          : value.Find("valid_from")->as_string();
+  record.valid_to = value.Find("valid_to")->is_null()
+                        ? ""
+                        : value.Find("valid_to")->as_string();
+  record.observed_at_utc_ns = value.Find("observed_at_utc_ns")->as_int();
+  record.ingested_at_utc_ns = value.Find("ingested_at_utc_ns")->as_int();
+  record.source_digest = value.Find("source_digest")->as_string();
+  record.supersedes = value.Find("supersedes")->is_null()
+                          ? ""
+                          : value.Find("supersedes")->as_string();
+  record.tombstone = value.Find("tombstone")->as_bool();
+  record.registry_version = value.Find("registry_version")->as_string();
+  return record;
+}
+
+RegistryRevision ParseRegistryRevisionDocument(const Json& value) {
+  RegistryRevision revision;
+  for (const Json& row : value.Find("records")->array())
+    revision.records.push_back(ParseRegistryRecord(row));
+  revision.identity_contract_digest =
+      value.Find("identity_contract_digest")->as_string();
+  revision.registry_revision_digest =
+      value.Find("registry_revision_digest")->as_string();
+  revision.resolver_algorithm_version =
+      value.Find("resolver_algorithm_version")->as_string();
+  revision.registry_version = value.Find("registry_version")->as_string();
+  return revision;
+}
+
+std::string HexString(const std::string& input) {
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string out;
+  for (const unsigned char c : input) {
+    out.push_back(kHex[(c >> 4) & 0xf]);
+    out.push_back(kHex[c & 0xf]);
+  }
+  return out;
+}
+
+void SetJsonMember(Json* target, const std::string& name, Json value) {
+  Json::Object object = target->object();
+  object[name] = std::move(value);
+  *target = Json::ObjectValue(std::move(object));
+}
+
+void EraseJsonMember(Json* target, const std::string& name) {
+  Json::Object object = target->object();
+  object.erase(name);
+  *target = Json::ObjectValue(std::move(object));
 }
 
 std::vector<Candle> SyntheticCandles(int count,
@@ -4014,16 +4089,21 @@ void TestFullUniverseHistory() {
   for (const Instrument& instrument : targets) {
     const auto identity = contract.instrument_ids.find(instrument.symbol);
     const auto key = contract.storage_keys.find(instrument.symbol);
-    keys_ok = keys_ok && identity != contract.instrument_ids.end() &&
-              key != contract.storage_keys.end() &&
-              key->second == DatasetStorageKey(identity->second);
+    if (identity->second.empty()) {
+      keys_ok =
+          keys_ok && key == contract.storage_keys.end() &&
+          contract.identity_fallback_reasons.count(instrument.symbol) == 1;
+    } else {
+      keys_ok = keys_ok && key != contract.storage_keys.end() &&
+                key->second == DatasetStorageKey(identity->second);
+    }
   }
   Check(keys_ok, "every target has a storage key derived from its identity");
   Check(CanonicalInstrumentId("NSE", "NSE_EQ", "INE002A01018", "EQ") ==
             kFixtureCanonicalId,
         "canonical id matches the verified cross-language fixture");
 
-  std::vector<Instrument> identified = targets;
+  std::vector<Instrument> identified{targets.front()};
   identified[0].canonical_instrument_id = "NSE-CASH-TESTCANONICAL";
   identified[0].isin = "INE00999999";
   DatasetExpectations canonical_contract =
@@ -4039,9 +4119,17 @@ void TestFullUniverseHistory() {
       canonical_contract.identity_fallback_reasons.find(identified[0].symbol) ==
           canonical_contract.identity_fallback_reasons.end(),
       "canonical identity needs no fallback reason");
-  Check(canonical_contract.identity_fallback_reasons.find(targets[1].symbol) !=
-            canonical_contract.identity_fallback_reasons.end(),
-        "ISIN fallback carries an explicit reason");
+  Check(contract.identity_fallback_reasons.find(targets[1].symbol) !=
+            contract.identity_fallback_reasons.end(),
+        "missing canonical identity has an explicit rejection reason");
+  Check(contract.storage_keys.find(targets[1].symbol) ==
+            contract.storage_keys.end(),
+        "missing canonical identity is not replaced by ISIN");
+  Check(contract.identity_fallback_reasons.at("NIFTY 50") ==
+            "index publication proof unavailable; dataset not keyable",
+        "index publication lacks an admissible dataset identity");
+  Check(contract.storage_keys.find("NIFTY 50") == contract.storage_keys.end(),
+        "index alias is not used as a dataset storage key");
   std::string contract_error;
   Check(
       WriteDatasetContract(
@@ -4186,22 +4274,35 @@ void TestFullUniverseHistory() {
             ProvisionalPermanentId(signal_instrument.symbol,
                                    signal_instrument.provider_key),
         "signal and quote identity use the compatibility alias helper");
-  const std::vector<Instrument> master{signal_instrument};
-  const Instrument* resolved =
-      ResolveQuoteInstrument(master, "", "NSE_EQ|INE002A01018");
-  Check(resolved != nullptr &&
-            resolved->canonical_instrument_id == kFixtureCanonicalId,
+  const RegistryRevision revision = ParseRegistryRevisionDocument(
+      *ReadIdentityFixtureFile("instrument-registry-revision.json")
+           .Find("revision"));
+  ResolutionProof resolved;
+  std::string resolution_error;
+  Check(ResolveQuoteInstrument(revision,
+                               "upstox",
+                               "TEST_KEY",
+                               "2026-06-01",
+                               1700000002000000000,
+                               &resolved,
+                               &resolution_error) &&
+            resolved.canonical_instrument_id == kFixtureCanonicalId,
         "provider key resolves to its instrument master record");
   const Quote attributed = NormalizeUpstoxQuote(
-      Json::ObjectValue(item), "TEST", "NSE_EQ|INE002A01018", resolved);
+      Json::ObjectValue(item), "TEST", "NSE_EQ|INE002A01018", &resolved);
   Check(attributed.canonical_instrument_id == kFixtureCanonicalId,
-        "quote copies the canonical ID from the matched instrument");
-  Instrument unidentified = signal_instrument;
-  unidentified.canonical_instrument_id.clear();
-  const Quote unknown = NormalizeUpstoxQuote(
-      Json::ObjectValue(item), "TEST", "NSE_EQ|INE002A01018", &unidentified);
+        "quote copies canonical identity only from a structured proof");
+  const Quote unknown = NormalizeUpstoxQuote(Json::ObjectValue(item),
+                                             "TEST",
+                                             "NSE_EQ|INE002A01018",
+                                             &signal_instrument);
   Check(unknown.canonical_instrument_id.empty(),
-        "an unattributed instrument never yields a canonical ID");
+        "legacy master aliases never assign quote canonical identity");
+  std::vector<Quote> service_quotes(1, attributed);
+  Check(
+      !service.FetchQuotes({signal_instrument}, &service_quotes, &sync_error) &&
+          service_quotes.empty(),
+      "quote service fails closed without emitting master-alias identities");
 }
 
 void TestCanonicalIdentityContract() {
@@ -4244,13 +4345,26 @@ void TestCanonicalIdentityContract() {
   depth["buy"] = Json::Array({Json::ObjectValue(buy)});
   depth["sell"] = Json::Array({Json::ObjectValue(sell)});
   item["depth"] = Json::ObjectValue(depth);
+  const RegistryRevision revision = ParseRegistryRevisionDocument(
+      *ReadIdentityFixtureFile("instrument-registry-revision.json")
+           .Find("revision"));
+  ResolutionProof proof;
+  std::string resolution_error;
+  Check(ResolveQuoteInstrument(revision,
+                               "upstox",
+                               "TEST_KEY",
+                               "2026-06-01",
+                               1700000002000000000,
+                               &proof,
+                               &resolution_error),
+        "runtime chain resolves a native registry proof");
   const Quote quote = NormalizeUpstoxQuote(Json::ObjectValue(item),
                                            instrument.symbol,
                                            instrument.provider_key,
-                                           &instrument);
+                                           &proof);
   Check(quote.canonical_instrument_id == kFixtureCanonicalId &&
             quote.volume_validity == VolumeValidity::kValid,
-        "matched quote carries canonical identity and verified volume");
+        "proof-resolved quote carries canonical identity and verified volume");
   Signal signal;
   signal.symbol = instrument.symbol;
   signal.canonical_instrument_id = instrument.canonical_instrument_id;
@@ -5034,6 +5148,600 @@ void TestTerminalAccounting() {
         "disabled liquidation is never reported as completed");
 }
 
+void TestInstrumentIdentityGoldenContracts() {
+  const Json fixture =
+      ReadIdentityFixtureFile("instrument-identity-valid.json");
+  for (const Json& expected : fixture.Find("identities")->array()) {
+    const std::string instrument_class =
+        expected.Find("instrument_class")->as_string();
+    const std::string exchange = expected.Find("exchange")->as_string();
+    const std::string segment = expected.Find("segment")->as_string();
+    const Json::Object fields = expected.Find("fields")->object();
+    std::string error;
+    const std::string id =
+        DeriveInstrumentId(instrument_class, exchange, segment, fields, &error);
+    Check(id == expected.Find("canonical_instrument_id")->as_string(),
+          instrument_class + " canonical ID");
+    const std::string digest = InstrumentDefinitionDigest(
+        instrument_class, exchange, segment, fields, &error);
+    Check(digest == expected.Find("identity_definition_digest")->as_string(),
+          instrument_class + " definition digest");
+    if (instrument_class != "CASH_EQUITY") {
+      Check(HexString(InstrumentIdentityPreimage(
+                instrument_class, exchange, segment, fields)) ==
+                expected.Find("canonical_preimage_hex")->as_string(),
+            instrument_class + " canonical preimage");
+    }
+    Check(VerifyInstrumentDefinition(
+              instrument_class,
+              exchange,
+              segment,
+              expected.Find("canonical_instrument_id")->as_string(),
+              expected.Find("identity_definition_digest")->as_string(),
+              fields,
+              &error),
+          instrument_class + " definition verification");
+  }
+  std::string error;
+  Check(
+      DeriveInstrumentId("CASH_EQUITY",
+                         "NSE",
+                         "NSE_EQ",
+                         {{"isin", Json::String("INE002A01018")},
+                          {"trading_series", Json::String("EQ")}},
+                         &error) == "NSE-CASH-14cfc95d85251914eae612536c350312",
+      "legacy cash literal");
+}
+
+void TestInstrumentIdentityCorrectionsAndUnderliers() {
+  const Json::Object fields = {
+      {"contract_series_id", Json::String("NIFTY26DECFUT")},
+      {"underlying_reference_class", Json::String("CASH_EQUITY")},
+      {"underlying_reference_id",
+       Json::String("NSE-CASH-14cfc95d85251914eae612536c350312")},
+      {"expiry", Json::String("2026-12-31")}};
+  std::string error;
+  const std::string original =
+      DeriveInstrumentId("EQUITY_FUTURE", "NSE", "NSE_FO", fields, &error);
+  Json::Object effective = fields;
+  effective["tick_size"] = Json::String("0.05");
+  Check(DeriveInstrumentId(
+            "EQUITY_FUTURE", "NSE", "NSE_FO", effective, &error) == original,
+        "effective correction preserves CID");
+  Check(InstrumentDefinitionDigest(
+            "EQUITY_FUTURE", "NSE", "NSE_FO", fields, &error) !=
+            InstrumentDefinitionDigest(
+                "EQUITY_FUTURE", "NSE", "NSE_FO", effective, &error),
+        "effective correction changes definition digest");
+  Json::Object changed = fields;
+  changed["underlying_reference_id"] =
+      Json::String("NSE-CASH-00000000000000000000000000000000");
+  Check(DeriveInstrumentId("EQUITY_FUTURE", "NSE", "NSE_FO", changed, &error) !=
+            original,
+        "immutable correction changes CID");
+  Json::Object wrong = fields;
+  wrong["underlying_reference_class"] = Json::String("CURRENCY_PAIR");
+  Check(DeriveInstrumentId("EQUITY_FUTURE", "NSE", "NSE_FO", wrong, &error)
+            .empty(),
+        "unsupported underlier class rejected");
+  Check(!DeriveReferenceAssetId("CURRENCY_PAIR",
+                                {{"exchange", Json::String("NSE")},
+                                 {"segment", Json::String("NSE_CD")},
+                                 {"currency", Json::String("USDINR")}},
+                                &error)
+             .empty(),
+        "typed reference asset derives");
+}
+
+void TestInstrumentRegistryProofs() {
+  const Json fixture =
+      ReadIdentityFixtureFile("instrument-registry-revision.json");
+  const RegistryRevision revision =
+      ParseRegistryRevisionDocument(*fixture.Find("revision"));
+  std::string error;
+  Check(ValidateRegistryRevision(revision, &error),
+        "registry revision validates");
+  ResolutionProof proof;
+  Check(ResolveProviderInstrument(revision,
+                                  "upstox",
+                                  "TEST_KEY",
+                                  "2026-06-01",
+                                  1700000002000000000,
+                                  &proof,
+                                  &error),
+        "provider instrument resolves");
+  Check(
+      InstrumentCanonicalJson(Json::ObjectValue(ResolutionProofJson(proof))) ==
+          InstrumentCanonicalJson(*fixture.Find("expected_proof")),
+      "resolution proof matches golden bytes");
+  Check(VerifyResolutionProof(proof, revision, &error),
+        "resolution proof verifies");
+  const std::string sidecar_dir = TempPath("dataset_identity_sidecar");
+  std::filesystem::remove_all(sidecar_dir);
+  std::filesystem::create_directories(sidecar_dir);
+  const DatasetExpectations expected =
+      TestDatasetExpectations({"TEST"}, {"2026-01-01", "2026-01-02"});
+  std::ofstream(sidecar_dir + "/" + expected.storage_keys.at("TEST") + ".csv")
+      << "date,open,high,low,close,volume\n"
+         "2026-01-01,100,103,99,102,1000\n"
+         "2026-01-02,102,105,101,104,1200\n";
+  Check(WriteDatasetContractWithIdentity(
+            sidecar_dir, expected, proof, revision, &error),
+        "dataset identity sidecar written");
+  Check(VerifyDatasetIdentitySidecar(sidecar_dir, proof, revision, &error),
+        "dataset identity sidecar verifies");
+  std::ofstream(sidecar_dir + "/manifest.json", std::ios::app) << "tampered";
+  Check(!VerifyDatasetIdentitySidecar(sidecar_dir, proof, revision, &error),
+        "manifest tampering invalidates identity sidecar");
+  std::ifstream sidecar_input(sidecar_dir + "/identity.json");
+  const std::string sidecar_bytes(
+      (std::istreambuf_iterator<char>(sidecar_input)),
+      std::istreambuf_iterator<char>());
+  const Json invalid =
+      ReadIdentityFixtureFile("instrument-registry-invalid.json");
+  for (const Json& row : invalid.Find("payload_number_cases")->array()) {
+    Json sidecar;
+    Check(Json::Parse(sidecar_bytes, &sidecar, &error),
+          "identity sidecar fixture parses for numeric rejection");
+    SetJsonMember(&sidecar, "bad", *row.Find("value"));
+    std::ofstream(sidecar_dir + "/identity.json", std::ios::trunc)
+        << sidecar.Dump();
+    Check(!VerifyDatasetIdentitySidecar(sidecar_dir, proof, revision, &error) &&
+              !error.empty(),
+          "numeric identity sidecar payload rejects cleanly");
+  }
+  RegistryRevision advanced = revision;
+  advanced.registry_revision_digest = std::string(64, '0');
+  Check(!ValidateRegistryRevision(advanced, &error),
+        "registry revision digest mismatch rejected");
+  Check(!ResolveProviderInstrument(
+            revision, "upstox", "TEST_KEY", "2026-06-01", 1, &proof, &error),
+        "knowledge-time cutoff rejects");
+  RegistryRevision foreign = revision;
+  foreign.registry_version = "instrument-registry-v1";
+  Check(!ValidateRegistryRevision(foreign, &error),
+        "foreign registry version rejected");
+}
+
+void RefreshRevisionDigest(RegistryRevision* revision) {
+  revision->registry_revision_digest = Sha256Hex(InstrumentCanonicalJson(
+      Json::ObjectValue(RegistryRevisionJson(*revision, false))));
+}
+
+void SortAndRefreshRevision(RegistryRevision* revision) {
+  std::sort(
+      revision->records.begin(),
+      revision->records.end(),
+      [](const RegistryRecord& left, const RegistryRecord& right) {
+        return std::tie(left.record_kind, left.family_id, left.record_id) <
+               std::tie(right.record_kind, right.family_id, right.record_id);
+      });
+  RefreshRevisionDigest(revision);
+}
+
+RegistryRecord MakeRegistryRecord(const std::string& kind,
+                                  const std::string& family,
+                                  const std::string& id,
+                                  const Json::Object& payload) {
+  RegistryRecord record;
+  record.record_kind = kind;
+  record.family_id = family;
+  record.record_id = id;
+  record.payload = payload;
+  record.payload_digest =
+      Sha256Hex(InstrumentCanonicalJson(Json::ObjectValue(payload)));
+  record.valid_from = "2026-01-01";
+  record.observed_at_utc_ns = 1700000000000000000;
+  record.ingested_at_utc_ns = 1700000001000000000;
+  record.source_digest =
+      "33d05db39c4419595553028ca8c24cd68f5ff950c4367cd58e2c2f3f29a430a0";
+  return record;
+}
+
+bool ResolveTestInstrument(const RegistryRevision& revision,
+                           const std::string& provider_key,
+                           ResolutionProof* proof,
+                           std::string* error) {
+  return ResolveProviderInstrument(revision,
+                                   "upstox",
+                                   provider_key,
+                                   "2026-06-01",
+                                   1700000002000000000,
+                                   proof,
+                                   error);
+}
+
+std::string AddInstrumentRecords(RegistryRevision* revision,
+                                 const std::string& instrument_class,
+                                 const std::string& exchange,
+                                 const std::string& segment,
+                                 const Json::Object& fields,
+                                 const std::string& listing_id,
+                                 const std::string& provider_key) {
+  std::string error;
+  const std::string canonical_id =
+      DeriveInstrumentId(instrument_class, exchange, segment, fields, &error);
+  const Json::Object definition = {
+      {"canonical_instrument_id", Json::String(canonical_id)},
+      {"exchange", Json::String(exchange)},
+      {"fields", Json::ObjectValue(fields)},
+      {"identity_definition_digest",
+       Json::String(InstrumentDefinitionDigest(
+           instrument_class, exchange, segment, fields, &error))},
+      {"identity_schema_version", Json::String("v1")},
+      {"instrument_class", Json::String(instrument_class)},
+      {"segment", Json::String(segment)}};
+  const Json::Object listing = {
+      {"canonical_instrument_id", Json::String(canonical_id)},
+      {"listing_id", Json::String(listing_id)},
+      {"trading_symbol", Json::String(provider_key)}};
+  const Json::Object mapping = {
+      {"listing_id", Json::String(listing_id)},
+      {"provider", Json::String("upstox")},
+      {"provider_instrument_id", Json::String(provider_key)}};
+  revision->records.push_back(MakeRegistryRecord("INSTRUMENT_DEFINITION",
+                                                 canonical_id,
+                                                 "definition-" + provider_key,
+                                                 definition));
+  revision->records.push_back(MakeRegistryRecord(
+      "LISTING", listing_id, "listing-" + provider_key, listing));
+  revision->records.push_back(MakeRegistryRecord("PROVIDER_MAPPING",
+                                                 "upstox:" + provider_key,
+                                                 "mapping-" + provider_key,
+                                                 mapping));
+  return canonical_id;
+}
+
+void TestInstrumentRegistryLifecycleFailures() {
+  const Json fixture =
+      ReadIdentityFixtureFile("instrument-registry-revision.json");
+  const RegistryRevision revision =
+      ParseRegistryRevisionDocument(*fixture.Find("revision"));
+  RegistryRecord duplicate = revision.records.front();
+  duplicate.record_id = "definition-zz";
+  RegistryRevision multiple = revision;
+  multiple.records.insert(multiple.records.begin() + 1, duplicate);
+  RefreshRevisionDigest(&multiple);
+  std::string error;
+  Check(ValidateRegistryRevision(multiple, &error),
+        "multiple visible heads retain a valid immutable envelope");
+  ResolutionProof multiple_proof;
+  Check(!ResolveProviderInstrument(multiple,
+                                   "upstox",
+                                   "TEST_KEY",
+                                   "2026-06-01",
+                                   1700000002000000000,
+                                   &multiple_proof,
+                                   &error),
+        "multiple visible heads reject affected resolution");
+  RegistryRecord conflicting = revision.records.front();
+  conflicting.payload["exchange"] = Json::String("BSE");
+  conflicting.payload_digest = Sha256Hex(
+      InstrumentCanonicalJson(Json::ObjectValue(conflicting.payload)));
+  RegistryRevision conflicted = revision;
+  conflicted.records.insert(conflicted.records.begin() + 1, conflicting);
+  RefreshRevisionDigest(&conflicted);
+  Check(ValidateRegistryRevision(conflicted, &error),
+        "conflicting duplicate retains a valid immutable envelope");
+  ResolutionProof conflicted_proof;
+  Check(!ResolveProviderInstrument(conflicted,
+                                   "upstox",
+                                   "TEST_KEY",
+                                   "2026-06-01",
+                                   1700000002000000000,
+                                   &conflicted_proof,
+                                   &error),
+        "conflicting duplicate rejects affected resolution");
+  RegistryRecord tombstone = revision.records.back();
+  tombstone.record_id = "mapping-v2";
+  tombstone.supersedes = "mapping-v1";
+  tombstone.tombstone = true;
+  RegistryRevision retracted = revision;
+  retracted.records.push_back(tombstone);
+  RefreshRevisionDigest(&retracted);
+  ResolutionProof proof;
+  Check(!ResolveProviderInstrument(retracted,
+                                   "upstox",
+                                   "TEST_KEY",
+                                   "2026-06-01",
+                                   1700000002000000000,
+                                   &proof,
+                                   &error),
+        "tombstoned mapping does not fall back to parent");
+  RegistryRevision retried = revision;
+  RegistryRecord child = revision.records.back();
+  child.record_id = "mapping-v2";
+  child.supersedes = "mapping-v1";
+  retried.records.push_back(child);
+  retried.records.push_back(revision.records.back());
+  SortAndRefreshRevision(&retried);
+  Check(ValidateRegistryRevision(retried, &error) &&
+            ResolveTestInstrument(retried, "TEST_KEY", &proof, &error),
+        "identical retry in a supersession chain is idempotent");
+
+  RegistryRevision unrelated = revision;
+  RegistryRecord other = revision.records.back();
+  other.family_id = "other:KEY";
+  other.record_id = "other-mapping-v1";
+  other.payload["provider"] = Json::String("other");
+  other.payload["provider_instrument_id"] = Json::String("KEY");
+  other.payload_digest =
+      Sha256Hex(InstrumentCanonicalJson(Json::ObjectValue(other.payload)));
+  RegistryRecord second = other;
+  second.record_id = "other-mapping-v2";
+  unrelated.records.push_back(other);
+  unrelated.records.push_back(second);
+  SortAndRefreshRevision(&unrelated);
+  Check(ResolveTestInstrument(unrelated, "TEST_KEY", &proof, &error),
+        "unrelated lifecycle failure does not block valid resolution");
+  Check(!ResolveProviderInstrument(unrelated,
+                                   "other",
+                                   "KEY",
+                                   "2026-06-01",
+                                   1700000002000000000,
+                                   &proof,
+                                   &error),
+        "unrelated malformed family still rejects its own resolution");
+}
+
+void TestInstrumentCanonicalBoundariesAndStrictDocuments() {
+  std::string error;
+  const Json invalid =
+      ReadIdentityFixtureFile("instrument-identity-invalid.json");
+  for (const Json& row : invalid.Find("cases")->array()) {
+    const std::string exchange = row.Find("exchange") == nullptr
+                                     ? "NSE"
+                                     : row.Find("exchange")->as_string();
+    const std::string segment = row.Find("segment") == nullptr
+                                    ? "NSE_EQ"
+                                    : row.Find("segment")->as_string();
+    Check(DeriveInstrumentId(row.Find("class")->as_string(),
+                             exchange,
+                             segment,
+                             row.Find("fields")->object(),
+                             &error)
+              .empty(),
+          "invalid identity golden: " + row.Find("error")->as_string());
+  }
+  const Json canonical =
+      ReadIdentityFixtureFile("instrument-canonical-json.json");
+  for (const Json& row : canonical.Find("valid_values")->array()) {
+    Check(HexString(InstrumentCanonicalJson(*row.Find("value"))) ==
+              row.Find("canonical_hex")->as_string(),
+          "canonical JSON golden bytes");
+  }
+  for (const Json& value : canonical.Find("invalid_values")->array()) {
+    bool rejected = false;
+    try {
+      const std::string ignored = InstrumentCanonicalJson(value);
+      (void)ignored;
+    } catch (const std::runtime_error&) {
+      rejected = true;
+    }
+    Check(rejected, "non-canonical JSON number rejected");
+  }
+
+  Json definition = ReadIdentityFixtureFile("instrument-identity-valid.json")
+                        .Find("identities")
+                        ->array()
+                        .front();
+  Check(VerifyInstrumentDefinitionDocument(definition, &error),
+        "strict definition document accepts golden");
+  Json foreign = definition;
+  SetJsonMember(&foreign, "identity_schema_version", Json::String("v2"));
+  Check(!VerifyInstrumentDefinitionDocument(foreign, &error),
+        "foreign definition version rejected");
+  Json extra = definition;
+  SetJsonMember(&extra, "unexpected", Json::Bool(true));
+  Check(!VerifyInstrumentDefinitionDocument(extra, &error),
+        "additional definition property rejected");
+  Json missing = definition;
+  EraseJsonMember(&missing, "identity_definition_digest");
+  Check(!VerifyInstrumentDefinitionDocument(missing, &error),
+        "missing definition digest rejected");
+  Json wrong_fields = definition;
+  SetJsonMember(&wrong_fields, "fields", Json::Array({}));
+  Check(!VerifyInstrumentDefinitionDocument(wrong_fields, &error),
+        "wrong definition fields type rejected");
+  const Json identity_document =
+      ReadIdentityFixtureFile("instrument-identity-valid.json");
+  Json etf_alias = identity_document.Find("identities")->array()[1];
+  EraseJsonMember(&etf_alias, "canonical_preimage_hex");
+  Json::Object etf_fields = etf_alias.Find("fields")->object();
+  etf_fields["ets"] = etf_fields.at("series");
+  etf_fields.erase("series");
+  SetJsonMember(&etf_alias, "fields", Json::ObjectValue(etf_fields));
+  Check(!VerifyInstrumentDefinitionDocument(etf_alias, &error),
+        "definition document rejects ETF input alias");
+  Json option_alias = identity_document.Find("identities")->array()[4];
+  EraseJsonMember(&option_alias, "canonical_preimage_hex");
+  Json::Object option_fields = option_alias.Find("fields")->object();
+  option_fields["option_type"] = Json::String("CALL");
+  SetJsonMember(&option_alias, "fields", Json::ObjectValue(option_fields));
+  Check(!VerifyInstrumentDefinitionDocument(option_alias, &error),
+        "definition document rejects option input alias");
+
+  const Json revision =
+      *ReadIdentityFixtureFile("instrument-registry-revision.json")
+           .Find("revision");
+  RegistryRevision parsed;
+  Json extra_revision = revision;
+  SetJsonMember(&extra_revision, "unexpected", Json::Null());
+  Check(!ParseRegistryRevision(extra_revision, &parsed, &error),
+        "additional registry revision property rejected");
+  Json wrong_record = revision;
+  std::vector<Json> records = wrong_record.Find("records")->array();
+  SetJsonMember(&records.front(), "tombstone", Json::String("false"));
+  SetJsonMember(&wrong_record, "records", Json::Array(records));
+  Check(!ParseRegistryRevision(wrong_record, &parsed, &error),
+        "wrong registry tombstone type rejected");
+  Json extra_record = revision;
+  records = extra_record.Find("records")->array();
+  SetJsonMember(&records.front(), "unexpected", Json::Null());
+  SetJsonMember(&extra_record, "records", Json::Array(records));
+  Check(!ParseRegistryRevision(extra_record, &parsed, &error),
+        "additional registry record property rejected");
+  const Json invalid_registry =
+      ReadIdentityFixtureFile("instrument-registry-invalid.json");
+  for (const Json& row :
+       invalid_registry.Find("payload_number_cases")->array()) {
+    Json malformed = revision;
+    std::vector<Json> malformed_records = malformed.Find("records")->array();
+    Json::Object payload = malformed_records.front().Find("payload")->object();
+    payload["bad"] = *row.Find("value");
+    SetJsonMember(
+        &malformed_records.front(), "payload", Json::ObjectValue(payload));
+    SetJsonMember(&malformed, "records", Json::Array(malformed_records));
+    Check(!ParseRegistryRevision(malformed, &parsed, &error) && !error.empty(),
+          "numeric registry payload rejects cleanly through native parser");
+    const RegistryRevision in_memory = ParseRegistryRevisionDocument(malformed);
+    Check(!ValidateRegistryRevision(in_memory, &error) && !error.empty(),
+          "numeric registry payload rejects cleanly through native validator");
+  }
+}
+
+void TestInstrumentListingAndUnderlierResolution() {
+  const Json fixture =
+      ReadIdentityFixtureFile("instrument-registry-revision.json");
+  const RegistryRevision revision =
+      ParseRegistryRevisionDocument(*fixture.Find("revision"));
+  ResolutionProof proof;
+  std::string error;
+  const Json invalid =
+      ReadIdentityFixtureFile("instrument-registry-invalid.json");
+  for (const Json& row : invalid.Find("listing_field_cases")->array()) {
+    RegistryRevision malformed = revision;
+    for (auto& candidate : malformed.records) {
+      if (candidate.record_kind == "LISTING") {
+        candidate.payload[row.Find("field")->as_string()] = *row.Find("value");
+        candidate.payload_digest = Sha256Hex(
+            InstrumentCanonicalJson(Json::ObjectValue(candidate.payload)));
+      }
+    }
+    RefreshRevisionDigest(&malformed);
+    Check(!ResolveTestInstrument(malformed, "TEST_KEY", &proof, &error),
+          "malformed listing field rejects resolution");
+  }
+  RegistryRevision ambiguous = revision;
+  RegistryRecord second = revision.records[1];
+  second.family_id = "NSE-CASH-LISTING-SECOND";
+  second.record_id = "listing-v2-second";
+  second.payload["listing_id"] = Json::String(second.family_id);
+  second.payload_digest =
+      Sha256Hex(InstrumentCanonicalJson(Json::ObjectValue(second.payload)));
+  ambiguous.records.push_back(second);
+  SortAndRefreshRevision(&ambiguous);
+  Check(!ResolveTestInstrument(ambiguous, "TEST_KEY", &proof, &error),
+        "overlapping active listings reject resolution");
+  for (auto& row : ambiguous.records) {
+    if (row.family_id == second.family_id)
+      row.valid_to = "2026-06-01";
+  }
+  RefreshRevisionDigest(&ambiguous);
+  Check(ResolveTestInstrument(ambiguous, "TEST_KEY", &proof, &error),
+        "non-overlapping listing does not create ambiguity");
+
+  const Json identities =
+      ReadIdentityFixtureFile("instrument-identity-valid.json");
+  RegistryRevision derivative = revision;
+  for (const Json& identity : identities.Find("identities")->array()) {
+    if (identity.Find("instrument_class")->as_string() == "EQUITY_FUTURE") {
+      AddInstrumentRecords(&derivative,
+                           "EQUITY_FUTURE",
+                           identity.Find("exchange")->as_string(),
+                           identity.Find("segment")->as_string(),
+                           identity.Find("fields")->object(),
+                           "FUT-LISTING",
+                           "FUT_KEY");
+      break;
+    }
+  }
+  SortAndRefreshRevision(&derivative);
+  Check(ResolveTestInstrument(derivative, "FUT_KEY", &proof, &error) &&
+            proof.instrument_class == "EQUITY_FUTURE",
+        "derivative resolves with active instrument underlier");
+
+  RegistryRevision referenced = revision;
+  Json::Object reference_fields;
+  for (const Json& identity : identities.Find("identities")->array()) {
+    if (identity.Find("instrument_class")->as_string() == "CURRENCY_FUTURE") {
+      AddInstrumentRecords(&referenced,
+                           "CURRENCY_FUTURE",
+                           identity.Find("exchange")->as_string(),
+                           identity.Find("segment")->as_string(),
+                           identity.Find("fields")->object(),
+                           "CURRENCY-FUT-LISTING",
+                           "CURRENCY_FUT_KEY");
+      reference_fields = {{"exchange", Json::String("NSE")},
+                          {"segment", Json::String("NSE_CD")},
+                          {"currency", Json::String("USDINR")}};
+      const std::string reference_id = identity.Find("fields")
+                                           ->object()
+                                           .at("underlying_reference_id")
+                                           .as_string();
+      const Json::Object reference = {
+          {"fields", Json::ObjectValue(reference_fields)},
+          {"reference_asset_id", Json::String(reference_id)},
+          {"reference_class", Json::String("CURRENCY_PAIR")},
+          {"reference_schema_version", Json::String("v1")}};
+      referenced.records.push_back(MakeRegistryRecord("REFERENCE_ASSET",
+                                                      reference_id,
+                                                      "reference-currency-pair",
+                                                      reference));
+      break;
+    }
+  }
+  SortAndRefreshRevision(&referenced);
+  Check(ResolveTestInstrument(referenced, "CURRENCY_FUT_KEY", &proof, &error) &&
+            proof.instrument_class == "CURRENCY_FUTURE",
+        "derivative resolves with typed reference asset");
+  for (auto& row : referenced.records) {
+    if (row.record_kind == "REFERENCE_ASSET") {
+      SetJsonMember(&row.payload["fields"], "currency", Json::String("EURINR"));
+      row.payload_digest =
+          Sha256Hex(InstrumentCanonicalJson(Json::ObjectValue(row.payload)));
+    }
+  }
+  RefreshRevisionDigest(&referenced);
+  Check(!ResolveTestInstrument(referenced, "CURRENCY_FUT_KEY", &proof, &error),
+        "mismatched typed reference asset rejects resolution");
+  referenced.records.erase(std::remove_if(referenced.records.begin(),
+                                          referenced.records.end(),
+                                          [](const RegistryRecord& row) {
+                                            return row.record_kind ==
+                                                   "REFERENCE_ASSET";
+                                          }),
+                           referenced.records.end());
+  RefreshRevisionDigest(&referenced);
+  Check(!ResolveTestInstrument(referenced, "CURRENCY_FUT_KEY", &proof, &error),
+        "missing typed reference asset rejects resolution");
+}
+
+void TestInstrumentContractDigestOutsideSource() {
+  const Json fixture =
+      ReadIdentityFixtureFile("instrument-registry-revision.json");
+  const RegistryRevision revision =
+      ParseRegistryRevisionDocument(*fixture.Find("revision"));
+  const std::filesystem::path original = std::filesystem::current_path();
+  const std::filesystem::path temporary = TempPath("identity_cwd");
+  std::filesystem::remove_all(temporary);
+  std::filesystem::create_directories(temporary);
+  bool resolved = false;
+  std::string error;
+  ResolutionProof proof;
+  try {
+    std::filesystem::current_path(temporary);
+    resolved = ValidateRegistryRevision(revision, &error) &&
+               ResolveTestInstrument(revision, "TEST_KEY", &proof, &error);
+    std::filesystem::current_path(original);
+  } catch (...) {
+    std::filesystem::current_path(original);
+    throw;
+  }
+  std::filesystem::remove_all(temporary);
+  Check(resolved, "registry proof does not depend on source working directory");
+}
+
 int main() {
   using namespace quant;
   TestMoney();
@@ -5103,6 +5811,13 @@ int main() {
   TestCanonicalIdentityContract();
   TestRawUniverseCensus();
   TestFullUniverseHistory();
+  TestInstrumentIdentityGoldenContracts();
+  TestInstrumentIdentityCorrectionsAndUnderliers();
+  TestInstrumentRegistryProofs();
+  TestInstrumentRegistryLifecycleFailures();
+  TestInstrumentCanonicalBoundariesAndStrictDocuments();
+  TestInstrumentListingAndUnderlierResolution();
+  TestInstrumentContractDigestOutsideSource();
   std::cout << "checks=" << g_checks << " failures=" << g_failures << "\n";
   return g_failures == 0 ? 0 : 1;
 }

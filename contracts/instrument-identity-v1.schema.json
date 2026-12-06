@@ -1,0 +1,548 @@
+{
+  "$defs": {
+    "calendarDate": {
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "type": "string"
+    },
+    "decimal": {
+      "pattern": "^(?=(?:[^0-9]*[0-9]){1,128}[^0-9]*$)(0|[1-9][0-9]{0,127})(\\.[0-9]{1,128})?$",
+      "type": "string"
+    },
+    "sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "token": {
+      "pattern": "^[!-~]+$",
+      "type": "string"
+    }
+  },
+  "$id": "urn:nirnay:instrument-identity:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "instrument_class": {
+            "const": "CASH_EQUITY"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "exchange": {
+            "const": "NSE"
+          },
+          "fields": {
+            "required": [
+              "isin",
+              "trading_series"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "instrument_class": {
+            "const": "ETF"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "fields": {
+            "required": [
+              "isin",
+              "series"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "instrument_class": {
+            "const": "INDEX"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "fields": {
+            "required": [
+              "index_id",
+              "currency"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "instrument_class": {
+            "enum": [
+              "EQUITY_FUTURE",
+              "CURRENCY_FUTURE",
+              "COMMODITY_FUTURE"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "fields": {
+            "required": [
+              "contract_series_id",
+              "underlying_reference_class",
+              "underlying_reference_id",
+              "expiry"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "instrument_class": {
+            "enum": [
+              "EQUITY_OPTION",
+              "CURRENCY_OPTION",
+              "COMMODITY_OPTION"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "fields": {
+            "required": [
+              "contract_series_id",
+              "underlying_reference_class",
+              "underlying_reference_id",
+              "expiry",
+              "strike",
+              "option_type"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "instrument_class": {
+            "const": "OTHER_APPROVED"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "fields": {
+            "required": [
+              "contract_id",
+              "contract_schema_version",
+              "approval_ref"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "properties": {
+    "canonical_instrument_id": {
+      "pattern": "^(NSE-CASH-[0-9a-f]{32}|NIRNAY-[A-Z0-9_]+-[0-9a-f]{32})$",
+      "type": "string"
+    },
+    "exchange": {
+      "$ref": "#/$defs/token"
+    },
+    "fields": {
+      "additionalProperties": false,
+      "properties": {
+        "approval_ref": {
+          "$ref": "#/$defs/token"
+        },
+        "contract_id": {
+          "$ref": "#/$defs/token"
+        },
+        "contract_schema_version": {
+          "$ref": "#/$defs/token"
+        },
+        "contract_series_id": {
+          "$ref": "#/$defs/token"
+        },
+        "currency": {
+          "$ref": "#/$defs/token"
+        },
+        "delivery_mode": {
+          "$ref": "#/$defs/token"
+        },
+        "expiry": {
+          "$ref": "#/$defs/calendarDate"
+        },
+        "index_id": {
+          "$ref": "#/$defs/token"
+        },
+        "isin": {
+          "pattern": "^[A-Z]{2}[0-9A-Z]{9}[0-9]$",
+          "type": "string"
+        },
+        "lot_size": {
+          "$ref": "#/$defs/decimal"
+        },
+        "multiplier": {
+          "$ref": "#/$defs/decimal"
+        },
+        "option_type": {
+          "enum": [
+            "CE",
+            "PE"
+          ],
+          "type": "string"
+        },
+        "quote_convention": {
+          "$ref": "#/$defs/token"
+        },
+        "series": {
+          "$ref": "#/$defs/token"
+        },
+        "settlement_type": {
+          "$ref": "#/$defs/token"
+        },
+        "strike": {
+          "$ref": "#/$defs/decimal"
+        },
+        "tick_size": {
+          "$ref": "#/$defs/decimal"
+        },
+        "trading_series": {
+          "$ref": "#/$defs/token"
+        },
+        "underlying_reference_class": {
+          "enum": [
+            "CASH_EQUITY",
+            "ETF",
+            "INDEX",
+            "CURRENCY_PAIR",
+            "COMMODITY"
+          ],
+          "type": "string"
+        },
+        "underlying_reference_id": {
+          "pattern": "^(NSE-CASH-[0-9a-f]{32}|NIRNAY-[A-Z0-9_]+-[0-9a-f]{32}|REFERENCE-[A-Z0-9_]+-[0-9a-f]{32})$",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "identity_definition_digest": {
+      "$ref": "#/$defs/sha256"
+    },
+    "identity_schema_version": {
+      "const": "v1",
+      "type": "string"
+    },
+    "instrument_class": {
+      "enum": [
+        "CASH_EQUITY",
+        "ETF",
+        "INDEX",
+        "EQUITY_FUTURE",
+        "EQUITY_OPTION",
+        "CURRENCY_FUTURE",
+        "CURRENCY_OPTION",
+        "COMMODITY_FUTURE",
+        "COMMODITY_OPTION",
+        "OTHER_APPROVED"
+      ],
+      "type": "string"
+    },
+    "segment": {
+      "$ref": "#/$defs/token"
+    }
+  },
+  "required": [
+    "identity_schema_version",
+    "instrument_class",
+    "exchange",
+    "segment",
+    "canonical_instrument_id",
+    "identity_definition_digest",
+    "fields"
+  ],
+  "title": "Nirnay instrument identity definition v1",
+  "type": "object",
+  "x-canonicalization": {
+    "decimal": {
+      "exponent": false,
+      "fraction_trailing_zeroes": "remove",
+      "integer_leading_zeroes": "remove except single zero",
+      "max_digits": 128,
+      "max_digits_scope": "integer and fractional digits combined, excluding the decimal point and before trailing-zero removal",
+      "negative_zero": false,
+      "positive_only": true,
+      "representation": "string"
+    },
+    "digest": {
+      "algorithm": "SHA-256",
+      "hex_length": 64,
+      "id_hex_length": 32,
+      "new_id_prefix": "NIRNAY"
+    },
+    "json": {
+      "control_escapes": "escape every U+0000 through U+001F character as lowercase \\u00xx",
+      "ensure_ascii": false,
+      "integer_maximum": 18446744073709551615,
+      "integer_minimum": 0,
+      "key_order": "lexicographic by UTF-8 bytes",
+      "number_representation": "unsigned 64-bit integers for counters and timestamps; all other numeric values are decimal strings",
+      "separators": [
+        ",",
+        ":"
+      ],
+      "utf8": "strict"
+    },
+    "legacy_cash": {
+      "algorithm": "NSE-CASH-v1",
+      "components": [
+        "v1",
+        "exchange",
+        "segment",
+        "isin",
+        "trading_series"
+      ],
+      "normalization": "exact supplied bytes; no trimming or case conversion",
+      "prefix": "NSE-CASH-",
+      "separator_hex": "1f"
+    },
+    "new_identity": {
+      "algorithm": "NIRNAY-INSTRUMENT-IDENTITY-v1",
+      "preimage": "domain separator byte 00 followed by canonical definition JSON"
+    }
+  },
+  "x-class-rules": {
+    "CASH_EQUITY": {
+      "definition_fields": [
+        "tick_size",
+        "lot_size",
+        "multiplier"
+      ],
+      "identity_fields": [
+        "exchange",
+        "segment",
+        "isin",
+        "trading_series"
+      ],
+      "underlier_classes": []
+    },
+    "COMMODITY_FUTURE": {
+      "definition_fields": [
+        "quote_convention",
+        "delivery_mode",
+        "settlement_type",
+        "tick_size",
+        "lot_size",
+        "multiplier"
+      ],
+      "identity_fields": [
+        "exchange",
+        "segment",
+        "contract_series_id",
+        "underlying_reference_class",
+        "underlying_reference_id",
+        "expiry"
+      ],
+      "underlier_classes": [
+        "COMMODITY"
+      ]
+    },
+    "COMMODITY_OPTION": {
+      "definition_fields": [
+        "quote_convention",
+        "delivery_mode",
+        "settlement_type",
+        "tick_size",
+        "lot_size",
+        "multiplier"
+      ],
+      "identity_fields": [
+        "exchange",
+        "segment",
+        "contract_series_id",
+        "underlying_reference_class",
+        "underlying_reference_id",
+        "expiry",
+        "strike",
+        "option_type"
+      ],
+      "underlier_classes": [
+        "COMMODITY"
+      ]
+    },
+    "CURRENCY_FUTURE": {
+      "definition_fields": [
+        "quote_convention",
+        "tick_size",
+        "lot_size",
+        "multiplier"
+      ],
+      "identity_fields": [
+        "exchange",
+        "segment",
+        "contract_series_id",
+        "underlying_reference_class",
+        "underlying_reference_id",
+        "expiry"
+      ],
+      "underlier_classes": [
+        "CURRENCY_PAIR"
+      ]
+    },
+    "CURRENCY_OPTION": {
+      "definition_fields": [
+        "quote_convention",
+        "tick_size",
+        "lot_size",
+        "multiplier"
+      ],
+      "identity_fields": [
+        "exchange",
+        "segment",
+        "contract_series_id",
+        "underlying_reference_class",
+        "underlying_reference_id",
+        "expiry",
+        "strike",
+        "option_type"
+      ],
+      "underlier_classes": [
+        "CURRENCY_PAIR"
+      ]
+    },
+    "EQUITY_FUTURE": {
+      "definition_fields": [
+        "tick_size",
+        "lot_size",
+        "multiplier"
+      ],
+      "identity_fields": [
+        "exchange",
+        "segment",
+        "contract_series_id",
+        "underlying_reference_class",
+        "underlying_reference_id",
+        "expiry"
+      ],
+      "underlier_classes": [
+        "CASH_EQUITY",
+        "ETF",
+        "INDEX"
+      ]
+    },
+    "EQUITY_OPTION": {
+      "definition_fields": [
+        "tick_size",
+        "lot_size",
+        "multiplier"
+      ],
+      "identity_fields": [
+        "exchange",
+        "segment",
+        "contract_series_id",
+        "underlying_reference_class",
+        "underlying_reference_id",
+        "expiry",
+        "strike",
+        "option_type"
+      ],
+      "underlier_classes": [
+        "CASH_EQUITY",
+        "ETF",
+        "INDEX"
+      ]
+    },
+    "ETF": {
+      "definition_fields": [
+        "tick_size",
+        "lot_size",
+        "multiplier"
+      ],
+      "identity_fields": [
+        "exchange",
+        "segment",
+        "isin",
+        "series"
+      ],
+      "underlier_classes": []
+    },
+    "INDEX": {
+      "definition_fields": [],
+      "identity_fields": [
+        "exchange",
+        "segment",
+        "index_id",
+        "currency"
+      ],
+      "underlier_classes": []
+    },
+    "OTHER_APPROVED": {
+      "definition_fields": [
+        "approval_ref"
+      ],
+      "identity_fields": [
+        "exchange",
+        "segment",
+        "contract_id",
+        "contract_schema_version"
+      ],
+      "underlier_classes": []
+    }
+  },
+  "x-reference-rules": {
+    "COMMODITY": {
+      "identity_fields": [
+        "exchange",
+        "segment",
+        "contract_id"
+      ]
+    },
+    "CURRENCY_PAIR": {
+      "identity_fields": [
+        "exchange",
+        "segment",
+        "currency"
+      ]
+    },
+    "INDEX": {
+      "identity_fields": [
+        "exchange",
+        "segment",
+        "index_id",
+        "currency"
+      ]
+    }
+  },
+  "x-registry-rules": {
+    "cache_key_fields": [
+      "identity_contract_digest",
+      "registry_revision_digest",
+      "provider",
+      "provider_instrument_id",
+      "market_date",
+      "known_at_utc_ns"
+    ],
+    "correction_rule": "immutable component corrections create a new CID and a supersession link; effective-field corrections retain the CID and replace only identityDefinitionDigest",
+    "interval": "half-open [valid_from, valid_to); null valid_to is open-ended",
+    "listing_cardinality": "exactly one active listing per canonical ID and market date",
+    "record_lifecycle": "unique record IDs, idempotent identical retries, conflict only the affected resolution, no cycles, no multiple visible heads, no fallback to an invalid visible head, explicit tombstones",
+    "reference_resolution": "derivative underlier IDs must resolve to a known, active instrument definition or typed reference-asset record with a matching class and recomputed ID; registry revision and observation digests bind that dependency",
+    "registry_revision": "immutable ordered records, identity-contract digest and resolver-algorithm version"
+  }
+}

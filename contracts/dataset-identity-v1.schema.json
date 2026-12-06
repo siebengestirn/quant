@@ -1,0 +1,43 @@
+{
+  "$defs": {
+    "sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "$id": "urn:nirnay:dataset-identity:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "dataset_manifest_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "identity_contract_digest": {
+      "$ref": "#/$defs/sha256"
+    },
+    "identity_resolution_proof": {
+      "$ref": "urn:nirnay:instrument-registry:2#/$defs/resolutionProof"
+    },
+    "identity_sidecar_digest": {
+      "$ref": "#/$defs/sha256"
+    },
+    "registry_revision_digest": {
+      "$ref": "#/$defs/sha256"
+    },
+    "schema_version": {
+      "const": "dataset-identity-v1",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "dataset_manifest_sha256",
+    "identity_contract_digest",
+    "registry_revision_digest",
+    "identity_resolution_proof",
+    "identity_sidecar_digest"
+  ],
+  "title": "Dataset identity sidecar v1",
+  "type": "object",
+  "x-digest-rule": "identity_sidecar_digest is SHA-256 over canonical JSON of every other member; dataset_manifest_sha256 is SHA-256 of the immutable manifest bytes"
+}

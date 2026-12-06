@@ -1,5 +1,7 @@
 #include "quant.hpp"
 
+#include "quant/instrument_identity.hpp"
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <filesystem>
@@ -9,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cctype>
+#include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <iomanip>
@@ -865,13 +868,10 @@ Quote NormalizeUpstoxQuote(const Json& item,
   quote.symbol = symbol;
   quote.provider_key = provider_key;
   quote.permanent_id = ProvisionalPermanentId(symbol, provider_key);
-  // The canonical ID is never re-derived here. It is copied only from the
-  // matched instrument-master record; an unmatched observation stays unknown.
-  if (matched != nullptr && !matched->canonical_instrument_id.empty() &&
-      ((!symbol.empty() && matched->symbol == symbol) ||
-       (!provider_key.empty() && matched->provider_key == provider_key))) {
-    quote.canonical_instrument_id = matched->canonical_instrument_id;
-  }
+  // Legacy normalization never assigns canonical identity. Only a verified
+  // ResolutionProof may populate it; master-record aliases are not evidence.
+  (void)matched;
+  quote.canonical_instrument_id.clear();
   ProvisionalVenueIdentity(provider_key, &quote.venue, &quote.listing_id);
   quote.source = Provider::kUpstox;
   quote.receive_timestamp_ms =
@@ -950,6 +950,23 @@ Quote NormalizeUpstoxQuote(const Json& item,
     quote.quality = "missing_depth";
   } else {
     quote.quality = "ok";
+  }
+  return quote;
+}
+
+Quote NormalizeUpstoxQuote(const Json& item,
+                           const std::string& symbol,
+                           const std::string& provider_key,
+                           const ResolutionProof* proof) {
+  Quote quote = NormalizeUpstoxQuote(item, symbol, provider_key);
+  if (proof != nullptr && proof->resolution_status == "RESOLVED") {
+    quote.canonical_instrument_id = proof->canonical_instrument_id;
+    quote.venue = proof->exchange;
+    quote.listing_id = proof->listing_id;
+  } else {
+    quote.canonical_instrument_id.clear();
+    quote.venue.clear();
+    quote.listing_id.clear();
   }
   return quote;
 }
@@ -1255,8 +1272,7 @@ const char* const kUnverifiedCalendarId = "UNVERIFIED_OBSERVED";
 std::string ProvisionalPermanentId(const std::string& symbol,
                                    const std::string& provider_key) {
   // Compatibility alias only. Provider symbols/keys are versioned aliases and
-  // are never the primary identity; the canonical ID comes from the matched
-  // instrument master (see ResolveQuoteInstrument).
+  // are never primary identity; canonical IDs require ResolveQuoteInstrument.
   if (symbol.empty() && provider_key.empty())
     return "";
   const std::string& anchor = provider_key.empty() ? symbol : provider_key;
@@ -1287,24 +1303,82 @@ void ProvisionalVenueIdentity(const std::string& provider_key,
   *listing_id = *venue + "-" + segment.substr(underscore + 1);
 }
 
-const Instrument* ResolveQuoteInstrument(
-    const std::vector<Instrument>& instruments,
-    const std::string& symbol,
-    const std::string& provider_key) {
-  if (!provider_key.empty()) {
-    for (const Instrument& instrument : instruments) {
-      if (instrument.provider_key == provider_key)
-        return &instrument;
-    }
-  }
-  if (!symbol.empty()) {
-    for (const Instrument& instrument : instruments) {
-      if (instrument.symbol == symbol)
-        return &instrument;
-    }
-  }
-  return nullptr;
+bool ResolveQuoteInstrument(const RegistryRevision& revision,
+                            const std::string& provider,
+                            const std::string& provider_key,
+                            const std::string& market_date,
+                            int64_t known_at_utc_ns,
+                            ResolutionProof* out,
+                            std::string* error) {
+  return ResolveProviderInstrument(revision,
+                                   provider,
+                                   provider_key,
+                                   market_date,
+                                   known_at_utc_ns,
+                                   out,
+                                   error);
 }
+
+namespace {
+
+// MarketDataService predates the v2 registry and has no bitemporal inputs in
+// its public construction API. Inject one immutable, native resolution context
+// rather than deriving a session or knowledge time from clocks or feed data.
+// The document shape is {revision, market_date, known_at_utc_ns}.
+constexpr const char* kQuoteResolutionContextEnv =
+    "NIRNAY_QUOTE_RESOLUTION_CONTEXT";
+
+struct QuoteResolutionContext {
+  RegistryRevision revision;
+  std::string market_date;
+  int64_t known_at_utc_ns = 0;
+};
+
+bool LoadQuoteResolutionContext(QuoteResolutionContext* out,
+                                std::string* error) {
+  auto fail = [error](const std::string& reason) {
+    if (error != nullptr)
+      *error = reason;
+    return false;
+  };
+  const char* path = std::getenv(kQuoteResolutionContextEnv);
+  if (path == nullptr || *path == '\0') {
+    return fail(
+        std::string("quote identity resolution context is absent; set ") +
+        kQuoteResolutionContextEnv);
+  }
+  std::ifstream input(path, std::ios::binary);
+  if (!input.is_open())
+    return fail("quote identity resolution context cannot be read");
+  const std::string content((std::istreambuf_iterator<char>(input)),
+                            std::istreambuf_iterator<char>());
+  Json document;
+  std::string parse_error;
+  if (!Json::Parse(content, &document, &parse_error) ||
+      document.type() != Json::Type::kObject) {
+    return fail("quote identity resolution context is not valid JSON");
+  }
+  const Json* revision = document.Find("revision");
+  const Json* market_date = document.Find("market_date");
+  const Json* known_at = document.Find("known_at_utc_ns");
+  int64_t known_at_utc_ns = 0;
+  if (revision == nullptr || revision->type() != Json::Type::kObject ||
+      market_date == nullptr || market_date->type() != Json::Type::kString ||
+      market_date->as_string().empty() || known_at == nullptr ||
+      !known_at->as_integer(&known_at_utc_ns) || known_at_utc_ns < 1) {
+    return fail("quote identity resolution context is incomplete");
+  }
+  QuoteResolutionContext parsed;
+  if (!ParseRegistryRevision(*revision, &parsed.revision, &parse_error)) {
+    return fail("quote identity registry is invalid: " + parse_error);
+  }
+  parsed.market_date = market_date->as_string();
+  parsed.known_at_utc_ns = known_at_utc_ns;
+  *out = std::move(parsed);
+  return true;
+}
+
+}  // namespace
 
 std::string HistoryRequestUrl(const std::string& key,
                               const std::string& to_date,
@@ -1436,23 +1510,14 @@ void PopulateHistoryContractIdentities(
     DatasetExpectations* contract) {
   for (const Instrument& instrument : targets) {
     std::string identity;
-    if (!instrument.canonical_instrument_id.empty()) {
-      // Primary identity. Provider symbols and keys are versioned aliases and
-      // are never used as dataset storage keys.
-      identity = SafeInstrumentIdentity(instrument.canonical_instrument_id);
-    } else if (!instrument.isin.empty()) {
-      // Provisional fallback, always recorded with an explicit reason so a
-      // downstream verifier can see that canonical identity was unavailable.
-      identity = SafeInstrumentIdentity(instrument.isin);
-      contract->identity_fallback_reasons[instrument.symbol] =
-          "canonical_instrument_id unavailable; provisional ISIN fallback";
-    } else {
-      // No admissible identity exists. Leave the identity empty so contract
-      // validation rejects the snapshot: never fall back to a provider token.
+    if (instrument.canonical_instrument_id.empty()) {
       identity.clear();
       contract->identity_fallback_reasons[instrument.symbol] =
-          "canonical_instrument_id and ISIN unavailable; dataset not keyable";
+          "canonical_instrument_id unavailable; dataset not keyable";
+      contract->instrument_ids[instrument.symbol] = identity;
+      continue;
     }
+    identity = SafeInstrumentIdentity(instrument.canonical_instrument_id);
     contract->instrument_ids[instrument.symbol] = identity;
     contract->storage_keys[instrument.symbol] = DatasetStorageKey(identity);
   }
@@ -1460,9 +1525,9 @@ void PopulateHistoryContractIdentities(
     const std::string key = IndexKey(symbol);
     if (key.empty())
       continue;
-    const std::string identity = SafeInstrumentIdentity(key);
-    contract->instrument_ids[symbol] = identity;
-    contract->storage_keys[symbol] = DatasetStorageKey(identity);
+    contract->identity_fallback_reasons[symbol] =
+        "index publication proof unavailable; dataset not keyable";
+    contract->instrument_ids[symbol] = "";
   }
   contract->symbols.clear();
   for (const auto& [symbol, identity] : contract->instrument_ids) {
@@ -1883,17 +1948,12 @@ bool MarketDataService::FetchQuotes(const std::vector<Instrument>& instruments,
       *error = "Upstox analytics token absent";
     return false;
   }
+  if (instruments.empty())
+    return true;
+  QuoteResolutionContext resolution;
+  if (!LoadQuoteResolutionContext(&resolution, error))
+    return false;
   const HttpClient http(config_.http_timeout_seconds);
-  // Build alias lookup tables once. Provider keys and symbols are versioned
-  // aliases; the canonical ID is always copied from the matched master record.
-  std::map<std::string, const Instrument*> by_provider_key;
-  std::map<std::string, const Instrument*> by_symbol;
-  for (const Instrument& instrument : instruments) {
-    if (!instrument.provider_key.empty())
-      by_provider_key.emplace(instrument.provider_key, &instrument);
-    if (!instrument.symbol.empty())
-      by_symbol.emplace(instrument.symbol, &instrument);
-  }
   for (size_t offset = 0; offset < instruments.size(); offset += 400) {
     std::string keys;
     for (size_t i = offset; i < std::min(offset + 400, instruments.size());
@@ -1918,17 +1978,32 @@ bool MarketDataService::FetchQuotes(const std::vector<Instrument>& instruments,
     if (data == nullptr || data->type() != Json::Type::kObject)
       continue;
     for (const auto& [key, item] : data->object()) {
+      // The response object key and trading symbol are display aliases only.
+      // Resolve exclusively through the provider's immutable instrument token.
       std::string symbol = key;
       const size_t colon = symbol.find(':');
       if (colon != std::string::npos)
         symbol = symbol.substr(colon + 1);
-      const Instrument* matched = nullptr;
-      auto alias = by_provider_key.find(key);
-      if (alias == by_provider_key.end())
-        alias = by_symbol.find(symbol);
-      if (alias != by_provider_key.end())
-        matched = alias->second;
-      quotes->push_back(NormalizeUpstoxQuote(item, symbol, key, matched));
+      const Json* instrument_token = RawString(item, "instrument_token");
+      const std::string provider_key =
+          instrument_token == nullptr ? key : instrument_token->as_string();
+      ResolutionProof proof;
+      const ResolutionProof* resolved = nullptr;
+      std::string resolution_error;
+      if (instrument_token != nullptr &&
+          ResolveQuoteInstrument(resolution.revision,
+                                 "upstox",
+                                 instrument_token->as_string(),
+                                 resolution.market_date,
+                                 resolution.known_at_utc_ns,
+                                 &proof,
+                                 &resolution_error)) {
+        resolved = &proof;
+      }
+      // A failed, ambiguous or stale resolution deliberately stays unknown.
+      // There is no Instrument*, symbol, provider-key or ISIN fallback.
+      quotes->push_back(
+          NormalizeUpstoxQuote(item, symbol, provider_key, resolved));
     }
   }
   return true;

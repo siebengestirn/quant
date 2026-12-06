@@ -47,7 +47,7 @@ where = ["python/src"]
 
 [tool.setuptools.package-data]
 "nirnay.research.quantlab" = ["schemas/*.json"]
-"nirnay" = ["resources/schemas/research/*.json"]
+"nirnay" = ["resources/schemas/research/*.json", "resources/schemas/instrument/*.json"]
 
 [tool.pytest.ini_options]
 addopts = "-ra --strict-markers --import-mode=importlib"

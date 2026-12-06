@@ -1,5 +1,7 @@
 #include "quant.hpp"
 
+#include "quant/instrument_identity.hpp"
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -1084,6 +1086,107 @@ DatasetVerification VerifyDataset(const std::string& history_dir,
   if (error)
     error->clear();
   return result;
+}
+
+namespace {
+
+constexpr const char* kIdentitySidecarFile = "identity.json";
+
+Json::Object IdentitySidecarUnsigned(const ResolutionProof& proof,
+                                     const std::string& manifest_bytes) {
+  return {
+      {"dataset_manifest_sha256", Json::String(Sha256Hex(manifest_bytes))},
+      {"identity_contract_digest", Json::String(InstrumentContractDigest())},
+      {"identity_resolution_proof",
+       Json::ObjectValue(ResolutionProofJson(proof))},
+      {"registry_revision_digest",
+       Json::String(proof.registry_revision_digest)},
+      {"schema_version", Json::String("dataset-identity-v1")}};
+}
+
+bool WriteIdentitySidecar(const std::string& history_dir,
+                          const ResolutionProof& proof,
+                          const RegistryRevision& revision,
+                          std::string* error) {
+  if (!VerifyResolutionProof(proof, revision, error))
+    return false;
+  const std::string manifest_path = history_dir + "/" + kManifestFile;
+  std::string read_error;
+  const std::string manifest_bytes = ReadFile(manifest_path, &read_error);
+  if (!read_error.empty()) {
+    if (error)
+      *error = read_error;
+    return false;
+  }
+  Json::Object payload = IdentitySidecarUnsigned(proof, manifest_bytes);
+  payload["identity_sidecar_digest"] = Json::String(
+      Sha256Hex(InstrumentCanonicalJson(Json::ObjectValue(payload))));
+  const std::string write_error =
+      WriteTextFile(history_dir + "/" + kIdentitySidecarFile,
+                    InstrumentCanonicalJson(Json::ObjectValue(payload)) + "\n");
+  if (!write_error.empty()) {
+    if (error)
+      *error = write_error;
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+bool WriteDatasetContractWithIdentity(const std::string& history_dir,
+                                      const DatasetExpectations& expected,
+                                      const ResolutionProof& proof,
+                                      const RegistryRevision& revision,
+                                      std::string* error) {
+  if (!WriteDatasetManifest(history_dir, expected, error))
+    return false;
+  return WriteIdentitySidecar(history_dir, proof, revision, error);
+}
+
+bool VerifyDatasetIdentitySidecar(const std::string& history_dir,
+                                  const ResolutionProof& proof,
+                                  const RegistryRevision& revision,
+                                  std::string* error) {
+  try {
+    const std::string sidecar_path = history_dir + "/" + kIdentitySidecarFile;
+    std::string read_error;
+    const std::string contents = ReadFile(sidecar_path, &read_error);
+    if (!read_error.empty()) {
+      if (error)
+        *error = read_error;
+      return false;
+    }
+    Json document;
+    if (!Json::Parse(contents, &document, error))
+      return false;
+    const auto digest = document.Find("identity_sidecar_digest");
+    if (digest == nullptr || digest->type() != Json::Type::kString)
+      return false;
+    Json::Object unsigned_document = document.object();
+    unsigned_document.erase("identity_sidecar_digest");
+    const std::string expected_digest = Sha256Hex(
+        InstrumentCanonicalJson(Json::ObjectValue(unsigned_document)));
+    if (digest->as_string() != expected_digest)
+      return false;
+    const std::string manifest_bytes =
+        ReadFile(history_dir + "/" + kManifestFile, &read_error);
+    if (!read_error.empty()) {
+      if (error)
+        *error = read_error;
+      return false;
+    }
+    if (InstrumentCanonicalJson(Json::ObjectValue(unsigned_document)) !=
+        InstrumentCanonicalJson(
+            Json::ObjectValue(IdentitySidecarUnsigned(proof, manifest_bytes))))
+      return false;
+    return VerifyResolutionProof(proof, revision, error);
+  } catch (const std::exception& exception) {
+    if (error != nullptr)
+      *error = std::string("invalid identity sidecar canonical JSON: ") +
+               exception.what();
+    return false;
+  }
 }
 
 }  // namespace quant

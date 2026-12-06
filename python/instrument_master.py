@@ -552,6 +552,8 @@ def _validate_observation(row: Observation) -> None:
     for label, value in required:
         if not isinstance(value, str) or not value:
             raise ValueError(f"invalid {label}: {value!r}")
+    if row.registry_version != REGISTRY_VERSION:
+        raise ValueError(f"unsupported registry_version: {row.registry_version!r}")
     start = _date(row.valid_from, "valid_from")
     end = _date(row.valid_to, "valid_to")
     if start is not None and end is not None and start >= end:

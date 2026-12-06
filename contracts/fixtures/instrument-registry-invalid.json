@@ -1,0 +1,17 @@
+{
+  "listing_field_cases": [
+    {
+      "error": "listing payload mismatch",
+      "field": "trading_symbol",
+      "value": 123
+    }
+  ],
+  "payload_number_cases": [
+    {
+      "value": -1
+    },
+    {
+      "value": 1.5
+    }
+  ]
+}

@@ -45,7 +45,8 @@ import re
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from typing import Protocol
 
 PROVIDER = "fyers"
@@ -306,6 +307,11 @@ class BackfillValidation:
     missing: tuple[str, ...]
     reasons: tuple[str, ...]
     complete: bool
+    # Preserve the historically resolved attribution for emission without a
+    # second resolver query that could disagree with the validation decision.
+    _validated: tuple[_ValidatedBackfill, ...] = field(
+        default=(), repr=False, compare=False
+    )
 
 
 @dataclass(frozen=True)
@@ -408,7 +414,7 @@ class CanonicalEvent:
         }
 
 
-Resolver = Callable[[str, str], str | None]
+Resolver = Callable[[str, str, str, int], str | None]
 Sink = Callable[[CanonicalEvent], None]
 
 
@@ -983,12 +989,14 @@ class FyersDataSocket:  # pylint: disable=too-many-public-methods
             self._seen.popitem(last=False)
         return False
 
-    def _resolve(self, symbol: str, kind: str) -> str | None:
+    def _resolve(
+        self, symbol: str, kind: str, market_date: str, known_at_utc_ns: int
+    ) -> str | None:
         resolver = self._options.resolver
         if resolver is None:
             return None
         try:
-            return resolver(symbol, kind)
+            return resolver(symbol, kind, market_date, known_at_utc_ns)
         except ValueError:
             return None
 
@@ -1132,8 +1140,9 @@ class FyersDataSocket:  # pylint: disable=too-many-public-methods
             EVENT_BACKFILL,
         )
         complete = request.complete and not unreconciled
+        market_date = datetime.fromtimestamp(wall_ns / 1_000_000_000, UTC).date().isoformat()
         canonical_id = (
-            self._resolve(request.symbol, request.kind)
+            self._resolve(request.symbol, request.kind, market_date, wall_ns)
             if request.status == VALID and request.symbol
             else None
         )
@@ -1453,25 +1462,54 @@ class FyersDataSocket:  # pylint: disable=too-many-public-methods
             history_requested=False,
         )
 
-    def _instrument_map(self) -> dict[str, str]:
-        """Map canonical instrument ids to subscribed provider symbols."""
-        mapping: dict[str, str] = {}
-        for symbol, sub in self._subscriptions.items():
-            mapping[self._resolve(symbol, sub.kind) or symbol] = symbol
-        return mapping
+    def _resolve_record_identity(
+        self, record: BackfillRecord
+    ) -> tuple[str | None, str | None]:
+        """Resolve one record at its event date and receive knowledge time."""
+        canonical = record.canonical_instrument_id
+        market_date = datetime.fromtimestamp(
+            int(record.event_timestamp) / 1_000_000_000, UTC
+        ).date().isoformat()
+        known_at = int(record.receive_timestamp)
+        resolutions = tuple(
+            (
+                symbol,
+                self._resolve(symbol, sub.kind, market_date, known_at),
+            )
+            for symbol, sub in self._subscriptions.items()
+        )
+        matches = tuple(
+            symbol
+            for symbol, resolved in resolutions
+            if resolved == canonical
+        )
+        if len(matches) == 1:
+            return matches[0], None
+        if len(matches) > 1:
+            return None, (
+                "canonical instrument identity is ambiguous at the record "
+                f"event date and receive knowledge time: {canonical}"
+            )
+        if any(resolved is None for _, resolved in resolutions):
+            return None, (
+                "canonical instrument identity is unresolved at the record "
+                f"event date and receive knowledge time: {canonical}"
+            )
+        return None, (
+            "canonical instrument identity mismatches the subscribed "
+            "resolution at the record event date and receive knowledge time: "
+            f"{canonical}"
+        )
 
     def _reject_record_identity(
         self,
         record: BackfillRecord,
-        instruments: Mapping[str, str],
         source: str,
     ) -> str | None:
-        """Check attribution and source authority of one typed record."""
+        """Check canonical identity presence and source authority."""
         canonical = record.canonical_instrument_id
         if not isinstance(canonical, str) or not canonical.strip():
             return "missing canonical_instrument_id"
-        if canonical not in instruments:
-            return f"canonical instrument is not subscribed: {canonical}"
         if not isinstance(source, str) or source.strip().upper() not in (
             AUTHORIZED_HISTORY_SOURCES
         ):
@@ -1511,12 +1549,11 @@ class FyersDataSocket:  # pylint: disable=too-many-public-methods
     def _record_rejection(
         self,
         record: BackfillRecord,
-        instruments: Mapping[str, str],
         source: str,
     ) -> str | None:
         """Reject a typed record that cannot support history recovery."""
         return self._reject_record_identity(
-            record, instruments, source
+            record, source
         ) or self._reject_record_values(record)
 
     def _reject_record_duplicates(
@@ -1621,7 +1658,6 @@ class FyersDataSocket:  # pylint: disable=too-many-public-methods
     ) -> BackfillValidation:
         """Validate typed records against every subscribed instrument."""
         gap = self._require_gap()
-        instruments = self._instrument_map()
         reasons: list[str] = []
         if not gap.connection_id_after:
             reasons.append("gap was not closed by a successful reconnect")
@@ -1630,14 +1666,18 @@ class FyersDataSocket:  # pylint: disable=too-many-public-methods
             if not isinstance(candidate, BackfillRecord):
                 reasons.append(f"record {index} is not a typed BackfillRecord")
                 continue
-            rejection = self._record_rejection(candidate, instruments, source)
+            rejection = self._record_rejection(candidate, source)
+            symbol: str | None = None
+            if rejection is None:
+                symbol, rejection = self._resolve_record_identity(candidate)
             if rejection is not None:
                 reasons.append(f"record {index}: {rejection}")
                 continue
+            assert symbol is not None
             valid.append(
                 _ValidatedBackfill(
                     record=candidate,
-                    symbol=instruments[candidate.canonical_instrument_id],
+                    symbol=symbol,
                     event_timestamp=int(candidate.event_timestamp),
                     receive_timestamp=int(candidate.receive_timestamp),
                     sequence=candidate.provider_sequence_if_available,
@@ -1681,11 +1721,12 @@ class FyersDataSocket:  # pylint: disable=too-many-public-methods
             and len(covered) == len(self._subscriptions)
         )
         return BackfillValidation(
-            tuple(item.record for item in valid),
-            tuple(covered),
-            tuple(missing),
-            tuple(reasons),
-            complete,
+            records=tuple(item.record for item in valid),
+            covered=tuple(covered),
+            missing=tuple(missing),
+            reasons=tuple(reasons),
+            complete=complete,
+            _validated=tuple(valid),
         )
 
     def _backfill_event(
@@ -1713,13 +1754,16 @@ class FyersDataSocket:  # pylint: disable=too-many-public-methods
             default=str,
         ).encode("utf-8")
         mono_ns = self._clock.monotonic_ns()
+        # Identity was resolved at this record's event date and receive
+        # knowledge time during validation; never substitute a current alias.
+        canonical = record.canonical_instrument_id
         event = CanonicalEvent(
             provider=PROVIDER,
             connection_id=gap.connection_id_after or self._connection_id,
             receive_wall_clock_ns=int(record.receive_timestamp),
             receive_monotonic_ns=mono_ns,
-            canonical_instrument_id=self._resolve(symbol, sub.kind) or symbol,
-            validation_status=VALID,
+            canonical_instrument_id=canonical,
+            validation_status=VALID if canonical else "IDENTITY_UNRESOLVED",
             event_type=EVENT_BACKFILL,
             symbol=symbol,
             kind=sub.kind,
@@ -1774,25 +1818,23 @@ class FyersDataSocket:  # pylint: disable=too-many-public-methods
             records=validation.records,
             reasons=validation.reasons,
         )
-        grouped: dict[str, list[BackfillRecord]] = {}
-        for record in validation.records:
-            grouped.setdefault(record.canonical_instrument_id, []).append(
-                record
-            )
         complete = classification in (HISTORY_RECOVERED, STATE_RECONCILED)
         events: list[CanonicalEvent] = []
         for symbol, sub in self._subscriptions.items():
             if symbol not in validation.covered:
                 events.append(self._gap_marker(symbol, sub, closed))
-            canonical = self._resolve(symbol, sub.kind) or symbol
             # Invalid or incomplete history is still emitted as evidence; it
             # is never collapsed to a single point or silently discarded.
-            for record in sorted(
-                grouped.get(canonical, ()),
-                key=lambda item: item.event_timestamp,
-            ):
+            # Identity failures were rejected with explicit reasons before
+            # classification, so every retained item is emitted exactly once.
+            items = (
+                item for item in validation._validated if item.symbol == symbol
+            )
+            for item in sorted(items, key=lambda item: item.event_timestamp):
                 events.append(
-                    self._backfill_event(record, symbol, sub, closed, complete)
+                    self._backfill_event(
+                        item.record, symbol, sub, closed, complete
+                    )
                 )
         return tuple(events)
 

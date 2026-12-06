@@ -1598,24 +1598,33 @@ class MarketDataService {
   Journal* journal_;
 };
 
-// Compatibility alias only. Provider symbols/keys are versioned aliases; the
-// W1 canonical_instrument_id is the primary identity and is copied from the
-// matched instrument master record, never derived from an alias at quote time.
+struct RegistryRevision;
+struct ResolutionProof;
+
+// Compatibility alias only. Provider symbols/keys are versioned aliases and
+// never establish canonical identity; quote identity requires a v2 proof.
 std::string ProvisionalPermanentId(const std::string& symbol,
                                    const std::string& provider_key);
 void ProvisionalVenueIdentity(const std::string& provider_key,
                               std::string* venue,
                               std::string* listing_id);
-// Resolve a provider key/symbol to its master record. nullptr means the
-// observation is unattributed and its canonical identity remains unknown.
-const Instrument* ResolveQuoteInstrument(
-    const std::vector<Instrument>& instruments,
-    const std::string& symbol,
-    const std::string& provider_key);
+// Resolve a provider key to a structured identity proof. Unresolved,
+// ambiguous, stale and version-mismatched results fail closed.
+bool ResolveQuoteInstrument(const RegistryRevision& revision,
+                            const std::string& provider,
+                            const std::string& provider_key,
+                            const std::string& market_date,
+                            int64_t known_at_utc_ns,
+                            ResolutionProof* out,
+                            std::string* error);
 Quote NormalizeUpstoxQuote(const Json& item,
                            const std::string& symbol,
                            const std::string& provider_key,
                            const Instrument* matched = nullptr);
+Quote NormalizeUpstoxQuote(const Json& item,
+                           const std::string& symbol,
+                           const std::string& provider_key,
+                           const ResolutionProof* proof);
 double SpreadBps(const Quote& quote);
 bool IsStale(const Quote& quote, int64_t now_ms, int max_age_seconds);
 bool IsStaleProviderUpdate(const Quote& quote,
@@ -1816,6 +1825,15 @@ bool WriteDatasetContract(const std::string& history_dir,
 bool WriteDatasetManifest(const std::string& history_dir,
                           const DatasetExpectations& expected,
                           std::string* error);
+bool WriteDatasetContractWithIdentity(const std::string& history_dir,
+                                      const DatasetExpectations& expected,
+                                      const ResolutionProof& proof,
+                                      const RegistryRevision& revision,
+                                      std::string* error);
+bool VerifyDatasetIdentitySidecar(const std::string& history_dir,
+                                  const ResolutionProof& proof,
+                                  const RegistryRevision& revision,
+                                  std::string* error);
 
 // Verification without authoritative expectations is never COMPLETE.
 DatasetVerification VerifyDataset(const std::string& history_dir,

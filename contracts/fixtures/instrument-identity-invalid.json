@@ -1,0 +1,115 @@
+{
+  "cases": [
+    {
+      "class": "UNKNOWN",
+      "error": "unknown instrument class",
+      "fields": {}
+    },
+    {
+      "class": "EQUITY_FUTURE",
+      "error": "missing required field: underlying_reference_id",
+      "fields": {
+        "contract_series_id": "X",
+        "expiry": "2026-12-31",
+        "underlying_reference_class": "CASH_EQUITY"
+      }
+    },
+    {
+      "class": "EQUITY_FUTURE",
+      "error": "invalid expiry",
+      "fields": {
+        "contract_series_id": "X",
+        "expiry": "2026-02-30",
+        "underlying_reference_class": "CASH_EQUITY",
+        "underlying_reference_id": "NSE-CASH-14cfc95d85251914eae612536c350312"
+      }
+    },
+    {
+      "class": "EQUITY_OPTION",
+      "error": "invalid strike",
+      "fields": {
+        "contract_series_id": "X",
+        "expiry": "2026-12-31",
+        "option_type": "CE",
+        "strike": "0",
+        "underlying_reference_class": "CASH_EQUITY",
+        "underlying_reference_id": "NSE-CASH-14cfc95d85251914eae612536c350312"
+      }
+    },
+    {
+      "class": "ETF",
+      "error": "series and ets must not conflict",
+      "fields": {
+        "ets": "B",
+        "isin": "INE002A01018",
+        "series": "A"
+      }
+    },
+    {
+      "class": "OTHER_APPROVED",
+      "error": "missing required field: approval_ref",
+      "fields": {
+        "contract_id": "X",
+        "contract_schema_version": "v1"
+      }
+    },
+    {
+      "class": "CASH_EQUITY",
+      "error": "invalid isin",
+      "fields": {
+        "isin": "not-an-isin",
+        "trading_series": "EQ"
+      }
+    },
+    {
+      "class": "CASH_EQUITY",
+      "error": "legacy cash identity is restricted to NSE",
+      "exchange": "BSE",
+      "fields": {
+        "isin": "INE002A01018",
+        "trading_series": "EQ"
+      }
+    },
+    {
+      "class": "CASH_EQUITY",
+      "error": "unsupported identity field: index_id",
+      "fields": {
+        "index_id": "NIFTY",
+        "isin": "INE002A01018",
+        "trading_series": "EQ"
+      }
+    },
+    {
+      "class": "EQUITY_FUTURE",
+      "error": "underlying reference ID does not match its class",
+      "fields": {
+        "contract_series_id": "X",
+        "expiry": "2026-12-31",
+        "underlying_reference_class": "CASH_EQUITY",
+        "underlying_reference_id": "REFERENCE-CURRENCY_PAIR-52f9a0f13110ede297e85bc01fe1ec24"
+      }
+    },
+    {
+      "class": "EQUITY_OPTION",
+      "error": "more than 128 total digits",
+      "fields": {
+        "contract_series_id": "NIFTY26DEC24000CE",
+        "expiry": "2026-12-31",
+        "option_type": "CE",
+        "strike": "1.22222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222",
+        "underlying_reference_class": "CASH_EQUITY",
+        "underlying_reference_id": "NSE-CASH-14cfc95d85251914eae612536c350312"
+      }
+    },
+    {
+      "class": "EQUITY_FUTURE",
+      "error": "underlying reference ID does not match its class",
+      "fields": {
+        "contract_series_id": "X",
+        "expiry": "2026-12-31",
+        "underlying_reference_class": "CASH_EQUITY",
+        "underlying_reference_id": "free-text"
+      }
+    }
+  ]
+}
