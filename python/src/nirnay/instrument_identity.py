@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from importlib import resources
+from types import MappingProxyType
 from typing import Any
 
 from ._identity_rules import CLASS_RULES, CONTRACT_DIGEST, REFERENCE_RULES
@@ -64,12 +65,27 @@ def contract_digest() -> str:
     return CONTRACT_DIGEST
 
 
-def class_rules() -> dict[str, Any]:
-    return CLASS_RULES
+def _immutable_rules(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return MappingProxyType(
+            {key: _immutable_rules(child) for key, child in value.items()}
+        )
+    if isinstance(value, list):
+        return tuple(_immutable_rules(child) for child in value)
+    return value
 
 
-def reference_rules() -> dict[str, Any]:
-    return REFERENCE_RULES
+_IMMUTABLE_CLASS_RULES = _immutable_rules(CLASS_RULES)
+_IMMUTABLE_REFERENCE_RULES = _immutable_rules(REFERENCE_RULES)
+
+
+def class_rules() -> Mapping[str, Any]:
+    """Return the normative rules without exposing mutable generated globals."""
+    return _IMMUTABLE_CLASS_RULES
+
+
+def reference_rules() -> Mapping[str, Any]:
+    return _IMMUTABLE_REFERENCE_RULES
 
 
 def _canonical_string(value: str) -> bytes:

@@ -256,6 +256,12 @@ def test_class_rules_cover_all_ten_classes() -> None:
         "COMMODITY_OPTION",
         "OTHER_APPROVED",
     }
+    with pytest.raises(TypeError):
+        class_rules()["CASH_EQUITY"] = {}
+    with pytest.raises(TypeError):
+        class_rules()["CASH_EQUITY"]["identity_fields"][0] = "changed"
+    with pytest.raises(AttributeError):
+        class_rules()["CASH_EQUITY"]["identity_fields"].append("changed")
 
 
 def test_underlier_classes_are_enforced() -> None:
