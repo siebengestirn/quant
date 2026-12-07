@@ -1,6 +1,7 @@
 #include "quant.hpp"
 
 #include "quant/instrument_identity.hpp"
+#include "upstox_readonly.hpp"
 
 #include <zlib.h>
 
@@ -2677,6 +2678,75 @@ void TestMixedJournalCompleteReinitialization() {
         "universe recovery ignores unrelated records");
   reopened.Close();
   std::filesystem::remove_all(directory);
+}
+
+void TestUpstoxReadOnlyContracts() {
+  using namespace nirnay;
+  UpstoxReadOnlySnapshot snapshot;
+  Json profile;
+  std::string error;
+  Check(
+      Json::Parse(
+          R"({"user_id":"offline-user","is_active":true,"exchanges":["NSE"],"products":["CNC","MIS"],"order_types":["MARKET","LIMIT"]})",
+          &profile,
+          &error),
+      "profile fixture parses");
+  Check(ParseUpstoxProfileReadOnly(profile, &snapshot) &&
+            snapshot.profile_active && snapshot.nse_entitled &&
+            snapshot.delivery_product_enabled &&
+            snapshot.intraday_product_enabled &&
+            snapshot.market_and_limit_enabled,
+        "documented profile capabilities are bound");
+  Json ips;
+  Check(Json::Parse(
+            R"({"primary_ip":"203.0.113.10","secondary_ip":"203.0.113.11"})",
+            &ips,
+            &error),
+        "registered IP fixture parses");
+  Check(ParseUpstoxStaticIpsReadOnly(ips, &snapshot) &&
+            snapshot.registered_ip_count == 2,
+        "registered IP metadata is parsed without asserting egress");
+  Json kill_switch;
+  Check(
+      Json::Parse(
+          R"([{"segment":"NSE_FO","segment_status":"ACTIVE","kill_switch_enabled":true},{"segment":"NSE_EQ","segment_status":"ACTIVE","kill_switch_enabled":false}])",
+          &kill_switch,
+          &error),
+      "kill-switch array fixture parses");
+  Check(ParseUpstoxKillSwitchReadOnly(kill_switch, &snapshot) &&
+            snapshot.nse_eq_segment_active &&
+            !snapshot.nse_eq_kill_switch_enabled,
+        "per-segment kill-switch state is not inferred from exchange status");
+  Json funds;
+  Check(Json::Parse(R"({"equity":{"available_margin":0}})", &funds, &error),
+        "funds fixture parses");
+  Check(ParseUpstoxFundsReadOnly(funds, &snapshot) && !snapshot.funds_available,
+        "zero available funds remain zero rather than a risk assumption");
+
+  Json missing;
+  Check(Json::Parse("[]", &missing, &error), "empty segment fixture parses");
+  Check(!ParseUpstoxKillSwitchReadOnly(missing, &snapshot),
+        "missing NSE_EQ segment is rejected");
+  Json duplicate;
+  Check(
+      Json::Parse(
+          R"([{"segment":"NSE_EQ","segment_status":"ACTIVE","kill_switch_enabled":false},{"segment":"NSE_EQ","segment_status":"INACTIVE","kill_switch_enabled":true}])",
+          &duplicate,
+          &error),
+      "duplicate segment fixture parses");
+  Check(!ParseUpstoxKillSwitchReadOnly(duplicate, &snapshot),
+        "duplicate/conflicting segment states are rejected");
+  Json bad_ip;
+  Check(Json::Parse(R"({"primary_ip":"not-an-ip"})", &bad_ip, &error),
+        "invalid IP fixture parses");
+  Check(!ParseUpstoxStaticIpsReadOnly(bad_ip, &snapshot),
+        "invalid registered IP is rejected");
+  Json bad_funds;
+  Check(Json::Parse(
+            R"({"equity":{"available_margin":null}})", &bad_funds, &error),
+        "null funds fixture parses");
+  Check(!ParseUpstoxFundsReadOnly(bad_funds, &snapshot),
+        "null funds evidence is rejected");
 }
 
 void TestConfigParsing() {
@@ -5656,6 +5726,7 @@ int main() {
   TestAccountingReplayIntegrity();
   TestCanonicalDateFixture();
   TestMoneyAdversarial();
+  TestUpstoxReadOnlyContracts();
   TestConfigParsing();
   TestCosts();
   TestAccounting();

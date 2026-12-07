@@ -1,5 +1,6 @@
 #include "quant.hpp"
 #include "execution.hpp"
+#include "upstox_readonly.hpp"
 
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -660,6 +661,25 @@ int CommandBrokers(App& app) {
     std::cout << "  " << name << " data: "
               << (feed.available ? "WORKING (read-only)" : "NOT AVAILABLE")
               << " — " << feed.detail << "\n";
+  }
+  const nirnay::UpstoxReadOnlyGateway upstox_account(app.config);
+  const nirnay::UpstoxReadOnlySnapshot account = upstox_account.Check();
+  std::cout << "  UPSTOX account evidence: read_ok=" << account.read_ok
+            << " active=" << account.profile_active
+            << " nse=" << account.nse_entitled
+            << " delivery=" << account.delivery_product_enabled
+            << " intraday=" << account.intraday_product_enabled
+            << " market_limit=" << account.market_and_limit_enabled
+            << " nse_eq_active=" << account.nse_eq_segment_active
+            << " kill_switch=" << account.nse_eq_kill_switch_enabled
+            << " funds_available=" << account.funds_available
+            << " registered_ip_count=" << account.registered_ip_count << "\n"
+            << "    " << account.detail << "\n";
+  if (account.read_ok) {
+    std::cout << "    profile_sha256=" << account.profile_sha256 << "\n"
+              << "    static_ip_sha256=" << account.static_ip_sha256 << "\n"
+              << "    kill_switch_sha256=" << account.kill_switch_sha256 << "\n"
+              << "    funds_sha256=" << account.funds_sha256 << "\n";
   }
   const ZerodhaGateway gateway(app.config, nullptr);
   std::string detail;

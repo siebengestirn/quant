@@ -107,6 +107,7 @@ add_library(quant_core
   src/dataset.cpp
   src/zerodha.cpp
   src/kdbx.cpp
+  src/upstox_readonly.cpp
   src/execution.cpp
 )
 target_include_directories(quant_core PUBLIC
@@ -121,6 +122,7 @@ add_library(quant_core_legacy
   src/dataset.cpp
   src/zerodha.cpp
   src/kdbx.cpp
+  src/upstox_readonly.cpp
   src/execution.cpp
 )
 target_include_directories(quant_core_legacy PUBLIC
