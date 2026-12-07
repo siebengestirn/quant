@@ -276,6 +276,44 @@ struct KdbxStatus {
   std::string detail;
 };
 
+struct ExchangeSession {
+  std::string calendar_id;
+  std::string session_id;
+  std::string market_date;
+  int64_t open_ms = 0;
+  int64_t close_ms = 0;
+  std::string status;
+};
+
+// A digest-pinned exchange-calendar artifact. Digest verification establishes
+// byte integrity only; exchange provenance remains deployment evidence.
+class ExchangeCalendar {
+ public:
+  static std::shared_ptr<const ExchangeCalendar> Load(
+      const std::string& path,
+      const std::string& expected_sha256,
+      bool allow_synthetic,
+      std::string* error);
+  bool SessionAt(int64_t now_ms,
+                 ExchangeSession* session,
+                 std::string* error) const;
+  const std::string& calendar_id() const {
+    return calendar_id_;
+  }
+  const std::string& source_sha256() const {
+    return source_sha256_;
+  }
+  bool synthetic() const {
+    return synthetic_;
+  }
+
+ private:
+  std::string calendar_id_;
+  std::string source_sha256_;
+  bool synthetic_ = false;
+  std::vector<ExchangeSession> sessions_;
+};
+
 struct Config {
   Mode mode = Mode::kDisabled;
   bool live_trading_enabled = false;
@@ -315,6 +353,10 @@ struct Config {
   std::string history_raw_dir = "data/cache/raw";
   std::string report_dir = "data/reports";
   std::vector<std::string> index_symbols;
+  std::string exchange_calendar_path;
+  std::string exchange_calendar_sha256;
+  bool allow_synthetic_exchange_calendar = false;
+  std::shared_ptr<const ExchangeCalendar> exchange_calendar;
   KdbxConfig kdbx;
 };
 
@@ -862,6 +904,9 @@ struct DailyRiskState {
   Money low_equity;
   Money realized_pnl;
   Money unrealized_pnl;
+  // Runtime authorization gate; established only by clean initialization or
+  // successful journal reconstruction, never inferred from process startup.
+  bool recovery_verified = false;
   bool halted = false;
   std::string halt_reason;
 };
@@ -981,8 +1026,11 @@ class RiskEngine {
   }
 
  private:
+  void InitializeAuthority();
   Config config_;
   std::shared_ptr<DailyRiskState> state_;
+  std::shared_ptr<const ExchangeCalendar> exchange_calendar_;
+  std::string exchange_calendar_error_;
   Journal* journal_ = nullptr;
   std::shared_ptr<std::recursive_mutex> authority_lock_ =
       std::make_shared<std::recursive_mutex>();
@@ -1119,12 +1167,17 @@ class Journal {
 
  private:
   std::string path_;
+  std::string journal_name_;
   uint64_t next_sequence_ = 1;
   size_t size_ = 0;
   bool healthy_ = false;
   bool locked_ = false;
   std::thread::id writer_thread_;
   int lock_fd_ = -1;
+  int dir_fd_ = -1;
+  int append_fd_ = -1;
+  dev_t journal_device_ = 0;
+  ino_t journal_inode_ = 0;
 };
 
 // KDB-X is a materialised analytical projection of the C++ journal. A
@@ -1645,6 +1698,13 @@ std::vector<Instrument> ApplyEligibility(
 // C API (k.h) over loopback IPC. Only whitelisted .quant.* functions may be
 // invoked; arbitrary q expressions are never accepted from callers.
 // ---------------------------------------------------------------------------
+enum class KdbxWriteStatus {
+  kNotAttempted,
+  kApplied,
+  kDuplicateIdentical,
+  kRejected
+};
+
 class KdbxClient {
  public:
   explicit KdbxClient(KdbxConfig config);
@@ -1656,6 +1716,7 @@ class KdbxClient {
   bool Connect(std::string* error);
   void Disconnect();
   bool connected() const;
+  KdbxWriteStatus last_write_status() const;
 
   bool Reset(std::string* error);
   bool IngestQuote(const Quote& quote,

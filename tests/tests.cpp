@@ -4,20 +4,41 @@
 
 #include <zlib.h>
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+
+#include <array>
+#include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <sstream>
 #include <string>
+#include <sys/stat.h>
+#include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace quant {
+
+// Native test seams implemented beside their production consumers. They remain
+// outside the public header so this task does not change the library contract.
+std::vector<std::pair<std::string, std::string>> HistoryRequestBatches(
+    int64_t now_ms, size_t history_days);
+std::string HistoryRawResponsePath(const std::string& directory,
+                                   const std::string& symbol,
+                                   const std::string& content);
+
 namespace {
 
 int g_failures = 0;
@@ -44,9 +65,153 @@ void Near(double actual,
 }
 
 std::string TempPath(const std::string& name) {
-  return (std::filesystem::temp_directory_path() / ("quant_test_" + name))
-      .string();
+  static const std::filesystem::path root = [] {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() /
+        ("quant_test_" + std::to_string(getpid()));
+    std::filesystem::create_directories(path);
+    std::filesystem::permissions(path, std::filesystem::perms::owner_all);
+    return path;
+  }();
+  return (root / name).string();
 }
+
+std::string ReadBinaryFile(const std::string& path) {
+  std::ifstream input(path, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(input)),
+                     std::istreambuf_iterator<char>());
+}
+
+void WriteBinaryFile(const std::string& path, const std::string& content) {
+  std::ofstream output(path, std::ios::binary | std::ios::trunc);
+  output.write(content.data(), static_cast<std::streamsize>(content.size()));
+}
+
+std::string LoopbackResponse(
+    const std::string& status,
+    const std::string& body,
+    const std::vector<std::pair<std::string, std::string>>& headers = {}) {
+  std::string response = "HTTP/1.1 " + status + "\r\n";
+  for (const auto& [name, value] : headers)
+    response += name + ": " + value + "\r\n";
+  response += "Content-Length: " + std::to_string(body.size()) +
+              "\r\nConnection: close\r\n\r\n";
+  response += body;
+  return response;
+}
+
+class LoopbackHttpServer {
+ public:
+  using Handler = std::function<std::string(const std::string&)>;
+
+  explicit LoopbackHttpServer(Handler handler) : handler_(std::move(handler)) {
+    listen_fd_ = socket(AF_INET, SOCK_STREAM, 0);
+    if (listen_fd_ < 0)
+      return;
+    int reuse = 1;
+    setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = 0;
+    if (bind(listen_fd_,
+             reinterpret_cast<sockaddr*>(&address),
+             sizeof(address)) != 0 ||
+        listen(listen_fd_, 4) != 0) {
+      close(listen_fd_);
+      listen_fd_ = -1;
+      return;
+    }
+    socklen_t size = sizeof(address);
+    if (getsockname(listen_fd_, reinterpret_cast<sockaddr*>(&address), &size) !=
+        0) {
+      close(listen_fd_);
+      listen_fd_ = -1;
+      return;
+    }
+    port_ = ntohs(address.sin_port);
+    worker_ = std::thread([this]() { Run(); });
+  }
+
+  ~LoopbackHttpServer() {
+    Stop();
+  }
+
+  bool valid() const {
+    return port_ != 0;
+  }
+  std::string Url(const std::string& path) const {
+    return "http://127.0.0.1:" + std::to_string(port_) + path;
+  }
+  int request_count() const {
+    return requests_.load();
+  }
+  const std::string& last_request() const {
+    return last_request_;
+  }
+  void Stop() {
+    stopping_.store(true);
+    if (worker_.joinable())
+      worker_.join();
+    if (listen_fd_ >= 0) {
+      close(listen_fd_);
+      listen_fd_ = -1;
+    }
+  }
+
+ private:
+  void Run() {
+    while (!stopping_.load()) {
+      pollfd descriptor{listen_fd_, POLLIN, 0};
+      const int ready = poll(&descriptor, 1, 100);
+      if (ready < 0 && errno == EINTR)
+        continue;
+      if (ready <= 0)
+        continue;
+      const int client = accept(listen_fd_, nullptr, nullptr);
+      if (client < 0)
+        continue;
+      timeval timeout{5, 0};
+      setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+      std::string request;
+      char buffer[4096];
+      while (request.find("\r\n\r\n") == std::string::npos &&
+             request.size() < 16384) {
+        const ssize_t count = recv(client, buffer, sizeof(buffer), 0);
+        if (count < 0 && errno == EINTR)
+          continue;
+        if (count <= 0)
+          break;
+        request.append(buffer, static_cast<size_t>(count));
+      }
+      ++requests_;
+      last_request_ = request;
+      const std::string response = handler_(request);
+      size_t sent = 0;
+      while (sent < response.size()) {
+        const ssize_t count = send(client,
+                                   response.data() + sent,
+                                   response.size() - sent,
+                                   MSG_NOSIGNAL);
+        if (count < 0 && errno == EINTR)
+          continue;
+        if (count <= 0)
+          break;
+        sent += static_cast<size_t>(count);
+      }
+      close(client);
+      return;  // Each fixture needs at most one accepted request.
+    }
+  }
+
+  Handler handler_;
+  int listen_fd_ = -1;
+  int port_ = 0;
+  std::thread worker_;
+  std::atomic<bool> stopping_{false};
+  std::atomic<int> requests_{0};
+  std::string last_request_;
+};
 
 Json ReadIdentityFixtureFile(const std::string& name) {
   std::ifstream input("contracts/fixtures/" + name);
@@ -213,8 +378,51 @@ PaperOrder* TestIntent(PaperBroker& broker,
   return order;
 }
 
+std::shared_ptr<const ExchangeCalendar> TestExchangeCalendar() {
+  static const std::shared_ptr<const ExchangeCalendar> calendar = [] {
+    Json::Object root;
+    root["schema_version"] = Json::String("exchange-calendar-v1");
+    root["calendar_id"] = Json::String("SYNTHETIC-NSE-CALENDAR-v1");
+    root["exchange"] = Json::String("NSE");
+    root["segment"] = Json::String("NSE_EQ");
+    root["timezone"] = Json::String("Asia/Kolkata");
+    root["source_class"] = Json::String("SYNTHETIC_TEST");
+    std::vector<Json> sessions;
+    const time_t first = static_cast<time_t>(1577836800);  // 2020-01-01 UTC.
+    for (int day = 0; day < 366 * 11; ++day) {
+      const time_t midnight = first + static_cast<time_t>(day) * 86400;
+      std::tm tm{};
+      gmtime_r(&midnight, &tm);
+      std::ostringstream date;
+      date << std::put_time(&tm, "%Y-%m-%d");
+      Json::Object session;
+      session["session_id"] =
+          Json::String("NSE_EQ|" + date.str() + "|NORMAL_OPEN");
+      session["market_date"] = Json::String(date.str());
+      session["open_ms"] = Json::Integer(
+          static_cast<int64_t>(midnight + 3 * 3600 + 45 * 60) * 1000);
+      session["close_ms"] =
+          Json::Integer(static_cast<int64_t>(midnight + 10 * 3600) * 1000);
+      session["status"] = Json::String("NORMAL_OPEN");
+      sessions.push_back(Json::ObjectValue(std::move(session)));
+    }
+    root["sessions"] = Json::Array(std::move(sessions));
+    const std::string content = Json::ObjectValue(std::move(root)).Dump();
+    const std::string path = TempPath("synthetic_exchange_calendar.json");
+    WriteBinaryFile(path, content);
+    std::string error;
+    auto loaded =
+        ExchangeCalendar::Load(path, Sha256Hex(content), true, &error);
+    Check(loaded != nullptr, "synthetic exchange calendar loads: " + error);
+    return loaded;
+  }();
+  return calendar;
+}
+
 Config TestConfig() {
   Config config;
+  config.exchange_calendar = TestExchangeCalendar();
+  config.allow_synthetic_exchange_calendar = true;
   config.initial_capital = Money::FromRupees(500.0);
   config.risk_per_trade_fraction = 0.02;
   config.max_open_positions = 1;
@@ -659,6 +867,95 @@ void TestPaperRehydration() {
   Check(accounting_events() == before,
         "rejected posting appended no accounting event");
   journal.Close();
+}
+
+void TestMixedJournalCompleteReinitialization() {
+  const std::string directory = TempPath("mixed_reinitialization");
+  std::filesystem::remove_all(directory);
+  std::filesystem::create_directories(directory);
+  const std::string journal_path = directory + "/app.jnl";
+  const std::string snapshot_path = directory + "/risk.snap";
+  const std::string universe_path = directory + "/universe.csv";
+  std::string error;
+  Journal journal;
+  Check(journal.Open(journal_path, &error), "mixed journal initially opens");
+
+  DailyRiskState risk;
+  risk.date = "2026-12-06";
+  risk.starting_equity = Money::FromRupees(100000.0);
+  risk.current_equity = risk.starting_equity;
+  risk.peak_equity = risk.starting_equity;
+  risk.low_equity = risk.starting_equity;
+  risk.realized_pnl = Money::FromPaise(0);
+  risk.unrealized_pnl = Money::FromPaise(0);
+  Check(AppendRiskEvent(
+            &journal, "RISK_SESSION_INITIALIZED", &risk, 1000, &error),
+        "mixed journal contains durable risk state");
+
+  auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
+  PaperBroker initial(TestConfig(), &journal, portfolio);
+  const PaperOrder* order = TestIntent(
+      initial, "AAA", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
+  Check(order != nullptr, "mixed journal contains an actual order transition");
+  const std::string order_id = order == nullptr ? "" : order->id;
+
+  Json::Object consumed;
+  consumed["action"] = Json::String("RISK_AUTH_CONSUMED");
+  consumed["signature"] = Json::String("mixed-authorization-signature");
+  consumed["order_id"] = Json::String(order_id);
+  Event consumption;
+  consumption.type = EventType::kHeartbeat;
+  consumption.payload = Json::ObjectValue(consumed).Dump();
+  Check(journal.Append(&consumption, &error),
+        "mixed journal contains authorization consumption");
+
+  Json::Object conditional;
+  conditional["action"] = Json::String("PAPER_ENTRY_CONDITIONAL");
+  conditional["symbol"] = Json::String("AAA");
+  conditional["qty"] = Json::Number(2.0);
+  conditional["price_paise"] = Json::Number(10000.0);
+  Event intent;
+  intent.type = EventType::kPaperIntent;
+  intent.payload = Json::ObjectValue(conditional).Dump();
+  Check(journal.Append(&intent, &error),
+        "conditional non-order paper intent recorded");
+
+  Json::Object heartbeat;
+  heartbeat["action"] = Json::String("APPLICATION_HEARTBEAT");
+  heartbeat["status"] = Json::String("OK");
+  Event unrelated;
+  unrelated.type = EventType::kHeartbeat;
+  unrelated.payload = Json::ObjectValue(heartbeat).Dump();
+  Check(journal.Append(&unrelated, &error),
+        "unrelated structured heartbeat recorded");
+  Event plain_quote;
+  plain_quote.type = EventType::kQuote;
+  plain_quote.payload = "provider payload that is not JSON";
+  Check(journal.Append(&plain_quote, &error),
+        "unrelated non-JSON event recorded");
+  journal.Close();
+
+  // Mirror Initialize's complete startup sequence, not just one reducer.
+  Journal reopened;
+  Check(reopened.Open(journal_path, &error),
+        "mixed journal reopens for complete initialization");
+  DailyRiskState recovered;
+  Check(RecoverRiskStateFromJournal(
+            snapshot_path, &reopened, &recovered, "PRIMARY", &error),
+        "mixed journal completes risk recovery");
+  Check(recovered.date == risk.date && recovered.journal_sequence == 1,
+        "mixed recovery preserves authoritative risk watermark");
+  Check(RecoverUniversePublication(universe_path, &reopened, nullptr, &error),
+        "universe recovery ignores all unrelated heartbeat actions");
+  PaperBroker restarted(TestConfig(), &reopened, portfolio);
+  Check(restarted.RehydrateFromJournal(&error),
+        "paper recovery ignores conditional and unrelated records");
+  Check(restarted.order_count() == 1 && restarted.Find(order_id) != nullptr,
+        "complete restart restores exactly the actual order");
+  Check(restarted.RehydrateFromJournal(&error),
+        "reinitialization rebuilds consumption state without duplication");
+  reopened.Close();
+  std::filesystem::remove_all(directory);
 }
 
 void TestAssetAndComplianceContracts() {
@@ -1756,6 +2053,159 @@ void TestPublicationFilesystemBoundary() {
   recover_journal.Close();
 }
 
+void TestHistoryPublicationFilesystem() {
+  const std::string directory = TempPath("history_publication_boundary");
+  std::filesystem::remove_all(directory);
+  std::filesystem::create_directories(directory);
+  const std::string path = directory + "/history.csv";
+  const std::string legacy_staging = path + ".staging";
+  const std::string external = directory + "/external.txt";
+  const std::string unrelated = directory + "/unrelated.bin";
+  WriteBinaryFile(external, "external-unchanged");
+  WriteBinaryFile(unrelated, "unrelated-unchanged");
+  std::string error;
+
+  std::filesystem::create_symlink(external, legacy_staging);
+  Check(PublishHistoryFile(path, "symlink-safe\n", &error),
+        "legacy staging symlink does not block unique history staging");
+  Check(std::filesystem::is_symlink(legacy_staging) &&
+            ReadBinaryFile(external) == "external-unchanged" &&
+            ReadBinaryFile(path) == "symlink-safe\n",
+        "history publication never follows or removes a staging symlink");
+  std::filesystem::remove(legacy_staging);
+
+  Check(mkfifo(legacy_staging.c_str(), 0600) == 0,
+        "legacy staging FIFO fixture created");
+  Check(PublishHistoryFile(path, "fifo-safe\n", &error),
+        "legacy staging FIFO cannot block or consume history payload");
+  struct stat fifo_metadata{};
+  Check(lstat(legacy_staging.c_str(), &fifo_metadata) == 0 &&
+            S_ISFIFO(fifo_metadata.st_mode) &&
+            ReadBinaryFile(path) == "fifo-safe\n",
+        "legacy staging FIFO remains untouched after publication");
+
+  std::filesystem::remove(path);
+  std::filesystem::create_symlink(external, path);
+  Check(PublishHistoryFile(path, "final-safe\n", &error),
+        "final symlink is atomically replaced rather than followed");
+  Check(!std::filesystem::is_symlink(path) &&
+            ReadBinaryFile(path) == "final-safe\n" &&
+            ReadBinaryFile(external) == "external-unchanged",
+        "final symlink target remains unchanged");
+
+  const std::string payload_a = "publisher-a\n" + std::string(262144, 'A');
+  const std::string payload_b = "publisher-b\n" + std::string(262144, 'B');
+  std::atomic<bool> start{false};
+  bool published_a = false;
+  bool published_b = false;
+  std::string error_a;
+  std::string error_b;
+  std::thread first([&]() {
+    while (!start.load())
+      std::this_thread::yield();
+    published_a = PublishHistoryFile(path, payload_a, &error_a);
+  });
+  std::thread second([&]() {
+    while (!start.load())
+      std::this_thread::yield();
+    published_b = PublishHistoryFile(path, payload_b, &error_b);
+  });
+  start.store(true);
+  first.join();
+  second.join();
+  Check(published_a && published_b,
+        "concurrent history publishers serialize without shared-file failure");
+  const std::string winner = ReadBinaryFile(path);
+  Check(winner == payload_a || winner == payload_b,
+        "exactly one complete concurrent history payload wins");
+  size_t leftover_staging = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+    const std::string name = entry.path().filename().string();
+    if (name.find("history.csv.staging.") == 0)
+      ++leftover_staging;
+  }
+  Check(leftover_staging == 0,
+        "serialized publication cleans every unique staging file");
+  Check(lstat(legacy_staging.c_str(), &fifo_metadata) == 0 &&
+            S_ISFIFO(fifo_metadata.st_mode) &&
+            ReadBinaryFile(unrelated) == "unrelated-unchanged" &&
+            ReadBinaryFile(external) == "external-unchanged",
+        "concurrent publication leaves unrelated filesystem objects unchanged");
+  std::filesystem::remove_all(directory);
+}
+
+void TestHistoryRequestAndRawBoundaries() {
+  std::tm fixed_tm{};
+  fixed_tm.tm_year = 126;
+  fixed_tm.tm_mon = 10;
+  fixed_tm.tm_mday = 29;
+  const int64_t fixed_now_ms =
+      static_cast<int64_t>(timegm(&fixed_tm)) * 1000;  // 2026-11-29 UTC.
+  const auto one = HistoryRequestBatches(fixed_now_ms, 1);
+  Check(one.size() == 1 && one.front().first == "2026-11-29" &&
+            one.front().second == "2026-11-29",
+        "one configured history day is one inclusive fixed-clock batch");
+  const auto full = HistoryRequestBatches(fixed_now_ms, 365);
+  Check(full.size() == 1 && full.front().first == "2025-11-30" &&
+            full.front().second == "2026-11-29",
+        "365 configured history days exactly fill the provider batch limit");
+  const auto split = HistoryRequestBatches(fixed_now_ms, 366);
+  Check(split.size() == 2 && split[0].first == "2025-11-29" &&
+            split[0].second == "2026-11-28" && split[1].first == "2026-11-29" &&
+            split[1].second == "2026-11-29",
+        "366 days split into non-overlapping 365+1 provider batches");
+  const auto leap_window = HistoryRequestBatches(fixed_now_ms, 730);
+  Check(leap_window.size() == 2 && leap_window[0].first == "2024-11-30" &&
+            leap_window[0].second == "2025-11-29" &&
+            leap_window[1].first == "2025-11-30" &&
+            leap_window[1].second == "2026-11-29",
+        "fixed-clock batching honors configured multi-year lookback exactly");
+  Check(HistoryRequestUrl(
+            "NSE_EQ|INE002A01018", split[0].second, split[0].first) ==
+            "https://api.upstox.com/v3/historical-candle/"
+            "NSE_EQ%7CINE002A01018/days/1/2026-11-28/2025-11-29",
+        "fixed-clock provider batch URL binds exact from/to dates");
+  Check(HistoryRequestBatches(fixed_now_ms, 0).empty() &&
+            HistoryRequestBatches(fixed_now_ms, 365001).empty(),
+        "invalid or unbounded history windows fail closed");
+
+  const std::string directory = TempPath("history_raw_boundary");
+  std::filesystem::remove_all(directory);
+  const std::string raw_directory = directory + "/raw";
+  std::filesystem::create_directories(raw_directory);
+  for (const std::string& symbol :
+       {"../../escape", "/tmp/absolute", "A/B", "A\\B", "..", "NIFTY 50"}) {
+    const std::string raw =
+        HistoryRawResponsePath(raw_directory, symbol, "payload");
+    const std::string prefix = raw_directory + "/";
+    Check(raw.find(prefix) == 0 &&
+              raw.substr(prefix.size()).find_first_of("/\\") ==
+                  std::string::npos &&
+              std::filesystem::path(raw).parent_path() ==
+                  std::filesystem::path(raw_directory),
+          "provider symbol cannot escape raw directory: " + symbol);
+  }
+  const std::string raw_path =
+      HistoryRawResponsePath(raw_directory, "../../escape", "safe-payload");
+  const std::string external = directory + "/external";
+  WriteBinaryFile(external, "unchanged");
+  std::filesystem::create_symlink(external, raw_path);
+  std::string error;
+  Check(PublishHistoryFile(raw_path, "safe-payload", &error) &&
+            !std::filesystem::is_symlink(raw_path) &&
+            ReadBinaryFile(raw_path) == "safe-payload" &&
+            ReadBinaryFile(external) == "unchanged",
+        "raw-response symlink is replaced without following its target");
+  std::filesystem::remove(raw_path);
+  Check(mkfifo(raw_path.c_str(), 0600) == 0,
+        "raw-response FIFO fixture created");
+  Check(PublishHistoryFile(raw_path, "safe-payload", &error) &&
+            ReadBinaryFile(raw_path) == "safe-payload" &&
+            ReadBinaryFile(external) == "unchanged",
+        "raw-response FIFO cannot redirect or block publication");
+  std::filesystem::remove_all(directory);
+}
+
 void TestUniverseTransactionConsistency() {
   const std::string path = TempPath("universe_tx.csv");
   const std::string journal_path = TempPath("universe_tx.jnl");
@@ -2317,6 +2767,187 @@ void TestMoney() {
   Check(Money::FromRupees(1.0) < Money::FromRupees(2.0), "money comparison");
 }
 
+void TestExchangeCalendarAndPnlRecovery() {
+  std::string error;
+  const auto calendar = TestExchangeCalendar();
+  const time_t boundary =
+      static_cast<time_t>(1704133800);  // 2024-01-01 18:30 UTC.
+  ExchangeSession session;
+  Check(calendar->SessionAt(
+            static_cast<int64_t>(boundary) * 1000, &session, &error),
+        "calendar resolves session across UTC date boundary: " + error);
+  Check(session.market_date == "2024-01-02" &&
+            session.session_id == "NSE_EQ|2024-01-02|NORMAL_OPEN",
+        "session identity uses exchange date rather than UTC date");
+
+  Config missing_calendar;
+  RiskEngine missing_engine(missing_calendar);
+  const RiskDecision missing_decision =
+      missing_engine.Evaluate(GoodSignal(FeatureSet{}),
+                              GoodQuote(),
+                              Portfolio(Money::FromRupees(500.0)),
+                              NowMs());
+  Check(!missing_decision.approved &&
+            missing_decision.reason.find("calendar") != std::string::npos,
+        "risk evaluation fails closed without exchange calendar");
+
+  const std::string directory = TempPath("risk_pnl_composition");
+  std::filesystem::remove_all(directory);
+  std::filesystem::create_directories(directory);
+  const std::string journal_path = directory + "/events.jnl";
+  const std::string snapshot_path = directory + "/risk.snap";
+  Journal journal;
+  Check(journal.Open(journal_path, &error), "P&L composition journal opens");
+  auto state = std::make_shared<DailyRiskState>();
+  RiskEngine engine(TestConfig(), state, &journal);
+  Portfolio portfolio(Money::FromRupees(500.0));
+  const Signal signal = GoodSignal(FeatureSet{});
+  const Quote quote = GoodQuote();
+  const int64_t now = NowMs();
+  (void)engine.Evaluate(signal, quote, portfolio, now);
+  Check(state->journal_sequence == 1, "initial risk session is durable");
+  CostBreakdown costs;
+  costs.status = CalculationStatus::kCalculated;
+  costs.brokerage = Money::FromPaise(0);
+  costs.stt = Money::FromPaise(0);
+  costs.exchange_fee = Money::FromPaise(0);
+  costs.gst = Money::FromPaise(0);
+  costs.sebi = Money::FromPaise(0);
+  costs.stamp = Money::FromPaise(0);
+  costs.dp = Money::FromPaise(0);
+  costs.slippage = Money::FromPaise(0);
+  costs.total = Money::FromPaise(0);
+  Check(portfolio.Buy("TEST", 1, Money::FromRupees(100.0), costs, &error),
+        "first position opens");
+  Check(portfolio.MarkToMarket("TEST", Money::FromRupees(110.0), &error),
+        "first position marks profit");
+  Check(portfolio.Sell("TEST", 1, Money::FromRupees(110.0), costs, &error),
+        "first position realizes profit");
+  (void)engine.Evaluate(signal, quote, portfolio, now);
+  Check(state->journal_sequence == 2 && state->realized_pnl.paise() == 1000,
+        "realized P&L change is persisted");
+  Check(portfolio.Buy("TEST", 1, Money::FromRupees(110.0), costs, &error),
+        "second position opens");
+  Check(portfolio.MarkToMarket("TEST", Money::FromRupees(120.0), &error),
+        "second position marks profit");
+  Check(portfolio.Sell("TEST", 1, Money::FromRupees(120.0), costs, &error),
+        "second position realizes profit");
+  Check(portfolio.Buy("TEST", 1, Money::FromRupees(120.0), costs, &error),
+        "third position opens");
+  Check(portfolio.MarkToMarket("TEST", Money::FromRupees(110.0), &error),
+        "third position marks offsetting unrealized loss");
+  Check(portfolio.equity().paise() == state->current_equity.paise(),
+        "fixture has unchanged total equity before P&L-only update");
+  const Money prior_realized = state->realized_pnl;
+  const Money prior_unrealized = state->unrealized_pnl;
+  (void)engine.Evaluate(signal, quote, portfolio, now);
+  Check(state->journal_sequence == 3,
+        "P&L-only composition change forces a new durable event");
+  Check(state->realized_pnl != prior_realized &&
+            state->unrealized_pnl != prior_unrealized,
+        "fixture changes both P&L components without changing equity");
+  journal.Close();
+
+  DailyRiskState recovered;
+  Check(RecoverRiskState(snapshot_path, journal_path, &recovered, &error),
+        "P&L-only state reconstructs from journal: " + error);
+  Check(recovered.recovery_verified &&
+            recovered.realized_pnl == state->realized_pnl &&
+            recovered.unrealized_pnl == state->unrealized_pnl &&
+            recovered.current_equity == state->current_equity,
+        "recovery preserves exact equity and P&L composition");
+
+  Journal restarted;
+  Check(restarted.Open(journal_path, &error), "nonempty journal reopens");
+  auto unrecovered = std::make_shared<DailyRiskState>();
+  RiskEngine blocked(TestConfig(), unrecovered, &restarted);
+  const RiskDecision decision = blocked.Evaluate(signal, quote, portfolio, now);
+  Check(!decision.approved &&
+            decision.reason.find("recovery required") != std::string::npos,
+        "nonempty journal cannot authorize exposure without recovery");
+  restarted.Close();
+}
+
+void TestJournalCanonicalAndFilesystemSafety() {
+  std::string error;
+  const std::string directory = TempPath("journal_filesystem_safety");
+  std::filesystem::remove_all(directory);
+  std::filesystem::create_directories(directory);
+  const std::string path = directory + "/events.jnl";
+  {
+    Journal journal;
+    Check(journal.Open(path, &error), "canonical safety journal opens");
+    Event event;
+    event.type = EventType::kHeartbeat;
+    event.timestamp_ms = 1;
+    event.payload = std::string("\xab", 1);
+    Check(journal.Append(&event, &error), "binary payload event appends");
+    journal.Close();
+  }
+  const std::string original = ReadBinaryFile(path);
+  const size_t payload_offset = original.find("ab|");
+  Check(payload_offset != std::string::npos,
+        "binary payload hex fixture is present");
+  std::string uppercase = original;
+  uppercase.replace(payload_offset, 2, "AB");
+  WriteBinaryFile(path, uppercase);
+  {
+    Journal journal;
+    Check(!journal.Open(path, &error) &&
+              error.find("noncanonical") != std::string::npos,
+          "uppercase noncanonical payload hex is rejected");
+  }
+  std::string odd = original;
+  odd.erase(payload_offset + 1, 1);
+  WriteBinaryFile(path, odd);
+  {
+    Journal journal;
+    Check(!journal.Open(path, &error) &&
+              error.find("noncanonical") != std::string::npos,
+          "odd-length payload hex is rejected");
+  }
+  std::string invalid = original;
+  invalid[payload_offset] = 'g';
+  WriteBinaryFile(path, invalid);
+  {
+    Journal journal;
+    Check(!journal.Open(path, &error) &&
+              error.find("noncanonical") != std::string::npos,
+          "non-hex payload is rejected explicitly");
+  }
+  WriteBinaryFile(path, original);
+
+  {
+    Journal journal;
+    Check(journal.Open(path, &error),
+          "journal reopens before replacement test");
+    const std::string moved = directory + "/moved.jnl";
+    Check(std::rename(path.c_str(), moved.c_str()) == 0,
+          "journal directory entry is replaced");
+    WriteBinaryFile(path, "replacement");
+    Event event;
+    event.type = EventType::kHeartbeat;
+    event.timestamp_ms = 2;
+    event.payload = "must-not-append";
+    Check(!journal.Append(&event, &error) &&
+              error.find("identity") != std::string::npos,
+          "append detects journal path substitution");
+    Check(ReadBinaryFile(moved) == original,
+          "append does not write through substituted directory entry");
+    journal.Close();
+  }
+  const std::string lock_target = directory + "/lock-target";
+  WriteBinaryFile(lock_target, "lock");
+  const std::string symlink_path = directory + "/symlink.jnl.lock";
+  Check(symlink(lock_target.c_str(), symlink_path.c_str()) == 0,
+        "unsafe lock symlink fixture created");
+  {
+    Journal journal;
+    Check(!journal.Open(directory + "/symlink.jnl", &error),
+          "journal lock symlink is rejected");
+  }
+}
+
 void TestConfigParsing() {
   const std::string path = TempPath("config.toml");
   const std::string content =
@@ -2648,25 +3279,36 @@ void TestJournal() {
   std::remove(tail_path.c_str());
   Journal tail;
   Check(tail.Open(tail_path, &error), "tail journal opens");
+  Event committed_tail_prefix;
+  committed_tail_prefix.type = EventType::kHeartbeat;
+  committed_tail_prefix.payload = "committed";
+  committed_tail_prefix.timestamp_ms = 1000;
+  Check(tail.Append(&committed_tail_prefix, &error),
+        "committed tail prefix appended");
   Event tail_event;
   tail_event.type = EventType::kHeartbeat;
   tail_event.payload = "tail";
   tail_event.timestamp_ms = 2000;
   Check(tail.Append(&tail_event, &error), "tail journal append");
-  std::ifstream tail_input(tail_path, std::ios::binary);
-  std::string complete((std::istreambuf_iterator<char>(tail_input)),
-                       std::istreambuf_iterator<char>());
-  tail_input.close();
-  complete.pop_back();  // Simulate abrupt termination before the newline.
-  std::ofstream tail_output(tail_path, std::ios::binary | std::ios::trunc);
-  tail_output << complete;
-  tail_output.close();
+  const std::string complete = ReadBinaryFile(tail_path);
+  const size_t committed_size = complete.find('\n') + 1;
+  const std::string crashed =
+      complete.substr(0, committed_size) +
+      complete.substr(committed_size, (complete.size() - committed_size) / 2);
+  WriteBinaryFile(tail_path, crashed);
   tail.Close();
   Journal truncated;
-  Check(!truncated.Open(tail_path, &error),
-        "truncated journal is rejected before append");
-  Check(error.find("incomplete trailing journal record") != std::string::npos,
-        "incomplete trailing record is explicit");
+  Check(truncated.Open(tail_path, &error),
+        "valid prefix plus incomplete uncommitted tail safely recovers");
+  Check(ReadBinaryFile(tail_path) == complete.substr(0, committed_size),
+        "recovery truncates only the incomplete tail");
+  const auto recovered_tail_events = truncated.Replay(&error);
+  Check(recovered_tail_events.size() == 1 &&
+            recovered_tail_events.front().payload == "committed",
+        "acknowledged prefix survives crash-tail recovery");
+  Check(truncated.Append(&tail_event, &error) && tail_event.sequence == 2,
+        "recovered journal resumes at the acknowledged sequence");
+  truncated.Close();
 
   // Exclusive writer ownership: a closed object must not append after another
   // instance has acquired the journal lock.
@@ -2738,6 +3380,109 @@ void TestJournal() {
   Check(schema_reopen.Replay(&error).size() == 1,
         "replay contains exactly the committed event");
   schema_reopen.Close();
+}
+
+void TestJournalCrashBoundaries() {
+  const std::string directory = TempPath("journal_crash_boundaries");
+  std::filesystem::remove_all(directory);
+  std::filesystem::create_directories(directory);
+  const std::string source_path = directory + "/source.jnl";
+  Journal source;
+  std::string error;
+  Check(source.Open(source_path, &error), "crash-boundary source opens");
+  Event committed;
+  committed.type = EventType::kHeartbeat;
+  committed.payload = "acknowledged-prefix";
+  committed.timestamp_ms = 1000;
+  Check(source.Append(&committed, &error), "acknowledged prefix written");
+  Event uncommitted;
+  uncommitted.type = EventType::kHeartbeat;
+  uncommitted.payload = "prospective-uncommitted-record";
+  uncommitted.timestamp_ms = 2000;
+  Check(source.Append(&uncommitted, &error), "crash record fixture written");
+  source.Close();
+  const std::string complete = ReadBinaryFile(source_path);
+  const size_t prefix_size = complete.find('\n') + 1;
+  const std::string prefix = complete.substr(0, prefix_size);
+  const std::string next_record = complete.substr(prefix_size);
+
+  // Every byte boundary, including a complete record missing only its newline,
+  // is a possible crash before Append's fsync/acknowledgement boundary.
+  for (size_t cut = 1; cut < next_record.size(); ++cut) {
+    const std::string case_directory =
+        directory + "/cut-" + std::to_string(cut);
+    std::filesystem::create_directories(case_directory);
+    const std::string path = case_directory + "/crash.jnl";
+    const std::string tail = next_record.substr(0, cut);
+    WriteBinaryFile(path, prefix + tail);
+    Journal recovered;
+    const bool opened = recovered.Open(path, &error);
+    Check(opened, "crash byte boundary recovers: " + std::to_string(cut));
+    if (opened) {
+      const auto events = recovered.Replay(&error);
+      Check(events.size() == 1 && events.front().payload == committed.payload &&
+                recovered.next_sequence() == 2 &&
+                ReadBinaryFile(path) == prefix,
+            "crash recovery retains only acknowledged prefix: " +
+                std::to_string(cut));
+      size_t quarantines = 0;
+      std::string quarantined_tail;
+      for (const auto& entry :
+           std::filesystem::directory_iterator(case_directory)) {
+        if (entry.path().filename().string().find("crash.jnl.quarantine.") != 0)
+          continue;
+        ++quarantines;
+        quarantined_tail = ReadBinaryFile(entry.path().string());
+      }
+      Check(quarantines == 1 && quarantined_tail == tail,
+            "discarded crash tail is quarantined byte-for-byte: " +
+                std::to_string(cut));
+      Event next;
+      next.type = EventType::kHeartbeat;
+      next.payload = "after-recovery";
+      Check(
+          recovered.Append(&next, &error) && next.sequence == 2,
+          "crash recovery permits durable next append: " + std::to_string(cut));
+      recovered.Close();
+    }
+    std::filesystem::remove_all(case_directory);
+  }
+
+  const std::string corrupt_directory = directory + "/corrupt";
+  std::filesystem::create_directories(corrupt_directory);
+  const std::string corrupt_path = corrupt_directory + "/crash.jnl";
+  std::string corrupt_tail = next_record.substr(0, next_record.size() - 1);
+  corrupt_tail.back() = corrupt_tail.back() == '0' ? '1' : '0';
+  const std::string corrupt_content = prefix + corrupt_tail;
+  WriteBinaryFile(corrupt_path, corrupt_content);
+  Journal corrupt;
+  Check(!corrupt.Open(corrupt_path, &error) &&
+            error.find("checksum mismatch") != std::string::npos,
+        "complete tail with a checksum mismatch is never truncated");
+  Check(ReadBinaryFile(corrupt_path) == corrupt_content,
+        "checksum-mismatch rejection leaves every byte unchanged");
+
+  const std::string garbage_content = prefix + "not-a-record-prefix";
+  WriteBinaryFile(corrupt_path, garbage_content);
+  Journal garbage;
+  Check(!garbage.Open(corrupt_path, &error),
+        "arbitrary unterminated bytes are not mistaken for a crash tail");
+  Check(ReadBinaryFile(corrupt_path) == garbage_content,
+        "garbage-tail rejection does not discard the valid prefix");
+
+  std::string corrupt_prefix = prefix;
+  corrupt_prefix[corrupt_prefix.size() - 2] =
+      corrupt_prefix[corrupt_prefix.size() - 2] == '0' ? '1' : '0';
+  const std::string corrupt_prefix_content =
+      corrupt_prefix + next_record.substr(0, next_record.size() / 2);
+  WriteBinaryFile(corrupt_path, corrupt_prefix_content);
+  Journal bad_prefix;
+  Check(!bad_prefix.Open(corrupt_path, &error) &&
+            error.find("checksum mismatch") != std::string::npos,
+        "valid-looking tail cannot hide corruption in the committed prefix");
+  Check(ReadBinaryFile(corrupt_path) == corrupt_prefix_content,
+        "committed-prefix corruption is never repaired by truncation");
+  std::filesystem::remove_all(directory);
 }
 
 void TestJson() {
@@ -2884,14 +3629,18 @@ std::vector<uint8_t> GzipCompress(const std::string& input) {
                Z_DEFAULT_STRATEGY);
   stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(input.data()));
   stream.avail_in = static_cast<uInt>(input.size());
-  std::vector<uint8_t> out(32768);
-  stream.next_out = out.data();
-  stream.avail_out = static_cast<uInt>(out.size());
-  deflate(&stream, Z_FINISH);
-  const size_t size = out.size() - stream.avail_out;
+  std::vector<uint8_t> out;
+  std::array<uint8_t, 32768> buffer{};
+  int status = Z_OK;
+  while (status == Z_OK) {
+    stream.next_out = buffer.data();
+    stream.avail_out = static_cast<uInt>(buffer.size());
+    status = deflate(&stream, Z_FINISH);
+    const size_t produced = buffer.size() - stream.avail_out;
+    out.insert(out.end(), buffer.begin(), buffer.begin() + produced);
+  }
   deflateEnd(&stream);
-  out.resize(size);
-  return out;
+  return status == Z_STREAM_END ? out : std::vector<uint8_t>{};
 }
 
 void TestGunzip() {
@@ -2904,6 +3653,93 @@ void TestGunzip() {
   std::vector<uint8_t> bad = compressed;
   bad[0] = 0x00;
   Check(Gunzip(bad, &error).empty(), "invalid gzip rejected");
+}
+
+void TestHttpTransportBoundaries() {
+  const HttpClient client(3);
+  LoopbackHttpServer cross_target([](const std::string&) {
+    return LoopbackResponse("200 OK", "cross-host-secret");
+  });
+  std::string cross_location = cross_target.Url("/cross-host");
+  const size_t loopback_host = cross_location.find("127.0.0.1");
+  if (loopback_host != std::string::npos)
+    cross_location.replace(loopback_host, 9, "localhost");
+  LoopbackHttpServer cross_source([&](const std::string&) {
+    return LoopbackResponse("302 Found", "", {{"Location", cross_location}});
+  });
+  Check(cross_target.valid() && cross_source.valid(),
+        "cross-host loopback fixtures start");
+  const HttpResponse cross = client.Get(
+      cross_source.Url("/start"), {{"Authorization", "Bearer do-not-forward"}});
+  cross_source.Stop();
+  cross_target.Stop();
+  Check(cross.status == 302 && cross.body.empty() &&
+            cross_target.request_count() == 0,
+        "cross-host redirect is returned, never followed");
+  Check(
+      cross_source.last_request().find(
+          "Authorization: Bearer do-not-forward") != std::string::npos,
+      "cross-host fixture verifies credentials were confined to first request");
+
+  LoopbackHttpServer downgrade_target([](const std::string&) {
+    return LoopbackResponse("200 OK", "downgrade-secret");
+  });
+  const std::string downgrade_location = downgrade_target.Url("/downgraded");
+  LoopbackHttpServer downgrade_source([&](const std::string&) {
+    return LoopbackResponse(
+        "307 Temporary Redirect", "", {{"Location", downgrade_location}});
+  });
+  const HttpResponse downgrade =
+      client.Post(downgrade_source.Url("/secure-start"),
+                  {{"Authorization", "Bearer post-not-forwarded"}},
+                  "request-body");
+  downgrade_source.Stop();
+  downgrade_target.Stop();
+  Check(downgrade.status == 307 && downgrade_target.request_count() == 0,
+        "POST redirect to an absolute HTTP target is never followed");
+
+  LoopbackHttpServer* loop_pointer = nullptr;
+  LoopbackHttpServer loop([&](const std::string&) {
+    return LoopbackResponse(
+        "302 Found", "", {{"Location", loop_pointer->Url("/loop")}});
+  });
+  loop_pointer = &loop;
+  const HttpResponse looped = client.Get(loop.Url("/loop"), {});
+  loop.Stop();
+  Check(looped.status == 302 && loop.request_count() == 1,
+        "self-redirect does not loop or consume repeated credentials");
+
+  const std::string oversized(8u * 1024u * 1024u + 1, 'X');
+  LoopbackHttpServer oversize([&](const std::string&) {
+    return LoopbackResponse("200 OK", oversized);
+  });
+  const HttpResponse too_large = client.Get(oversize.Url("/oversize"), {});
+  oversize.Stop();
+  Check(!too_large.error.empty() &&
+            too_large.error.find("8388608") != std::string::npos &&
+            too_large.body.empty(),
+        "streamed HTTP response aborts at the explicit byte limit");
+
+  std::string bomb_plaintext(64u * 1024u * 1024u + 1, '\0');
+  const std::vector<uint8_t> bomb = GzipCompress(bomb_plaintext);
+  bomb_plaintext.clear();
+  bomb_plaintext.shrink_to_fit();
+  const std::string bomb_body(bomb.begin(), bomb.end());
+  LoopbackHttpServer gzip_bomb([&](const std::string&) {
+    return LoopbackResponse(
+        "200 OK", bomb_body, {{"Content-Encoding", "gzip"}});
+  });
+  const HttpResponse compressed = client.Get(gzip_bomb.Url("/gzip-bomb"), {});
+  gzip_bomb.Stop();
+  Check(compressed.error.empty() && compressed.status == 200 &&
+            compressed.body.size() < 8u * 1024u * 1024u,
+        "small compressed gzip-bomb fixture is received intact");
+  std::string gunzip_error;
+  const std::vector<uint8_t> bomb_bytes(compressed.body.begin(),
+                                        compressed.body.end());
+  Check(Gunzip(bomb_bytes, &gunzip_error).empty() &&
+            gunzip_error.find("67108864") != std::string::npos,
+        "gzip expansion fails closed at the decompressed-size limit");
 }
 
 void TestDailyRiskLimit() {
@@ -4857,6 +5693,9 @@ void TestRiskPersistence() {
   Check(decision_journal.Open(journal_path, &error),
         "journal opens for engine persistence test");
   auto shared = std::make_shared<DailyRiskState>(fresh);
+  Check(RecoverRiskStateFromJournal(
+            snapshot_path, &decision_journal, shared.get(), "PRIMARY", &error),
+        "engine persistence fixture explicitly recovers existing journal");
   RiskEngine engine(config, shared, &decision_journal);
   Signal signal;
   signal.permanent_id = "INSTRUMENT-TEST";
@@ -4884,10 +5723,88 @@ void TestRiskPersistence() {
   quote.volume_validity = VolumeValidity::kValid;
   quote.quality = "ok";
   Portfolio portfolio(Money::FromRupees(500.0));
-  (void)engine.Evaluate(signal, quote, portfolio, 100000);
+  (void)engine.Evaluate(signal, quote, portfolio, NowMs());
   Check(shared->journal_sequence == 5,
         "risk engine persists a session event before decisions");
   decision_journal.Close();
+}
+
+void TestRiskPersistenceFailurePoisonsAuthority() {
+  const std::string directory = TempPath("risk_failure_poison");
+  std::filesystem::remove_all(directory);
+  std::filesystem::create_directories(directory);
+  const std::string snapshot = directory + "/risk.snap";
+  const int64_t now = NowMs();
+  const Signal signal = GoodSignal(FeatureSet{});
+  const Quote quote = GoodQuote();
+  const Portfolio portfolio(Money::FromRupees(100000.0));
+  Config config = TestConfig();
+  config.max_participation_fraction = 1.0;
+
+  const std::string first_path = directory + "/first-session.jnl";
+  Journal first_journal;
+  std::string error;
+  Check(first_journal.Open(first_path, &error),
+        "first-session fault journal opens");
+  auto first_state = std::make_shared<DailyRiskState>();
+  RiskEngine first_engine(config, first_state, &first_journal);
+  first_journal.Close();  // Deterministically fail the first durable append.
+  const RiskDecision failed_initialization =
+      first_engine.Evaluate(signal, quote, portfolio, now);
+  Check(!failed_initialization.approved &&
+            failed_initialization.reason.find("persistence failed") !=
+                std::string::npos,
+        "first-session persistence failure rejects evaluation");
+  Check(first_state->date.empty(),
+        "failed first-session candidate is not published");
+  Check(first_state->halted && first_state->halt_reason.find(
+                                   "recovery required") != std::string::npos,
+        "first-session failure poisons shared authority");
+  const RiskDecision second_without_recovery =
+      first_engine.Evaluate(signal, quote, portfolio, now);
+  Check(!second_without_recovery.approved &&
+            second_without_recovery.reason.find("recovery required") !=
+                std::string::npos,
+        "second evaluation cannot approve after first-session failure");
+  Check(first_state->date.empty(),
+        "poisoned retry cannot republish an undurable session candidate");
+
+  Check(first_journal.Open(first_path, &error),
+        "first-session journal reopens for explicit recovery");
+  Check(RecoverRiskStateFromJournal(
+            snapshot, &first_journal, first_state.get(), "PRIMARY", &error),
+        "explicit recovery clears first-session persistence poison");
+  Check(first_engine.Evaluate(signal, quote, portfolio, now).approved,
+        "authority resumes only after successful recovery and durable append");
+  first_journal.Close();
+
+  const std::string marks_path = directory + "/equity-marks.jnl";
+  Journal marks_journal;
+  Check(marks_journal.Open(marks_path, &error), "equity-mark journal opens");
+  auto marks_state = std::make_shared<DailyRiskState>();
+  RiskEngine marks_engine(config, marks_state, &marks_journal);
+  Check(marks_engine.Evaluate(signal, quote, portfolio, now).approved,
+        "equity-mark fixture durably initializes");
+  const Money durable_equity = marks_state->current_equity;
+  const Portfolio marked_up(Money::FromRupees(101000.0));
+  marks_journal.Close();
+  Check(!marks_engine.Evaluate(signal, quote, marked_up, now).approved,
+        "equity-mark persistence failure rejects evaluation");
+  Check(marks_state->current_equity == durable_equity,
+        "failed equity mark does not leak into authoritative state");
+  Check(!marks_engine.Evaluate(signal, quote, portfolio, now).approved &&
+            marks_state->halt_reason.find("recovery required") !=
+                std::string::npos,
+        "equity-mark failure also blocks every later approval");
+  Check(marks_journal.Open(marks_path, &error),
+        "equity-mark journal reopens for recovery");
+  Check(RecoverRiskStateFromJournal(
+            snapshot, &marks_journal, marks_state.get(), "PRIMARY", &error),
+        "equity-mark authority explicitly recovers");
+  Check(marks_engine.Evaluate(signal, quote, portfolio, now).approved,
+        "recovered equity-mark authority can approve again");
+  marks_journal.Close();
+  std::filesystem::remove_all(directory);
 }
 
 void TestFeatureCrossLanguage() {
@@ -5754,6 +6671,8 @@ int main() {
   TestMalformedFillReplay();
   TestUniverseTransactionConsistency();
   TestPublicationFilesystemBoundary();
+  TestHistoryPublicationFilesystem();
+  TestHistoryRequestAndRawBoundaries();
   TestEventRuntimeOrdering();
   TestDatasetManifestContract();
   TestInstrumentReferenceModel();
@@ -5767,6 +6686,7 @@ int main() {
   TestReplayFillConflicts();
   TestAssetAndComplianceContracts();
   TestPaperRehydration();
+  TestMixedJournalCompleteReinitialization();
   TestDeterministicEventRuntime();
   TestUniversePublishRecovery();
   TestAccountingReplayIntegrity();
@@ -5780,16 +6700,21 @@ int main() {
   TestFeatures();
   TestFeatureCrossLanguage();
   TestJournal();
+  TestJournalCrashBoundaries();
   TestJson();
   TestNormalization();
   TestOrders();
   TestBacktest();
   TestTerminalAccounting();
   TestGunzip();
+  TestHttpTransportBoundaries();
   TestCsv();
   TestFreshnessSemantics();
   TestDailyRiskLimit();
   TestRiskPersistence();
+  TestRiskPersistenceFailurePoisonsAuthority();
+  TestExchangeCalendarAndPnlRecovery();
+  TestJournalCanonicalAndFilesystemSafety();
   TestMarkedSaleAndCostBoundaries();
   TestHighWaterAndMoneyBounds();
   TestDynamicSizing();
