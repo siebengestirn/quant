@@ -669,6 +669,41 @@ bool ParseDatasetExpectations(const Json& value,
   return ParseExpectations(value, expected, error);
 }
 
+std::string ActiveHistoryDirectory(const std::string& history_dir) {
+  const std::string pointer_path = history_dir + "/CURRENT";
+  std::error_code ec;
+  const bool present = std::filesystem::exists(pointer_path, ec);
+  if (ec)
+    return "";
+  if (!present)
+    return history_dir;  // Explicit pre-generation compatibility path.
+  std::string read_error;
+  const std::string content = ReadFile(pointer_path, &read_error);
+  if (!read_error.empty())
+    return "";
+  Json pointer;
+  if (!Json::Parse(content, &pointer, &read_error) ||
+      pointer.type() != Json::Type::kObject || pointer.object().size() != 3)
+    return "";
+  const Json* schema = pointer.Find("schema_version");
+  const Json* generation = pointer.Find("generation");
+  const Json* digest = pointer.Find("manifest_sha256");
+  int64_t version = 0;
+  if (schema == nullptr || !schema->as_integer(&version) || version != 1 ||
+      generation == nullptr || generation->type() != Json::Type::kString ||
+      digest == nullptr || digest->type() != Json::Type::kString)
+    return "";
+  const std::string name = generation->as_string();
+  if (name.empty() || name == "." || name == ".." ||
+      name.find_first_of("/\\\r\n") != std::string::npos)
+    return "";
+  const std::string active = history_dir + "/.generations/" + name;
+  const std::string manifest = ReadFile(active + "/manifest.json", &read_error);
+  if (!read_error.empty() || Sha256Hex(manifest) != digest->as_string())
+    return "";
+  return active;
+}
+
 bool ReadDatasetExpectations(const std::string& history_dir,
                              DatasetExpectations* expected,
                              std::string* error) {
@@ -677,9 +712,15 @@ bool ReadDatasetExpectations(const std::string& history_dir,
       *error = "expectations output required";
     return false;
   }
+  const std::string active_dir = ActiveHistoryDirectory(history_dir);
+  if (active_dir.empty()) {
+    if (error)
+      *error = "active history generation pointer is invalid";
+    return false;
+  }
   std::string parse_error;
   const std::string content =
-      ReadFile(history_dir + "/" + kContractFile, &parse_error);
+      ReadFile(active_dir + "/" + kContractFile, &parse_error);
   if (!parse_error.empty()) {
     if (error)
       *error = parse_error;
@@ -818,7 +859,10 @@ DatasetVerification VerifyDataset(const std::string& history_dir,
       *error = reason;
     return result;
   };
-  int root_fd = open(history_dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  const std::string active_dir = ActiveHistoryDirectory(history_dir);
+  if (active_dir.empty())
+    return block("active history generation pointer is invalid");
+  int root_fd = open(active_dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (root_fd < 0)
     return block("cannot pin snapshot directory");
   std::string parse_error;

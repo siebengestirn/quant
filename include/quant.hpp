@@ -32,6 +32,7 @@ class Journal;
 struct Event;
 struct PaperOrder;
 struct DailyRiskState;
+struct RegistryRevision;
 
 // ---------------------------------------------------------------------------
 // Money: integer paise. Conversions are explicit to prevent unit confusion.
@@ -297,6 +298,7 @@ class ExchangeCalendar {
   bool SessionAt(int64_t now_ms,
                  ExchangeSession* session,
                  std::string* error) const;
+  bool CoversMarketDate(const std::string& market_date) const;
   const std::string& calendar_id() const {
     return calendar_id_;
   }
@@ -1616,6 +1618,7 @@ struct HistorySyncOutcome {
   bool sessions_present = false;
   bool publication_ok = false;
   bool calendar_verified = false;
+  bool identity_complete = true;
   size_t expected = 0;
   size_t fetched = 0;
 };
@@ -1870,6 +1873,13 @@ void PopulateHistoryContractIdentities(
     const std::vector<Instrument>& targets,
     const std::vector<std::string>& index_symbols,
     DatasetExpectations* contract);
+void ResolveHistoryContractIdentities(
+    const RegistryRevision& revision,
+    const std::string& market_date,
+    int64_t known_at_utc_ns,
+    const std::vector<Instrument>& targets,
+    const std::vector<std::string>& index_symbols,
+    DatasetExpectations* contract);
 
 Json::Object DatasetExpectationsJson(const DatasetExpectations& expected);
 std::string CanonicalDatasetExpectations(const DatasetExpectations& expected);
@@ -1879,6 +1889,9 @@ bool ValidateDatasetExpectations(const DatasetExpectations& expected,
 bool ParseDatasetExpectations(const Json& value,
                               DatasetExpectations* expected,
                               std::string* error);
+// Resolve one manifest-verified generation, or a legacy directory when no
+// CURRENT pointer exists. A malformed pointer fails closed with an empty path.
+std::string ActiveHistoryDirectory(const std::string& history_dir);
 bool ReadDatasetExpectations(const std::string& history_dir,
                              DatasetExpectations* expected,
                              std::string* error);

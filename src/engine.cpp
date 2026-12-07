@@ -4027,6 +4027,13 @@ bool ExchangeCalendar::SessionAt(int64_t now_ms,
   return true;
 }
 
+bool ExchangeCalendar::CoversMarketDate(const std::string& market_date) const {
+  return std::any_of(
+      sessions_.begin(), sessions_.end(), [&](const ExchangeSession& session) {
+        return session.market_date == market_date;
+      });
+}
+
 void RiskEngine::InitializeAuthority() {
   exchange_calendar_ = config_.exchange_calendar;
   if (exchange_calendar_ == nullptr &&

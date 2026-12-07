@@ -3,10 +3,12 @@
 #include "quant/instrument_identity.hpp"
 
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <filesystem>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -290,18 +292,20 @@ bool BuildUniverseTransactions(Journal* journal,
     if (event.type != EventType::kHeartbeat)
       continue;
     Json payload;
-    if (!Json::Parse(event.payload, &payload, error))
-      return fail("universe transaction record is not valid JSON");
+    std::string parse_error;
+    if (!Json::Parse(event.payload, &payload, &parse_error))
+      continue;  // Unrelated heartbeat payloads are not universe records.
     const Json* action = payload.Find("action");
+    if (action == nullptr || action->type() != Json::Type::kString ||
+        (action->as_string() != "UNIVERSE_PUBLISH" &&
+         action->as_string() != "UNIVERSE_PUBLISH_COMMIT"))
+      continue;
     const Json* tx = payload.Find("transaction_id");
     const Json* digest = payload.Find("content_digest");
     const Json* size = payload.Find("records");
-    if (action == nullptr || tx == nullptr || digest == nullptr ||
-        size == nullptr || action->type() != Json::Type::kString ||
+    if (tx == nullptr || digest == nullptr || size == nullptr ||
         tx->type() != Json::Type::kString ||
-        digest->type() != Json::Type::kString || !size->is_exact_integer() ||
-        (action->as_string() != "UNIVERSE_PUBLISH" &&
-         action->as_string() != "UNIVERSE_PUBLISH_COMMIT"))
+        digest->type() != Json::Type::kString || !size->is_exact_integer())
       return fail("malformed universe transaction record");
     const std::string id = tx->as_string();
     const std::string value = digest->as_string();
@@ -1387,6 +1391,58 @@ std::string HistoryRequestUrl(const std::string& key,
          UrlEncode(key) + "/days/1/" + to_date + "/" + from_date;
 }
 
+std::vector<std::pair<std::string, std::string>> HistoryRequestBatches(
+    int64_t now_ms, size_t history_days) {
+  constexpr size_t kMaxDaysPerRequest = 365;
+  constexpr size_t kMaxRequests = 1000;
+  constexpr int64_t kSecondsPerDay = 86400;
+  std::vector<std::pair<std::string, std::string>> batches;
+  if (now_ms <= 0 || history_days == 0 ||
+      history_days > kMaxDaysPerRequest * kMaxRequests)
+    return batches;
+  const int64_t now_seconds = now_ms / 1000;
+  const std::time_t now_time = static_cast<std::time_t>(now_seconds);
+  if (now_time <= 0 || static_cast<int64_t>(now_time) != now_seconds)
+    return batches;
+  const std::time_t today = now_time - now_time % kSecondsPerDay;
+  const std::time_t first =
+      today - static_cast<std::time_t>(history_days - 1) * kSecondsPerDay;
+  auto date = [](std::time_t value, std::string* out) {
+    std::tm utc{};
+    if (gmtime_r(&value, &utc) == nullptr)
+      return false;
+    std::ostringstream stream;
+    stream << std::put_time(&utc, "%Y-%m-%d");
+    *out = stream.str();
+    return out->size() == 10;
+  };
+  size_t remaining = history_days;
+  std::time_t cursor = first;
+  while (remaining > 0) {
+    const size_t span = std::min(remaining, kMaxDaysPerRequest);
+    const std::time_t last =
+        cursor + static_cast<std::time_t>(span - 1) * kSecondsPerDay;
+    std::string from_date;
+    std::string to_date;
+    if (!date(cursor, &from_date) || !date(last, &to_date))
+      return {};
+    batches.emplace_back(from_date, to_date);
+    remaining -= span;
+    if (remaining > 0)
+      cursor = last + kSecondsPerDay;
+  }
+  return batches;
+}
+
+std::string HistoryRawResponsePath(const std::string& directory,
+                                   const std::string& symbol,
+                                   const std::string& content) {
+  const std::string component = SafeInstrumentIdentity(symbol);
+  if (component.empty() || component.find_first_of("/\\") != std::string::npos)
+    return "";
+  return directory + "/" + component + "_" + Sha256Hex(content) + ".json";
+}
+
 UniverseCensus BuildUniverseCensus(const std::vector<Instrument>& instruments) {
   UniverseCensus census;
   census.records_received = instruments.size();
@@ -1536,6 +1592,69 @@ void PopulateHistoryContractIdentities(
   }
 }
 
+void PopulateResolvedHistoryContractIdentities(
+    const QuoteResolutionContext& resolution,
+    const std::vector<Instrument>& targets,
+    const std::vector<std::string>& index_symbols,
+    DatasetExpectations* contract) {
+  auto resolve = [&](const std::string& provider_key,
+                     const std::string& expected_identity,
+                     const std::string& symbol) {
+    ResolutionProof proof;
+    std::string resolution_error;
+    if (provider_key.empty() ||
+        !ResolveQuoteInstrument(resolution.revision,
+                                "upstox",
+                                provider_key,
+                                resolution.market_date,
+                                resolution.known_at_utc_ns,
+                                &proof,
+                                &resolution_error) ||
+        (!expected_identity.empty() &&
+         proof.canonical_instrument_id != expected_identity)) {
+      contract->identity_fallback_reasons[symbol] =
+          "registry resolution proof unavailable or mismatched; dataset not "
+          "keyable";
+      contract->instrument_ids[symbol] = "";
+      return;
+    }
+    const std::string identity =
+        SafeInstrumentIdentity(proof.canonical_instrument_id);
+    contract->instrument_ids[symbol] = identity;
+    contract->storage_keys[symbol] = DatasetStorageKey(identity);
+  };
+  for (const Instrument& instrument : targets) {
+    resolve(instrument.provider_key,
+            instrument.canonical_instrument_id,
+            instrument.symbol);
+  }
+  for (const std::string& symbol : index_symbols) {
+    const std::string key = IndexKey(symbol);
+    if (!key.empty())
+      resolve(key, "", symbol);
+  }
+  contract->symbols.clear();
+  for (const auto& [symbol, identity] : contract->instrument_ids) {
+    (void)identity;
+    contract->symbols.push_back(symbol);
+  }
+}
+
+void ResolveHistoryContractIdentities(
+    const RegistryRevision& revision,
+    const std::string& market_date,
+    int64_t known_at_utc_ns,
+    const std::vector<Instrument>& targets,
+    const std::vector<std::string>& index_symbols,
+    DatasetExpectations* contract) {
+  QuoteResolutionContext context;
+  context.revision = revision;
+  context.market_date = market_date;
+  context.known_at_utc_ns = known_at_utc_ns;
+  PopulateResolvedHistoryContractIdentities(
+      context, targets, index_symbols, contract);
+}
+
 const char* HistorySyncStatusName(HistorySyncStatus status) {
   switch (status) {
     case HistorySyncStatus::kComplete:
@@ -1587,6 +1706,11 @@ HistorySyncStatus ResolveHistorySyncStatus(const HistorySyncOutcome& outcome,
   }
   if (outcome.fetched < outcome.expected) {
     explain("some targeted instruments were not fetched");
+    return HistorySyncStatus::kPartial;
+  }
+  if (!outcome.identity_complete) {
+    explain(
+        "one or more provider mappings lack a verified registry resolution");
     return HistorySyncStatus::kPartial;
   }
   if (!outcome.calendar_verified) {
@@ -1681,17 +1805,128 @@ HistoryParseResult BuildHistoryCsv(const Json& candles,
 bool PublishHistoryFile(const std::string& path,
                         const std::string& content,
                         std::string* error) {
-  const std::string staged = path + ".staging";
-  if (!WriteAndSyncFile(staged, content, error))
-    return false;
-  if (!SyncDirectory(staged, error))
-    return false;
-  if (rename(staged.c_str(), path.c_str()) != 0) {
+  auto fail = [error](const char* reason) {
     if (error)
-      *error = "history publication rename failed";
+      *error = reason;
     return false;
+  };
+  const size_t separator = path.find_last_of('/');
+  const std::string directory =
+      separator == std::string::npos ? "." : path.substr(0, separator);
+  const std::string final_name =
+      separator == std::string::npos ? path : path.substr(separator + 1);
+  if (final_name.empty())
+    return fail("history publication requires a file name");
+  const int dir_fd =
+      open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (dir_fd < 0)
+    return fail("cannot open history publication directory");
+
+  // A stable sidecar lock serializes both same-process and cross-process
+  // publishers. It is never renamed or unlinked, so lock ownership cannot be
+  // split across different lock inodes.
+  const std::string lock_name = "." + final_name + ".publish.lock";
+  const int lock_fd =
+      openat(dir_fd,
+             lock_name.c_str(),
+             O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK,
+             0600);
+  struct stat lock_metadata{};
+  if (lock_fd < 0 || fstat(lock_fd, &lock_metadata) != 0 ||
+      !S_ISREG(lock_metadata.st_mode)) {
+    if (lock_fd >= 0)
+      close(lock_fd);
+    close(dir_fd);
+    return fail("history publication lock is not a regular file");
   }
-  return SyncDirectory(path, error);
+  int lock_result = 0;
+  do {
+    lock_result = flock(lock_fd, LOCK_EX);
+  } while (lock_result != 0 && errno == EINTR);
+  if (lock_result != 0) {
+    close(lock_fd);
+    close(dir_fd);
+    return fail("cannot acquire history publication lock");
+  }
+
+  static std::atomic<uint64_t> staging_sequence{0};
+  std::string staging_name;
+  int staged_fd = -1;
+  for (int attempt = 0; attempt < 128; ++attempt) {
+    const uint64_t sequence = staging_sequence.fetch_add(1) + 1;
+    staging_name = final_name + ".staging." + std::to_string(getpid()) + "." +
+                   std::to_string(sequence);
+    staged_fd = openat(dir_fd,
+                       staging_name.c_str(),
+                       O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                       0600);
+    if (staged_fd >= 0 || errno != EEXIST)
+      break;
+  }
+  auto cleanup = [&]() {
+    if (staged_fd >= 0) {
+      close(staged_fd);
+      staged_fd = -1;
+    }
+    if (!staging_name.empty()) {
+      unlinkat(dir_fd, staging_name.c_str(), 0);
+      staging_name.clear();
+    }
+    flock(lock_fd, LOCK_UN);
+    close(lock_fd);
+    close(dir_fd);
+  };
+  if (staged_fd < 0) {
+    cleanup();
+    return fail("exclusive history staging creation failed");
+  }
+  struct stat staged_metadata{};
+  if (fstat(staged_fd, &staged_metadata) != 0 ||
+      !S_ISREG(staged_metadata.st_mode)) {
+    cleanup();
+    return fail("history staging object is not a regular file");
+  }
+  size_t written = 0;
+  while (written < content.size()) {
+    const ssize_t count =
+        write(staged_fd, content.data() + written, content.size() - written);
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count <= 0) {
+      cleanup();
+      return fail("history staged write failed");
+    }
+    written += static_cast<size_t>(count);
+  }
+  if (fsync(staged_fd) != 0) {
+    cleanup();
+    return fail("history staged fsync failed");
+  }
+  if (close(staged_fd) != 0) {
+    staged_fd = -1;
+    cleanup();
+    return fail("history staged close failed");
+  }
+  staged_fd = -1;
+  // Make the staging directory entry durable before it becomes the published
+  // payload, then make the atomic rename itself durable.
+  if (fsync(dir_fd) != 0) {
+    cleanup();
+    return fail("history staging directory synchronization failed");
+  }
+  if (renameat(dir_fd, staging_name.c_str(), dir_fd, final_name.c_str()) != 0) {
+    cleanup();
+    return fail("history publication rename failed");
+  }
+  staging_name.clear();  // The staged inode is now the final published file.
+  if (fsync(dir_fd) != 0) {
+    cleanup();
+    return fail("history publication directory synchronization failed");
+  }
+  cleanup();
+  if (error)
+    error->clear();
+  return true;
 }
 
 HistorySyncResult MarketDataService::SyncHistory(
@@ -1721,7 +1956,6 @@ HistorySyncResult MarketDataService::SyncHistory(
   contract.provenance = "UPSTOX_BOD_DAILY";
   contract.csv_schema = "v3";
   contract.min_rows = 1;
-  PopulateHistoryContractIdentities(targets, config_.index_symbols, &contract);
 
   auto publish_census = [&](HistorySyncStatus status) {
     Json::Object report;
@@ -1769,56 +2003,86 @@ HistorySyncResult MarketDataService::SyncHistory(
     return sync;
   }
 
+  QuoteResolutionContext resolution;
+  if (!LoadQuoteResolutionContext(&resolution, error)) {
+    sync.status = HistorySyncStatus::kBlocked;
+    sync.status_reason = "history registry resolution context unavailable";
+    return finish(sync.status);
+  }
+  PopulateResolvedHistoryContractIdentities(
+      resolution, targets, config_.index_symbols, &contract);
+  outcome.identity_complete =
+      std::all_of(contract.symbols.begin(),
+                  contract.symbols.end(),
+                  [&](const std::string& symbol) {
+                    return !contract.instrument_ids.at(symbol).empty() &&
+                           contract.storage_keys.find(symbol) !=
+                               contract.storage_keys.end();
+                  });
+  const std::string generation_name =
+      contract.snapshot_id + "-" +
+      DatasetContractDigest(contract).substr(0, 16);
+  const std::string generation_dir =
+      config_.history_dir + "/.generations/" + generation_name;
+  std::filesystem::create_directories(generation_dir);
+
   const HttpClient http(config_.http_timeout_seconds);
-  const std::time_t now_time = std::time(nullptr);
-  std::tm utc{};
-  gmtime_r(&now_time, &utc);
-  std::ostringstream to_stream;
-  to_stream << std::put_time(&utc, "%Y-%m-%d");
-  const std::string to_date =
-      to_stream.str();  // Provider rejects future dates safely.
-  std::tm from = utc;
-  from.tm_year -= 2;
-  std::ostringstream from_stream;
-  from_stream << std::put_time(&from, "%Y-%m-%d");
-  const std::string from_date = from_stream.str();
+  const int64_t now_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::system_clock::now().time_since_epoch())
+          .count();
+  const auto request_batches =
+      HistoryRequestBatches(now_ms, config_.history_days);
   size_t fetched = 0;
   std::vector<std::string> failures;
   std::set<std::string> observed_sessions;
   std::map<std::string, std::string> raw_digests;
   auto processSeries = [&](const std::string& symbol,
                            const std::string& key) -> bool {
-    const std::string url = HistoryRequestUrl(key, to_date, from_date);
-    const HttpResponse response =
-        http.Get(url,
-                 {{"Authorization", "Bearer " + token.value},
-                  {"Accept", "application/json"}});
-    if (!response.error.empty() || response.status != 200) {
-      failures.push_back(symbol + ": http");
+    if (request_batches.empty()) {
+      failures.push_back(symbol + ": invalid configured history window");
       return false;
     }
-    std::filesystem::create_directories(config_.history_raw_dir);
-    std::filesystem::create_directories(config_.history_dir);
-    const std::string raw_path = config_.history_raw_dir + "/" + symbol + "_" +
-                                 Sha256Hex(response.body) + ".json";
-    std::string raw_error;
-    if (!WriteAndSyncFile(raw_path, response.body, &raw_error)) {
-      failures.push_back(symbol + ": raw capture failed");
-      return false;
+    std::vector<Json> candle_rows;
+    std::vector<std::string> batch_digests;
+    for (const auto& [from_date, to_date] : request_batches) {
+      const std::string url = HistoryRequestUrl(key, to_date, from_date);
+      const HttpResponse response =
+          http.Get(url,
+                   {{"Authorization", "Bearer " + token.value},
+                    {"Accept", "application/json"}});
+      if (!response.error.empty() || response.status != 200) {
+        failures.push_back(symbol + ": http");
+        return false;
+      }
+      std::filesystem::create_directories(config_.history_raw_dir);
+      std::filesystem::create_directories(generation_dir);
+      const std::string raw_path = HistoryRawResponsePath(
+          config_.history_raw_dir, symbol, response.body);
+      std::string raw_error;
+      if (raw_path.empty() ||
+          !PublishHistoryFile(raw_path, response.body, &raw_error)) {
+        failures.push_back(symbol + ": raw capture failed");
+        return false;
+      }
+      Json root;
+      std::string parse_error;
+      if (!Json::Parse(response.body, &root, &parse_error)) {
+        failures.push_back(symbol + ": response parse failed");
+        return false;
+      }
+      const Json* data = root.Find("data");
+      const Json* candles = data == nullptr ? nullptr : data->Find("candles");
+      if (candles == nullptr || candles->type() != Json::Type::kArray) {
+        failures.push_back(symbol + ": no candles");
+        return false;
+      }
+      candle_rows.insert(
+          candle_rows.end(), candles->array().begin(), candles->array().end());
+      batch_digests.push_back(Sha256Hex(response.body));
     }
-    Json root;
-    std::string parse_error;
-    if (!Json::Parse(response.body, &root, &parse_error)) {
-      failures.push_back(symbol + ": response parse failed");
-      return false;
-    }
-    const Json* data = root.Find("data");
-    const Json* candles = data == nullptr ? nullptr : data->Find("candles");
-    if (candles == nullptr) {
-      failures.push_back(symbol + ": no candles");
-      return false;
-    }
-    HistoryParseResult parsed = BuildHistoryCsv(*candles, symbol);
+    HistoryParseResult parsed =
+        BuildHistoryCsv(Json::Array(candle_rows), symbol);
     if (!parsed.errors.empty()) {
       for (const std::string& issue : parsed.errors)
         failures.push_back(issue);
@@ -1826,18 +2090,23 @@ HistorySyncResult MarketDataService::SyncHistory(
     }
     // Provider rows are observations of sessions, not exchange authority.
     std::set<std::string> sessions;
-    for (const Json& row : candles->array())
+    for (const Json& row : candle_rows)
       if (row.type() == Json::Type::kArray && !row.array().empty())
         sessions.insert(row.array()[0].as_string().substr(0, 10));
     const std::string path =
-        config_.history_dir + "/" + contract.storage_keys.at(symbol) + ".csv";
+        generation_dir + "/" + contract.storage_keys.at(symbol) + ".csv";
     std::string publish_error;
     if (!PublishHistoryFile(path, parsed.csv, &publish_error)) {
       failures.push_back(symbol + ": " + publish_error);
       return false;
     }
     observed_sessions.insert(sessions.begin(), sessions.end());
-    raw_digests[symbol] = Sha256Hex(response.body);
+    std::string combined_digests;
+    for (const std::string& digest : batch_digests)
+      combined_digests += digest;
+    raw_digests[symbol] = batch_digests.size() == 1
+                              ? batch_digests.front()
+                              : Sha256Hex(combined_digests);
     return true;
   };
 
@@ -1859,13 +2128,26 @@ HistorySyncResult MarketDataService::SyncHistory(
       contract.sessions.empty() ? "" : contract.sessions.back();
   outcome.sessions_present = !contract.sessions.empty();
   outcome.fetched = fetched;
+  const bool calendar_covered =
+      config_.exchange_calendar != nullptr &&
+      !config_.exchange_calendar->synthetic() &&
+      std::all_of(contract.sessions.begin(),
+                  contract.sessions.end(),
+                  [&](const std::string& date) {
+                    return config_.exchange_calendar->CoversMarketDate(date);
+                  });
+  if (calendar_covered) {
+    contract.calendar_id = config_.exchange_calendar->calendar_id();
+    contract.calendar_verified = true;
+  }
+  outcome.calendar_verified = contract.calendar_verified;
   outcome.expected = contract.symbols.size();
   if (!outcome.sessions_present) {
     sync.status = ResolveHistorySyncStatus(outcome, &sync.status_reason);
     return finish(sync.status);
   }
   std::string contract_error;
-  if (!WriteDatasetContract(config_.history_dir, contract, &contract_error)) {
+  if (!WriteDatasetContract(generation_dir, contract, &contract_error)) {
     outcome.publication_ok = false;
     sync.status = ResolveHistorySyncStatus(outcome, &sync.status_reason);
     sync.status_reason = "dataset contract not published: " + contract_error;
@@ -1874,7 +2156,7 @@ HistorySyncResult MarketDataService::SyncHistory(
   Json::Object files;
   for (const std::string& symbol : contract.symbols) {
     const std::string path =
-        config_.history_dir + "/" + contract.storage_keys.at(symbol) + ".csv";
+        generation_dir + "/" + contract.storage_keys.at(symbol) + ".csv";
     std::ifstream input(path, std::ios::binary);
     if (!input.is_open())
       continue;  // Missing required instruments leave the dataset PARTIAL.
@@ -1900,7 +2182,7 @@ HistorySyncResult MarketDataService::SyncHistory(
   manifest["schema_version"] = Json::UInteger(2);
   manifest["digest_algorithm"] = Json::String("sha256");
   manifest["contract_digest"] = Json::String(DatasetContractDigest(contract));
-  std::ifstream contract_input(config_.history_dir + "/contract.json",
+  std::ifstream contract_input(generation_dir + "/contract.json",
                                std::ios::binary);
   const std::string contract_bytes(
       (std::istreambuf_iterator<char>(contract_input)),
@@ -1909,13 +2191,26 @@ HistorySyncResult MarketDataService::SyncHistory(
   manifest["expectations"] =
       Json::ObjectValue(DatasetExpectationsJson(contract));
   manifest["files"] = Json::ObjectValue(files);
+  const std::string manifest_bytes = Json::ObjectValue(manifest).Dump();
   std::string manifest_error;
-  if (!PublishHistoryFile(config_.history_dir + "/manifest.json",
-                          Json::ObjectValue(manifest).Dump(),
-                          &manifest_error)) {
+  if (!PublishHistoryFile(
+          generation_dir + "/manifest.json", manifest_bytes, &manifest_error)) {
     outcome.publication_ok = false;
     sync.status = ResolveHistorySyncStatus(outcome, &sync.status_reason);
     sync.status_reason = "history manifest not published: " + manifest_error;
+    return finish(sync.status);
+  }
+  Json::Object current;
+  current["schema_version"] = Json::UInteger(1);
+  current["generation"] = Json::String(generation_name);
+  current["manifest_sha256"] = Json::String(Sha256Hex(manifest_bytes));
+  if (!PublishHistoryFile(config_.history_dir + "/CURRENT",
+                          Json::ObjectValue(current).Dump(),
+                          &manifest_error)) {
+    outcome.publication_ok = false;
+    sync.status = ResolveHistorySyncStatus(outcome, &sync.status_reason);
+    sync.status_reason =
+        "active history generation not published: " + manifest_error;
     return finish(sync.status);
   }
   outcome.publication_ok = true;

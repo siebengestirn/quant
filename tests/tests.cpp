@@ -1935,6 +1935,61 @@ void TestDatasetManifestContract() {
   std::filesystem::remove_all(dir);
 }
 
+void TestAtomicHistoryGenerations() {
+  const std::string root = TempPath("atomic_history_generations");
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root);
+  std::string error;
+  Check(ActiveHistoryDirectory(root) == root,
+        "directory without CURRENT uses explicit legacy compatibility");
+  const std::string csv =
+      "date,open,high,low,close,volume\n"
+      "2026-01-01,100,103,99,102,1000\n"
+      "2026-01-02,102,105,101,104,1200\n";
+  auto publish = [&](const std::string& name, int64_t snapshot) {
+    DatasetExpectations expected =
+        TestDatasetExpectations({"AAA"}, {"2026-01-01", "2026-01-02"});
+    expected.snapshot_id = std::to_string(snapshot);
+    const std::string generation = root + "/.generations/" + name;
+    std::filesystem::create_directories(generation);
+    std::ofstream(generation + "/" + expected.storage_keys.at("AAA") + ".csv")
+        << csv;
+    Check(WriteDatasetManifest(generation, expected, &error),
+          "generation manifest publishes: " + name);
+    const std::string manifest = ReadBinaryFile(generation + "/manifest.json");
+    Json::Object current;
+    current["schema_version"] = Json::UInteger(1);
+    current["generation"] = Json::String(name);
+    current["manifest_sha256"] = Json::String(Sha256Hex(manifest));
+    Check(PublishHistoryFile(
+              root + "/CURRENT", Json::ObjectValue(current).Dump(), &error),
+          "CURRENT publishes atomically: " + name);
+    return expected;
+  };
+  const DatasetExpectations first = publish("generation-a", 1);
+  Check(ActiveHistoryDirectory(root) == root + "/.generations/generation-a",
+        "first generation becomes active");
+  Check(VerifyDataset(root, &first, &error).status == DatasetStatus::kComplete,
+        "first active generation verifies through root");
+  const DatasetExpectations second = publish("generation-b", 2);
+  Check(ActiveHistoryDirectory(root) == root + "/.generations/generation-b",
+        "second generation swaps atomically");
+  Check(VerifyDataset(root, &second, &error).status == DatasetStatus::kComplete,
+        "second active generation verifies without mixed files");
+  Check(VerifyDataset(root, &first, &error).status == DatasetStatus::kBlocked,
+        "stale generation expectations cannot validate the new generation");
+  Check(VerifyDataset(root + "/.generations/generation-a", &first, &error)
+                .status == DatasetStatus::kComplete,
+        "prior immutable generation remains independently verifiable");
+  std::string pointer = ReadBinaryFile(root + "/CURRENT");
+  pointer[pointer.find("manifest_sha256") + 20] = '0';
+  WriteBinaryFile(root + "/CURRENT", pointer);
+  Check(ActiveHistoryDirectory(root).empty(),
+        "tampered CURRENT does not fall back to legacy or older generation");
+  Check(VerifyDataset(root, &second, &error).status == DatasetStatus::kBlocked,
+        "tampered CURRENT blocks dataset consumers");
+}
+
 void TestEventRuntimeOrdering() {
   EventRuntime runtime(8, QueuePolicy::kReject);
   std::string error;
@@ -6311,6 +6366,64 @@ std::string AddInstrumentRecords(RegistryRevision* revision,
   return canonical_id;
 }
 
+void TestHistoryIdentityResolution() {
+  const Json fixture =
+      ReadIdentityFixtureFile("instrument-registry-revision.json");
+  RegistryRevision revision =
+      ParseRegistryRevisionDocument(*fixture.Find("revision"));
+  Json::Object second_fields = {{"isin", Json::String("INE003A01018")},
+                                {"trading_series", Json::String("EQ")}};
+  const std::string second_id = AddInstrumentRecords(&revision,
+                                                     "CASH_EQUITY",
+                                                     "NSE",
+                                                     "NSE_EQ",
+                                                     second_fields,
+                                                     "NSE-CASH-LISTING-SECOND",
+                                                     "SECOND_KEY");
+  SortAndRefreshRevision(&revision);
+  std::string registry_error;
+  Check(ValidateRegistryRevision(revision, &registry_error),
+        "history registry revision validates: " + registry_error);
+  ResolutionProof registry_probe;
+  Check(ResolveTestInstrument(
+            revision, "TEST_KEY", &registry_probe, &registry_error),
+        "history base mapping resolves: " + registry_error);
+  std::vector<Instrument> targets(2);
+  targets[0].symbol = "TEST";
+  targets[0].provider_key = "TEST_KEY";
+  targets[0].canonical_instrument_id = kFixtureCanonicalId;
+  targets[1].symbol = "SECOND";
+  targets[1].provider_key = "SECOND_KEY";
+  targets[1].canonical_instrument_id = second_id;
+  DatasetExpectations contract;
+  ResolveHistoryContractIdentities(revision,
+                                   "2026-06-01",
+                                   1700000002000000000,
+                                   targets,
+                                   {"NIFTY 50"},
+                                   &contract);
+  Check(
+      contract.symbols.size() == 3 &&
+          contract.instrument_ids.at("TEST") == kFixtureCanonicalId &&
+          contract.instrument_ids.at("SECOND") == second_id &&
+          contract.instrument_ids.at("NIFTY 50").empty(),
+      "cash identities resolve while whitespace index aliases stay unresolved");
+  Check(contract.storage_keys.at("TEST") != contract.storage_keys.at("SECOND"),
+        "resolved instruments receive distinct dataset storage identities");
+  targets[1].canonical_instrument_id = kFixtureCanonicalId;
+  DatasetExpectations mismatched;
+  ResolveHistoryContractIdentities(revision,
+                                   "2026-06-01",
+                                   1700000002000000000,
+                                   targets,
+                                   {"NIFTY 50"},
+                                   &mismatched);
+  Check(mismatched.instrument_ids.at("SECOND").empty() &&
+            mismatched.identity_fallback_reasons.at("SECOND").find(
+                "mismatched") != std::string::npos,
+        "cached identity mismatch is not allowed into a history manifest");
+}
+
 void TestInstrumentRegistryLifecycleFailures() {
   const Json fixture =
       ReadIdentityFixtureFile("instrument-registry-revision.json");
@@ -6677,6 +6790,7 @@ int main() {
   TestHistoryRequestAndRawBoundaries();
   TestEventRuntimeOrdering();
   TestDatasetManifestContract();
+  TestAtomicHistoryGenerations();
   TestInstrumentReferenceModel();
   TestProviderHistoryValidation();
   TestExactIntegerOpenInterest();
@@ -6739,6 +6853,7 @@ int main() {
   TestRawUniverseCensus();
   TestFullUniverseHistory();
   TestInstrumentIdentityGoldenContracts();
+  TestHistoryIdentityResolution();
   TestInstrumentIdentityCorrectionsAndUnderliers();
   TestInstrumentRegistryProofs();
   TestInstrumentRegistryLifecycleFailures();
