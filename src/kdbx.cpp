@@ -7,10 +7,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <fstream>
 #include <iomanip>
 #include <numeric>
 #include <set>
 #include <sstream>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #ifdef QUANT_HAS_KDBX
 #include <k.h>
@@ -57,6 +60,40 @@ bool FileExists(const std::string& path) {
   return std::fopen(path.c_str(), "r") != nullptr;
 }
 
+#ifdef QUANT_HAS_KDBX
+bool ReadKdbxCredentials(const KdbxConfig& config,
+                         std::string* credentials,
+                         std::string* error) {
+  const std::string path = config.log_path + ".auth";
+  struct stat metadata{};
+  if (lstat(path.c_str(), &metadata) != 0 || !S_ISREG(metadata.st_mode) ||
+      (metadata.st_mode & 077) != 0 || metadata.st_uid != getuid()) {
+    if (error)
+      *error = "KDB-X IPC credential file is absent or insecure";
+    return false;
+  }
+  std::ifstream input(path);
+  std::string line;
+  std::string extra;
+  if (!std::getline(input, line) || std::getline(input, extra)) {
+    if (error)
+      *error = "KDB-X IPC credential file is malformed";
+    return false;
+  }
+  const size_t separator = line.find(':');
+  if (separator == std::string::npos ||
+      line.find(':', separator + 1) != std::string::npos ||
+      line.substr(0, separator) != config.username ||
+      line.size() - separator - 1 < 32) {
+    if (error)
+      *error = "KDB-X IPC credential file does not match configuration";
+    return false;
+  }
+  *credentials = line;
+  return true;
+}
+#endif
+
 std::string RunCapture(const std::string& command) {
   std::array<char, 1024> buffer{};
   std::string output;
@@ -90,6 +127,7 @@ struct KdbxClient::Impl {
   KdbxConfig config;
   int handle = -1;
   bool connected = false;
+  KdbxWriteStatus last_write_status = KdbxWriteStatus::kNotAttempted;
   // Narrow, private state. Only a verified isolated q instance in test mode
   // may set this; it never becomes a production admission path.
   bool isolated_test_admission_ = false;
@@ -112,6 +150,7 @@ struct KdbxClient::Impl {
   }
 
   bool CallOk(const std::string& function, K argument, std::string* error) {
+    last_write_status = KdbxWriteStatus::kRejected;
     K result = Call(function, argument);
     if (result == static_cast<K>(0)) {
       if (error)
@@ -124,8 +163,34 @@ struct KdbxClient::Impl {
       r0(result);
       return false;
     }
+    const bool write_outcome = function == ".quant.ingest" ||
+                               function == ".quant.ingestBar" ||
+                               function == ".quant.persist";
+    if (!write_outcome) {
+      last_write_status = KdbxWriteStatus::kNotAttempted;
+      r0(result);
+      return true;
+    }
+    if (result->t != -KS) {
+      if (error)
+        *error = "expected a status symbol from " + function;
+      r0(result);
+      return false;
+    }
+    const std::string status = result->s;
     r0(result);
-    return true;
+    if (status == "ok" ||
+        (function == ".quant.persist" && status == "persisted")) {
+      last_write_status = KdbxWriteStatus::kApplied;
+      return true;
+    }
+    if (status == "duplicate_identical") {
+      last_write_status = KdbxWriteStatus::kDuplicateIdentical;
+      return true;
+    }
+    if (error)
+      *error = "q rejected " + function + ": " + status;
+    return false;
   }
 
   bool CallJson(const std::string& function,
@@ -216,9 +281,12 @@ bool KdbxClient::Connect(std::string* error) {
 #ifdef QUANT_HAS_KDBX
   if (impl_->connected)
     return true;
+  std::string credentials;
+  if (!ReadKdbxCredentials(impl_->config, &credentials, error))
+    return false;
   impl_->handle = khpun(impl_->config.host.c_str(),
                         impl_->config.port,
-                        impl_->config.username.c_str(),
+                        credentials.c_str(),
                         impl_->config.timeout_ms);
   if (impl_->handle < 0) {
     if (error) {
@@ -247,6 +315,10 @@ void KdbxClient::Disconnect() {
 
 bool KdbxClient::connected() const {
   return impl_->connected;
+}
+
+KdbxWriteStatus KdbxClient::last_write_status() const {
+  return impl_->last_write_status;
 }
 
 bool KdbxClient::EnableIsolatedTestMode(std::string* error) {
@@ -319,6 +391,7 @@ bool KdbxClient::IngestQuote(const Quote& quote,
                              uint64_t sequence,
                              const std::string& event_id,
                              std::string* error) {
+  impl_->last_write_status = KdbxWriteStatus::kRejected;
   // This client is a public write boundary: the authoritative gate runs before
   // any connection attempt, in both KDBX and non-KDBX builds.
   std::string admissibility_error;
@@ -372,6 +445,7 @@ bool KdbxClient::IngestBar(const Candle& candle,
                            const std::string& symbol,
                            const std::string& canonical_instrument_id,
                            std::string* error) {
+  impl_->last_write_status = KdbxWriteStatus::kRejected;
 #ifdef QUANT_HAS_KDBX
   if (!Connect(error))
     return false;
@@ -428,6 +502,7 @@ bool KdbxClient::QueryJson(const std::string& function,
 }
 
 bool KdbxClient::Persist(std::string* error) {
+  impl_->last_write_status = KdbxWriteStatus::kRejected;
 #ifdef QUANT_HAS_KDBX
   if (!Connect(error))
     return false;
@@ -477,12 +552,20 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
   };
   // q rejects non-positive sequences. Exercise out-of-order with a positive
   // sequence below the established watermark (2), then replay the duplicate.
-  if (!IngestQuote(make_quote(2, 101.0), 2, "evt-2", error))
+  if (!IngestQuote(make_quote(2, 101.0), 2, "evt-2", error) ||
+      last_write_status() != KdbxWriteStatus::kApplied)
     return false;
-  if (!IngestQuote(make_quote(1, 100.0), 1, "evt-1", error))
+  if (!IngestQuote(make_quote(1, 100.0), 1, "evt-1", error) ||
+      last_write_status() != KdbxWriteStatus::kApplied)
     return false;  // out of order.
-  if (!IngestQuote(make_quote(2, 101.0), 2, "evt-2", error))
+  if (!IngestQuote(make_quote(2, 101.0), 2, "evt-2", error) ||
+      last_write_status() != KdbxWriteStatus::kDuplicateIdentical)
     return false;  // duplicate.
+  if (IngestQuote(make_quote(2, 102.0), 2, "evt-2", error) ||
+      last_write_status() != KdbxWriteStatus::kRejected ||
+      error->find("sequence_conflict") == std::string::npos)
+    return false;  // Same source sequence with different content is not
+                   // success.
 
   std::string counts;
   std::string state;

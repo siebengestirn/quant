@@ -14,6 +14,8 @@
   :.z.x[i+1]}
 
 .quant.instanceId:.quant.cliArg["-instanceId"]
+.quant.isolatedInstance:0<count .quant.instanceId
+.quant.writerToken:.quant.instanceId
 .quant.instanceJson:{[]
   .j.j `instanceId`schemaVersion!(.quant.instanceId;.quant.schemaVersion)}
 
@@ -95,6 +97,13 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 .quant.sequenceConflicts:0
 .quant.outOfOrder:0
 .quant.generation:0
+.quant.journalIdentity:""
+.quant.setJournalIdentity:{[digest]
+  text:$[10h=type digest; digest; string digest];
+  if[(64<>count text) or not all text in\: "0123456789abcdef";
+    :`invalid_journal_identity];
+  .quant.journalIdentity::text;
+  `ok}
 / Rejection counters are auditable through .quant.state[] and survive reset
 / only as far as the caller chooses: reset clears them with the tables.
 .quant.sourceRejections:0
@@ -109,7 +118,7 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   .quant.seen:([eventKey:`symbol$()] eventId:`symbol$();digest:());
   .quant.maxSeq:0; .quant.maxSeqBySource:()!();
   .quant.duplicates:0; .quant.sequenceConflicts:0; .quant.outOfOrder:0;
-  .quant.generation:0;
+  .quant.generation:0; .quant.journalIdentity:"";
   .quant.sourceRejections:0; .quant.identityRejections:0;
   .quant.valueRejections:0; .quant.barRejections:0;
   `reset}
@@ -158,7 +167,7 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
       .quant.finiteFloat[x 11]); :`rejected_price];
   if[not .quant.finiteFloat[x 12]; :`rejected_quantity];
   bid:"f"$x 10; ask:"f"$x 11;
-  if[not (bid>0) and (ask>=bid); :`rejected_price];
+  if[(bid<=0) or (ask<bid); :`rejected_price];
   if[("f"$x 12)<0; :`rejected_quantity];
   :0b}
 
@@ -287,11 +296,14 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
       count marketStatus;count signals;count features)}
 
 .quant.state:{[]
-  k:`schemaVersion`generation`maxSeq`duplicates`outOfOrder;
-  k:k,`sourceRejections`identityRejections`valueRejections`barRejections;
+  k:`schemaVersion`generation`maxSeq`duplicates`sequenceConflicts`outOfOrder;
+  k:k,`sourceRejections`identityRejections`valueRejections`barRejections`maxSeqBySource;
+  k:k,`journalIdentity;
   v:(.quant.schemaVersion;.quant.generation;.quant.maxSeq;
-    .quant.duplicates;.quant.outOfOrder;.quant.sourceRejections;
-    .quant.identityRejections;.quant.valueRejections;.quant.barRejections);
+    .quant.duplicates;.quant.sequenceConflicts;.quant.outOfOrder;
+    .quant.sourceRejections;.quant.identityRejections;
+    .quant.valueRejections;.quant.barRejections;.quant.maxSeqBySource;
+    .quant.journalIdentity);
   :k!v}
 
 .quant.quotesBySymbol:{[sym] select from quotes where symbol=sym}
@@ -419,6 +431,14 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   if[any ({[x] x ~ ".."} each kept); :""];
   :"/", "/" sv kept}
 .quant.safePath:{[p] 0<count .quant.canonicalPath[p]}
+.quant.hdbRootArg:.quant.cliArg["-hdbRoot"]
+.quant.hdbRoot:$[count .quant.hdbRootArg;
+  .quant.canonicalPath .quant.hdbRootArg; ""]
+.quant.pathAllowed:{[p]
+  c:.quant.canonicalPath p;
+  root:.quant.hdbRoot;
+  if[(0=count c) or (0=count root); :0b];
+  :(c~root) or (c like root,"/*")}
 .quant.checkedSystem:{[cmd]
   r:@[system;cmd;{`q_system_error}];
   ((type r)=0h) and (0=count r)}
@@ -451,6 +471,9 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   c:.quant.canonicalPath tool;
   :$[c like "/*"; c; (first system "pwd"),"/",c]}
 .quant.fileDigest:{[path]
+  c:.quant.canonicalPath path;
+  tmpRoot:.quant.canonicalPath "data/cache/qtmp";
+  if[not (.quant.pathAllowed[path] or (c like tmpRoot,"/*")); '`unsafe_path];
   tool:.quant.commandPath[];
   out:@[system;((.quant.shellQuote tool)," digest ",
     .quant.quotePath path);{`q_digest_error}];
@@ -540,51 +563,76 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   :ok and (0=count key hsym `$lock)}
 
 .quant.staleLockRecovery:{[p]
+  if[not .quant.pathAllowed[p]; :0b];
   state:.quant.lockState p;
   if[state=`absent; :1b];
   if[state=`orphan; :0b];
-  record:get hsym `$(.quant.ownerPath p);
+  record:@[get;hsym `$(.quant.ownerPath p);{::}];
+  if[record~(::); :0b];
   pid:string record`pid;
   if[not .quant.validPid pid; :0b];
   host:$[10h=type record`host; record`host; string record`host];
   current:first system "hostname";
   if[not (host ~ current); :0b];
-  alive:@[system;("kill -0 ",pid," 2>/dev/null");{::}];
-  if[(type alive)=0h; if[0<count alive; :0b]];
+  alive:@[system;("kill -0 ",pid," 2>/dev/null");{`q_process_missing}];
+  processAlive:((type alive)=0h) and (0=count alive);
+  if[processAlive; :0b];
   :.quant.checkedRemoveLock p}
 
 .quant.writerAcquire:{[p]
+  if[not .quant.pathAllowed[p]; :0b];
   c:.quant.canonicalPath p;
-  if[0=count c; :0b];
+  if[(0=count c) or (0=count .quant.writerToken); :0b];
   if[not .quant.staleLockRecovery[c]; :0b];
   lock:c,"/.writer.lock";
   created:@[system;("mkdir ",.quant.quotePath lock);{`q_system_error}];
   if[not ((type created)=0h) and (0=count created); :0b];
   owner:.quant.ownerPath c;
-  pid:"J"$first system "echo $$";
-  ok:.quant.validPid string pid;
-  if[not ok; .quant.checkedRemoveLock[c]; :0b];
+  pid:.z.i;
   record:`pid`host`token`createdMs!(
-    pid; first system "hostname"; .quant.instanceId; .z.p);
+    pid; first system "hostname"; .quant.writerToken; .z.p);
   .[set; (hsym `$owner; record); {::}];
   readback:@[get;hsym `$owner;{::}];
-  ok:(readback~(::)) or (not .quant.validPid[string readback`pid]);
-  if[ok; .quant.checkedRemoveLock[c]; :0b];
+  if[readback~(::); .quant.checkedRemoveLock[c]; :0b];
+  ok:(readback[`pid] ~ pid) and (readback[`token] ~ .quant.writerToken) and
+    .quant.validPid[string readback`pid];
+  if[not ok; .quant.checkedRemoveLock[c]; :0b];
   1b}
 .quant.writerRelease:{[p]
+  if[not .quant.pathAllowed[p]; '`unsafe_path];
+  owner:.quant.ownerPath p;
+  if[0=count key hsym `$owner; :1b];
+  record:@[get;hsym `$owner;{::}];
+  if[record~(::); '`writer_release_failed];
+  if[(record[`pid] <> .z.i) or not (record[`token] ~ .quant.writerToken);
+    '`writer_owner_mismatch];
   ok:.quant.checkedRemoveLock[p];
   if[not ok; '`writer_release_failed];
   ::}
 
 .quant.recoverOrphanLock:{[p]
+  if[not .quant.pathAllowed[p]; '`unsafe_path];
   if[.quant.lockState[p]<>`orphan; :0b];
   :.quant.checkedRemoveLock p}
+
+.quant.testSetOwner:{[owner;record]
+  if[not .quant.isolatedInstance; '`test_only];
+  if[not .quant.pathAllowed[owner]; '`unsafe_path];
+  path:.quant.pathString owner;
+  .[set;(hsym `$path;record);{::}];
+  `ok}
+.quant.testMakeLock:{[p]
+  if[not .quant.isolatedInstance; '`test_only];
+  if[not .quant.pathAllowed[p]; :0b];
+  lock:.quant.canonicalPath[p],"/.writer.lock";
+  :.quant.checkedSystem[("mkdir -p ",.quant.quotePath lock)]}
 
 / Immutable generation: components are written to a staging directory, synced,
 / then atomically renamed before the current pointer is published.
 .quant.persist:{[path]
   p:.quant.pathString path;
   if[not .quant.safePath p; :`unsafe_path];
+  if[not .quant.pathAllowed[p]; :`unsafe_path];
   c:.quant.canonicalPath p;
   if[not .quant.checkedSystem[("mkdir -p ",.quant.quotePath c)];
       :`mkdir_failed];
@@ -665,6 +713,7 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 .quant.recoverOrphans:{[p]
   path:.quant.pathString p;
   if[not .quant.safePath path; :`unsafe_path];
+  if[not .quant.pathAllowed[path]; :`unsafe_path];
   if[0=count key hsym `$(.quant.canonicalPath path); :0];
   names:key hsym `$(.quant.canonicalPath path);
   staged:names where .quant.stagingNameValid each names;
@@ -674,6 +723,7 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 
 .quant.loadHistorical:{[path]
   p:.quant.pathString path;
+  if[not .quant.pathAllowed[p]; :`unsafe_path];
   gen:.quant.currentGeneration[p];
   if[gen<=0; :`invalid_checkpoint];
   if[not .quant.verifyGeneration[p;gen]; :`invalid_checkpoint];
@@ -689,6 +739,7 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 
 .quant.recover:{[path]
   p:.quant.pathString path;
+  if[not .quant.pathAllowed[p]; :`unsafe_path];
   gen:.quant.currentGeneration[p];
   if[gen<=0; :`invalid_checkpoint];
   if[not .quant.verifyGeneration[p;gen]; :`invalid_checkpoint];
@@ -699,9 +750,16 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   features::get .quant.filePath[root;`features];
   .quant.seen::get .quant.filePath[root;`seen];
   .quant.maxSeq::hState`maxSeq;
+  .quant.maxSeqBySource::hState`maxSeqBySource;
   .quant.duplicates::hState`duplicates;
+  .quant.sequenceConflicts::hState`sequenceConflicts;
   .quant.outOfOrder::hState`outOfOrder;
+  .quant.sourceRejections::hState`sourceRejections;
+  .quant.identityRejections::hState`identityRejections;
+  .quant.valueRejections::hState`valueRejections;
+  .quant.barRejections::hState`barRejections;
   .quant.generation::hState`generation;
+  .quant.journalIdentity::hState`journalIdentity;
   .quant.recoveryWatermark::.quant.maxSeq;
   `recovered}
 
@@ -718,6 +776,12 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 .quant.featuresJson:{[] .j.j .quant.featureTable[]}
 .quant.dbStatusJson:{[] .j.j .quant.dbStatus[]}
 .quant.historicalJson:{[p] .j.j .quant.loadHistorical[p]}
+.quant.quoteColumnsJson:{[] .j.j cols quotes}
+.quant.barColumnsJson:{[] .j.j cols bars}
+.quant.firstQuoteCanonicalIdJson:{[]
+  .j.j $[0=count quotes; ""; string first exec canonicalInstrumentId from quotes]}
+.quant.firstBarCanonicalIdJson:{[]
+  .j.j $[0=count bars; ""; string first exec canonicalInstrumentId from bars]}
 
 / ---------------------------------------------------------------------------
 / Isolated self-check. Run only in a dedicated q process started with a
@@ -783,6 +847,64 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
     ((value outcome),(quotes~savedQuotes));
   if[not all value result; '`self_test_failed];
   :result}
+
+/ Typed IPC boundary. Built-in -U authentication happens before these handlers;
+/ the handlers then restrict every authenticated connection to named operations.
+.quant.productionIpcCalls:raze (
+  `.quant.instanceJson`.quant.countsJson`.quant.stateJson`.quant.featuresJson;
+  `.quant.dbStatusJson`.quant.historicalJson`.quant.recoverJson;
+  `.quant.ingest`.quant.ingestBar`.quant.persist`.quant.recoverOrphans;
+  `.quant.setJournalIdentity)
+.quant.isolatedIpcCalls:raze (
+  `.quant.instanceId`.quant.testMode`.quant.commandPath`.quant.selfTest;
+  `.quant.reset`.quant.setTestMode`.quant.clearTestMode`.quant.recover;
+  `.quant.currentGeneration`.quant.fileDigest`.quant.safePath`.quant.lockState;
+  `.quant.safeExecutable;
+  `.quant.writerAcquire`.quant.writerRelease`.quant.staleLockRecovery;
+  `.quant.recoverOrphanLock`.quant.stagingNameValid`.quant.removeStaged;
+  `.quant.featureTable`.quant.featureHistory`.quant.asofFeatures;
+  `.quant.quoteColumnsJson`.quant.barColumnsJson;
+  `.quant.firstQuoteCanonicalIdJson`.quant.firstBarCanonicalIdJson;
+  `.quant.counts`.quant.state`.quant.testSetOwner`.quant.testMakeLock)
+.quant.pykxContextFn:"k){x:. x;$[99h<@x;:`$\"_pykx_fn_marker\";99h~@x;if[` in!x;if[(::)~x`;:`$\"_pykx_ctx_marker\"]]]x}"
+.quant.safeContextFqn:{[v]
+  text:$[10h=type v; v; string v];
+  if[text in ("";".q";".z";".quant";".quant.instanceId";
+           ".quant.schemaVersion";".quant.loaded";".quant.testMode"); :1b];
+  :0b}
+.quant.inlineLiteralSafe:{[text]
+  if["[]"~(-2)#text; :1b];
+  open:text ss "[";
+  if[0=count open; :1b];
+  quotes:text ss "\"";
+  if[2<>count quotes; :0b];
+  if[quotes[0]<>open[0]+1; :0b];
+  if[quotes[1]<>(count text)-2; :0b];
+  :1b}
+.quant.ipcInvoke:{[request]
+  if[10h=type request;
+    if[request~.quant.pykxContextFn; :value request]];
+  if[0h=type request;
+    if[(1=count request) and (request[0]~.quant.pykxContextFn);
+      :value request];
+    if[(2=count request) and (request[0]~"key"); :value request];
+    if[(2=count request) and (request[0]~.quant.pykxContextFn);
+      if[.quant.safeContextFqn[request[1]]; :value request]]];
+  isString:10h=type request;
+  isCall:(0h=type request) and (0<count request) and
+    (10h=type request[0]);
+  if[not isString or isCall; '`ipc_typed_request_required];
+  name:$[isString; request; request[0]];
+  if[not .quant.inlineLiteralSafe[name]; '`ipc_inline_expression_rejected];
+  name:first "[" vs name;
+  name:$["[]"~(-2)#name; -2_name; name];
+  allowed:.quant.productionIpcCalls;
+  if[.quant.isolatedInstance; allowed:allowed,.quant.isolatedIpcCalls];
+  if[not (`$name) in allowed; '`ipc_request_not_authorized];
+  if[isCall; :(value name) . 1_request];
+  :value request}
+.z.pg:.quant.ipcInvoke
+.z.ps:.quant.ipcInvoke
 
 / Load-time verification marker used by integration tests.
 .quant.loaded:1b

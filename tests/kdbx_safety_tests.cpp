@@ -22,7 +22,7 @@ bool RejectedBeforeReset(quant::KdbxClient& client,
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 2)
+  if (argc != 3)
     return 2;
   const long port = std::strtol(argv[1], nullptr, 10);
   if (port < 1 || port > 65535)
@@ -34,6 +34,15 @@ int main(int argc, char** argv) {
   config.port = static_cast<int>(port);
   config.timeout_ms = 2000;
   config.username = "quant";
+  const std::string auth_path = argv[2];
+  constexpr const char* suffix = ".auth";
+  const std::string suffix_text = suffix;
+  if (auth_path.size() <= suffix_text.size() ||
+      auth_path.compare(auth_path.size() - suffix_text.size(),
+                        suffix_text.size(),
+                        suffix_text) != 0)
+    return 2;
+  config.log_path = auth_path.substr(0, auth_path.size() - suffix_text.size());
 
   quant::KdbxClient self_test(config);
   std::string detail;
