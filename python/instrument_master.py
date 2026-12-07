@@ -1201,9 +1201,17 @@ def identity_components(
 
 
 def derive_canonical_id(components: Sequence[str]) -> str:
-    """Derive a stable ID from identity components, never from a symbol."""
-    payload = "\x1f".join(components).encode("utf-8")
-    return "NSE-CASH-" + sha256_hex(payload)[:32]
+    """Compatibility adapter over the sole versioned identity implementation."""
+    if len(components) != 5 or components[0] != IDENTITY_VERSION:
+        raise ValueError("legacy cash identity requires the exact v1 component tuple")
+    from nirnay.instrument_identity import derive_instrument_id
+
+    return derive_instrument_id(
+        "CASH_EQUITY",
+        components[1],
+        components[2],
+        {"isin": components[3], "trading_series": components[4]},
+    )
 
 
 def canonical_id(record: ProviderInstrument) -> str | None:

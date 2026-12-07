@@ -1095,7 +1095,9 @@ BacktestMetrics RunBacktest(
 std::vector<double> BootstrapSharpeCI(const std::vector<double>& returns,
                                       uint64_t seed,
                                       size_t draws = 1000);
-double DeflatedSharpe(double sharpe, size_t trials, size_t observations);
+double ConservativeSharpeHaircut(double sharpe,
+                                 size_t trials,
+                                 size_t observations);
 
 // ---------------------------------------------------------------------------
 // Append-only journal with checksums, ids and deterministic replay.

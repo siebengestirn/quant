@@ -32,6 +32,7 @@
 extern char** environ;  // NOLINT: required by posix_spawn.
 
 namespace quant {
+bool SyncParentDirectory(const std::string& path, std::string* error);
 namespace {
 
 const char* kConfigPath = "config.toml";
@@ -212,6 +213,61 @@ bool QProcessAlive(const std::string& pid_path) {
   return std::system(("kill -0 " + text + " 2>/dev/null").c_str()) == 0;
 }
 
+std::string KdbxAuthPath(const KdbxConfig& config) {
+  return config.log_path + ".auth";
+}
+
+bool WriteKdbxAuthFile(const KdbxConfig& config, std::string* error) {
+  if (config.username.empty() || config.username.size() > 64 ||
+      !std::all_of(config.username.begin(), config.username.end(), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '_' ||
+               c == '-' || c == '.';
+      })) {
+    *error = "KDB-X IPC username is invalid";
+    return false;
+  }
+  unsigned char random_bytes[32];
+  std::ifstream random("/dev/urandom", std::ios::binary);
+  random.read(reinterpret_cast<char*>(random_bytes), sizeof(random_bytes));
+  if (!random) {
+    *error = "cannot read secure random bytes for KDB-X IPC";
+    return false;
+  }
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string password;
+  for (const unsigned char value : random_bytes) {
+    password.push_back(kHex[(value >> 4) & 0xf]);
+    password.push_back(kHex[value & 0xf]);
+  }
+  const std::string path = KdbxAuthPath(config);
+  const std::string parent = std::filesystem::path(path).parent_path().string();
+  std::filesystem::create_directories(parent);
+  const std::string temporary =
+      path + ".tmp." + std::to_string(static_cast<long long>(getpid()));
+  const int fd = open(temporary.c_str(),
+                      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                      0600);
+  if (fd < 0) {
+    *error = "cannot create KDB-X IPC credential file";
+    return false;
+  }
+  const std::string body = config.username + ":" + password + "\n";
+  const ssize_t written = write(fd, body.data(), body.size());
+  bool ok = written == static_cast<ssize_t>(body.size()) && fsync(fd) == 0;
+  ok = close(fd) == 0 && ok;
+  if (ok && rename(temporary.c_str(), path.c_str()) != 0)
+    ok = false;
+  if (ok && !SyncParentDirectory(path, error))
+    ok = false;
+  if (!ok) {
+    std::remove(temporary.c_str());
+    if (error->empty())
+      *error = "cannot publish KDB-X IPC credential file";
+    return false;
+  }
+  return true;
+}
+
 struct IsolatedQ {
   pid_t pid = -1;
   KdbxConfig config;
@@ -272,6 +328,8 @@ bool StartIsolatedQ(const Config& config, IsolatedQ* out, std::string* error) {
       std::to_string(
           std::chrono::steady_clock::now().time_since_epoch().count());
   std::filesystem::create_directories(out->config.hdb_dir);
+  if (!WriteKdbxAuthFile(out->config, error))
+    return false;
 
   const std::string log_path = out->directory + "/q.log";
   const int log_fd =
@@ -289,10 +347,15 @@ bool StartIsolatedQ(const Config& config, IsolatedQ* out, std::string* error) {
 
   const std::string qbin = QBinary();
   const std::string endpoint = out->config.host + ":" + std::to_string(port);
+  const std::string auth_path = KdbxAuthPath(out->config);
   char* argv[] = {const_cast<char*>(qbin.data()),
                   const_cast<char*>(config.kdbx.script.data()),
                   const_cast<char*>("-p"),
                   const_cast<char*>(endpoint.data()),
+                  const_cast<char*>("-U"),
+                  const_cast<char*>(auth_path.data()),
+                  const_cast<char*>("-hdbRoot"),
+                  const_cast<char*>(out->directory.data()),
                   const_cast<char*>("-instanceId"),
                   const_cast<char*>(out->instance_id.data()),
                   const_cast<char*>("-quantBin"),
@@ -399,6 +462,11 @@ int CommandDb(App& app, const std::string& action) {
     std::filesystem::create_directories(
         std::filesystem::path(app.config.kdbx.pid_path).parent_path());
     std::filesystem::create_directories(app.config.kdbx.hdb_dir);
+    std::string auth_error;
+    if (!WriteKdbxAuthFile(app.config.kdbx, &auth_error)) {
+      std::cout << auth_error << "\n";
+      return 1;
+    }
 
     const int log_fd = open(
         app.config.kdbx.log_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
@@ -415,10 +483,24 @@ int CommandDb(App& app, const std::string& action) {
 
     std::string program = qbin;
     std::string script = app.config.kdbx.script;
+    const std::string auth_path = KdbxAuthPath(app.config.kdbx);
+    const std::string instance_id =
+        "quant-production-" + std::to_string(static_cast<long long>(getpid())) +
+        "-" +
+        std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count());
     char* argv[] = {const_cast<char*>(program.data()),
                     const_cast<char*>(script.data()),
                     const_cast<char*>("-p"),
                     const_cast<char*>(endpoint.data()),
+                    const_cast<char*>("-U"),
+                    const_cast<char*>(auth_path.data()),
+                    const_cast<char*>("-hdbRoot"),
+                    const_cast<char*>(app.config.kdbx.hdb_dir.data()),
+                    const_cast<char*>("-instanceId"),
+                    const_cast<char*>(instance_id.data()),
+                    const_cast<char*>("-quantBin"),
+                    const_cast<char*>(kQuantExecutablePath.data()),
                     nullptr};
     pid_t pid = 0;
     const int spawn_error =
@@ -426,6 +508,7 @@ int CommandDb(App& app, const std::string& action) {
     posix_spawn_file_actions_destroy(&actions);
     close(log_fd);
     if (spawn_error != 0) {
+      std::remove(auth_path.c_str());
       std::cout << "failed to launch q: " << std::strerror(spawn_error) << "\n";
       return 1;
     }
@@ -438,6 +521,13 @@ int CommandDb(App& app, const std::string& action) {
       if (client.Connect(&error))
         break;
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (!client.connected()) {
+      kill(pid, SIGTERM);
+      int status = 0;
+      waitpid(pid, &status, 0);
+      std::remove(app.config.kdbx.pid_path.c_str());
+      std::remove(auth_path.c_str());
     }
     std::cout << "q pid=" << pid << " connected="
               << (client.connected() ? "true" : ("false: " + error)) << "\n";
@@ -463,6 +553,7 @@ int CommandDb(App& app, const std::string& action) {
       std::cout << "q stop failed\n";
     }
     std::remove(app.config.kdbx.pid_path.c_str());
+    std::remove(KdbxAuthPath(app.config.kdbx).c_str());
     std::cout << "q stop requested\n";
     return 0;
   }
@@ -1150,8 +1241,8 @@ int CommandVerify(App& app) {
       << "observations=" << returns.size() << " trials=8 (strategy families)\n"
       << "bootstrap_sharpe_95ci=[" << ci[0] << ", " << ci[2]
       << "] median=" << ci[1] << "\n"
-      << "deflated_sharpe_8_trials=" << DeflatedSharpe(ci[1], 8, returns.size())
-      << "\n"
+      << "conservative_sharpe_haircut_8_trials="
+      << ConservativeSharpeHaircut(ci[1], 8, returns.size()) << "\n"
       << "INCONCLUSIVE: no strategy result is validated by this baseline "
          "check; "
          "purged walk-forward, embargo, bootstrap CI, deflated IC and a "

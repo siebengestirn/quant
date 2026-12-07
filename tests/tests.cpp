@@ -3615,8 +3615,10 @@ void TestBacktest() {
   const auto ci =
       BootstrapSharpeCI({0.01, -0.01, 0.02, -0.005, 0.003}, 42, 100);
   Check(ci[0] <= ci[1] && ci[1] <= ci[2], "bootstrap CI ordered");
-  Check(DeflatedSharpe(2.0, 8, 200) < 2.0, "deflated sharpe haircut applied");
-  Check(DeflatedSharpe(2.0, 1, 3) <= 2.0, "deflated sharpe bounded");
+  Check(ConservativeSharpeHaircut(2.0, 8, 200) < 2.0,
+        "conservative sharpe haircut applied");
+  Check(ConservativeSharpeHaircut(2.0, 1, 3) <= 2.0,
+        "conservative sharpe haircut bounded");
 }
 
 std::vector<uint8_t> GzipCompress(const std::string& input) {

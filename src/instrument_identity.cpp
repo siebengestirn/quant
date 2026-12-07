@@ -403,8 +403,9 @@ bool Definition(const std::string& instrument_class,
     return Fail(error, "unknown instrument class: " + instrument_class);
   if (!Token(exchange) || !Token(segment))
     return Fail(error, "exchange and segment must be visible ASCII tokens");
-  if (instrument_class == "CASH_EQUITY" && exchange != "NSE")
-    return Fail(error, "legacy cash identity is restricted to NSE");
+  if (instrument_class == "CASH_EQUITY" &&
+      (exchange != "NSE" || segment != "NSE_EQ"))
+    return Fail(error, "legacy cash identity is restricted to NSE/NSE_EQ");
   Json::Object fields;
   if (!NormalizeFields(instrument_class, input, &fields, error))
     return false;

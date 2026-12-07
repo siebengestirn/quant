@@ -534,37 +534,14 @@ std::string CanonicalInstrumentId(const std::string& exchange,
                                   const std::string& segment,
                                   const std::string& isin,
                                   const std::string& trading_series) {
-  // Shared W1 cash-equity contract. The tuple and the unit separator match
-  // python.instrument_master.identity_components/derive_canonical_id exactly.
-  // Only NSE cash equities have a canonical schema in this build; every other
-  // class must stay unknown rather than reuse this formula.
-  constexpr const char* const kIdentityVersion = "v1";
-  constexpr const char* const kCashExchange = "NSE";
-  constexpr const char* const kCashSegment = "NSE_EQ";
-  if (exchange != kCashExchange || segment != kCashSegment ||
-      trading_series.empty() || isin.size() != 12 ||
-      isin.compare(0, 2, "IN") != 0 || isin[11] < '0' || isin[11] > '9') {
-    return "";
-  }
-  for (size_t i = 2; i < 11; ++i) {
-    const char c = isin[i];
-    if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')))
-      return "";
-  }
-  std::string payload;
-  payload.reserve(exchange.size() + segment.size() + isin.size() +
-                  trading_series.size() + 4);
-  auto add = [&payload](const std::string& component) {
-    if (!payload.empty())
-      payload.push_back('\x1f');
-    payload += component;
-  };
-  add(kIdentityVersion);
-  add(exchange);
-  add(segment);
-  add(isin);
-  add(trading_series);
-  return "NSE-CASH-" + Sha256Hex(payload).substr(0, 32);
+  // Compatibility adapter for legacy market-data/journal callers. The sole
+  // derivation implementation lives in instrument_identity.cpp; this function
+  // deliberately adds no second canonicalization or validation path.
+  Json::Object fields;
+  fields["isin"] = Json::String(isin);
+  fields["trading_series"] = Json::String(trading_series);
+  std::string error;
+  return DeriveInstrumentId("CASH_EQUITY", exchange, segment, fields, &error);
 }
 
 Json::Object DatasetExpectationsJson(const DatasetExpectations& expected) {

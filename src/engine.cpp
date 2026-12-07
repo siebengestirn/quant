@@ -4993,7 +4993,9 @@ std::vector<double> BootstrapSharpeCI(const std::vector<double>& returns,
           sharpes[std::min(high, sharpes.size() - 1)]};
 }
 
-double DeflatedSharpe(double sharpe, size_t trials, size_t observations) {
+double ConservativeSharpeHaircut(double sharpe,
+                                 size_t trials,
+                                 size_t observations) {
   // ESTIMATED: transparent conservative multiple-testing haircut, not the full
   // Bailey-Lopez de Prado DSR (which needs the full trial return distribution).
   if (observations < 3)
@@ -5010,6 +5012,8 @@ double DeflatedSharpe(double sharpe, size_t trials, size_t observations) {
 // Journal.
 // ---------------------------------------------------------------------------
 uint64_t Checksum(std::string_view text) {
+  // FNV-1a detects accidental journal corruption only. It is deliberately not
+  // represented as a cryptographic authenticity or tamper-resistance control.
   uint64_t hash = 0xcbf29ce484222325ULL;
   for (unsigned char c : text) {
     hash ^= c;
