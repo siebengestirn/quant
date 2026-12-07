@@ -84,6 +84,7 @@ from .replay import (
 )
 from .state import (
     BookState,
+    CalendarAdmission,
     ChargeRecord,
     ExposureState,
     MarkState,
@@ -118,6 +119,7 @@ __all__ = [
     "BookSnapshot",
     "BookState",
     "BorrowTerms",
+    "CalendarAdmission",
     "CalibrationArtifact",
     "ChargeRecord",
     "ComparisonResult",

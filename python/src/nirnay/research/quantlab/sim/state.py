@@ -139,6 +139,109 @@ class MarkState:
 
 
 @dataclass(frozen=True, slots=True)
+class CalendarAdmission:
+    """One explicit calendar-backed availability window for deterministic replay."""
+
+    venue: str
+    instrument_id: str
+    session_id: str
+    calendar_revision: str
+    source_class: str
+    valid_from_ns: int
+    valid_to_ns: int
+
+    def __post_init__(self) -> None:
+        if self.venue != "NSE" or not self.instrument_id:
+            raise ValueError("calendar admission requires NSE and an instrument scope")
+        if not self.session_id or not self.calendar_revision:
+            raise ValueError("calendar session identity and revision are required")
+        if self.source_class not in {"verified_calendar", "synthetic_test_calendar"}:
+            raise ValueError("calendar admission source is not verified or labelled synthetic")
+        if (
+            type(self.valid_from_ns) is not int
+            or type(self.valid_to_ns) is not int
+            or not 0 < self.valid_from_ns < self.valid_to_ns
+        ):
+            raise ValueError("calendar admission interval is invalid")
+
+    @classmethod
+    def for_nse_session(
+        cls, calendar: Any, market_date: str, *, instrument_id: str = "*"
+    ) -> CalendarAdmission:
+        """Bind a verified trading date to declared NSE normal-session hours."""
+        from datetime import datetime, time
+        from zoneinfo import ZoneInfo
+
+        from verified_calendar import VerifiedSessionCalendar
+
+        if not isinstance(calendar, VerifiedSessionCalendar):
+            raise ValueError("a VerifiedSessionCalendar is required")
+        if (
+            calendar.exchange != "NSE"
+            or calendar.segment != "NSE_EQ"
+            or calendar.timezone not in {"Asia/Kolkata", "Asia/Calcutta"}
+            or market_date not in calendar.sessions
+        ):
+            raise ValueError("verified calendar does not cover this NSE session")
+        local_date = datetime.fromisoformat(market_date).date()
+        zone = ZoneInfo("Asia/Kolkata")
+        opened = datetime.combine(local_date, time(9, 15), zone)
+        closed = datetime.combine(local_date, time(15, 30), zone)
+        return cls(
+            venue="NSE",
+            instrument_id=instrument_id,
+            session_id=f"NSE_EQ|{market_date}|NORMAL_OPEN",
+            calendar_revision=calendar.capture_manifest_digest,
+            source_class="verified_calendar",
+            valid_from_ns=int(opened.timestamp() * 1_000_000_000),
+            valid_to_ns=int(closed.timestamp() * 1_000_000_000),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class MarketStatusState:
+    """One declared status interval; absence/expiry never proves availability."""
+
+    status: str
+    effective_from_ns: int
+    effective_until_ns: int | None = None
+    origin_class: str = "unknown"
+
+    def __post_init__(self) -> None:
+        if self.status not in {
+            "halt",
+            "circuit",
+            "resume",
+            "open",
+            "closed",
+            "suspended",
+            "unknown",
+        }:
+            raise ValueError("unsupported market status")
+        if type(self.effective_from_ns) is not int or self.effective_from_ns <= 0:
+            raise ValueError("effective_from_ns must be a positive integer")
+        if self.effective_until_ns is not None and (
+            type(self.effective_until_ns) is not int
+            or self.effective_until_ns < self.effective_from_ns
+        ):
+            raise ValueError("effective_until_ns must not precede effective_from_ns")
+
+    def status_at(self, ns: int) -> str:
+        """Resolve a half-open interval, failing closed outside its coverage."""
+        if ns < self.effective_from_ns:
+            return "not_yet_effective"
+        if self.effective_until_ns is not None and ns >= self.effective_until_ns:
+            return "stale_status"
+        if self.status in {"open", "resume"} and self.origin_class not in {
+            "exchange_event",
+            "raw_wire_frame",
+            "sdk_callback",
+        }:
+            return "unverified_status"
+        return self.status
+
+
+@dataclass(frozen=True, slots=True)
 class OrderState:
     """Lifecycle of one simulated order, advanced only by typed events."""
 
@@ -252,8 +355,10 @@ class SimState:
     orders: Mapping[str, OrderState] = MappingProxyType({})
     marks: Mapping[str, MarkState] = MappingProxyType({})
     fills: tuple[ExecutionReport, ...] = ()
+    execution_report_digests: Mapping[str, str] = MappingProxyType({})
     risk_budgets: RiskBudgets = RiskBudgets()
-    market_status: str = "open"
+    market_status: Mapping[tuple[str, str], MarketStatusState] = MappingProxyType({})
+    calendar_admissions: tuple[CalendarAdmission, ...] = ()
     effective_configs: Mapping[str, tuple[tuple[int, str], ...]] = MappingProxyType({})
     unmarked_residual: tuple[UnmarkedResidual, ...] = ()
     consumed_event_ids: tuple[str, ...] = ()
@@ -267,6 +372,8 @@ class SimState:
     def __post_init__(self) -> None:
         if not isinstance(self.cash, Decimal) or not self.cash.is_finite():
             raise ValueError("cash must be a finite Decimal")
+        if self.cash < 0:
+            raise ValueError("cash cannot be negative")
         if not isinstance(self.starting_cash, Decimal) or self.starting_cash <= 0:
             raise ValueError("starting_cash must be a positive finite Decimal")
         if not isinstance(self.params, BaselineParams):
@@ -276,6 +383,23 @@ class SimState:
         for name in ("borrow_cost", "funding_cost"):
             if not isinstance(getattr(self, name), Decimal) or not getattr(self, name).is_finite():
                 raise ValueError(f"{name} must be a finite Decimal")
+        if not isinstance(self.calendar_admissions, tuple) or any(
+            not isinstance(item, CalendarAdmission) for item in self.calendar_admissions
+        ):
+            raise ValueError("calendar_admissions must be typed immutable windows")
+        identities = [
+            (item.venue, item.instrument_id, item.session_id)
+            for item in self.calendar_admissions
+        ]
+        if len(identities) != len(set(identities)):
+            raise ValueError("duplicate calendar session scope")
+        for index, left in enumerate(self.calendar_admissions):
+            for right in self.calendar_admissions[index + 1 :]:
+                if (left.venue, left.instrument_id) == (right.venue, right.instrument_id) and (
+                    left.valid_from_ns < right.valid_to_ns
+                    and right.valid_from_ns < left.valid_to_ns
+                ):
+                    raise ValueError("calendar admission scopes overlap")
 
     def updated(self, **changes: Any) -> SimState:
         """Return a new state with selected fields replaced and maps frozen.
@@ -290,6 +414,8 @@ class SimState:
             "queues",
             "orders",
             "marks",
+            "execution_report_digests",
+            "market_status",
             "effective_configs",
             "exposures",
             "tick_rows",

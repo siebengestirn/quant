@@ -19,6 +19,7 @@ from nirnay.research.quantlab.sim import (
     BaselineParams,
     BookDelta,
     BookSnapshot,
+    CalendarAdmission,
     ConfigChange,
     ConservativeMbpModel,
     CostModel,
@@ -186,6 +187,17 @@ def config(*, boundary: int | None = None) -> EngineConfig:
         order_latency_ns=1,
         cancel_latency_ns=1,
         max_participation=Decimal("1"),
+        calendar_admissions=(
+            CalendarAdmission(
+                venue="NSE",
+                instrument_id="*",
+                session_id="SYNTHETIC-NSE-ALL-TEST-TIME",
+                calendar_revision="synthetic-calendar-v1",
+                source_class="synthetic_test_calendar",
+                valid_from_ns=1,
+                valid_to_ns=(1 << 63) - 1,
+            ),
+        ),
     )
 
 

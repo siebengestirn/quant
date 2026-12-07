@@ -47,7 +47,9 @@ _ORDER_STATUSES = frozenset(
 )
 _REPORT_TYPES = _ORDER_STATUSES
 _AUCTION_PHASES = frozenset({"pre_open", "uncross", "close"})
-_MARKET_STATUSES = frozenset({"halt", "circuit", "resume", "open"})
+_MARKET_STATUSES = frozenset(
+    {"halt", "circuit", "resume", "open", "closed", "suspended", "unknown"}
+)
 
 
 def is_sha256(value: object) -> bool:
@@ -464,6 +466,7 @@ class ExecutionReport(EventEnvelope):
 
     client_order_id: str
     report_type: str
+    side: str | None = None
     venue_order_id: str | None = None
     quantity: int = 0
     price: Decimal | None = None
@@ -479,6 +482,8 @@ class ExecutionReport(EventEnvelope):
         EventEnvelope.__post_init__(self)
         _require_text(self.client_order_id, "client_order_id")
         _require_choice(self.report_type, "report_type", _REPORT_TYPES)
+        if self.side is not None:
+            _require_choice(self.side, "side", _SIDES)
         _require_int(self.quantity, "quantity")
         for name in ("fees", "impact_cost", "spread_cost"):
             _require_decimal(getattr(self, name), name)

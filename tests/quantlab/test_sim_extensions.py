@@ -23,6 +23,7 @@ from nirnay.research.quantlab.sim import (
     AuctionPhase,
     BaselineParams,
     BorrowTerms,
+    CalendarAdmission,
     ConservativeMbpModel,
     CostModel,
     DuplicateTrial,
@@ -209,6 +210,17 @@ def engine_config() -> EngineConfig:
         cancel_latency_ns=1,
         max_participation=Decimal("1"),
         max_book_age_ns=1_000_000_000_000_000,
+        calendar_admissions=(
+            CalendarAdmission(
+                venue="NSE",
+                instrument_id="*",
+                session_id="SYNTHETIC-NSE-ALL-TEST-TIME",
+                calendar_revision="synthetic-calendar-v1",
+                source_class="synthetic_test_calendar",
+                valid_from_ns=1,
+                valid_to_ns=(1 << 63) - 1,
+            ),
+        ),
     )
 
 
