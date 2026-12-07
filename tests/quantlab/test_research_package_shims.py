@@ -25,8 +25,8 @@ from nirnay.research.quantlab.experiments.reproducibility import (
 from nirnay.research.quantlab.experiments.verify import signed_head_message
 from nirnay.research.quantlab.market import market_event_from_dict
 from nirnay.research.quantlab.point_in_time import PITDatasetBuilder
-from nirnay.research.quantlab.reporting import research_report_bytes
 from nirnay.research.quantlab.proposal import cost_assumptions_digest
+from nirnay.research.quantlab.reporting import research_report_bytes
 from nirnay.research.quantlab.strategies import DeterministicEmaCross
 from nirnay.research.quantlab.validation import (
     assert_no_holdout_leakage,

@@ -128,7 +128,9 @@ class AwsKmsEd25519Signer:
 
     def verify(self, message: bytes, signature: bytes) -> None:
         try:
-            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+                Ed25519PublicKey,
+            )
 
             Ed25519PublicKey.from_public_bytes(self._public_key).verify(signature, message)
         except Exception as exc:

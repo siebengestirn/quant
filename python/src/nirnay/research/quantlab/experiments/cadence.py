@@ -27,7 +27,12 @@ from typing import Any
 
 from .calendar import expected_timestamps, resolve_calendar
 from .coverage import validate_status_observations
-from .schema import _DATASET_ORIGINS, _TIMESTAMP_SEMANTICS, NOT_APPLICABLE_INTERVAL, ExperimentError
+from .schema import (
+    _DATASET_ORIGINS,
+    _TIMESTAMP_SEMANTICS,
+    NOT_APPLICABLE_INTERVAL,
+    ExperimentError,
+)
 
 _NS_PER_SECOND = 1_000_000_000
 _MIN_MINUTE_INTERVAL_NS = 60 * _NS_PER_SECOND

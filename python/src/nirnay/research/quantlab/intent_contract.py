@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from jsonschema import Draft202012Validator
 
 from nirnay.contracts.canonical_json import canonical_json_bytes, strict_json_loads
 from nirnay.errors import ValidationError
-
 
 _SCHEMA_RESOURCE = files(__package__).joinpath("schemas/research-intent-v1.schema.json")
 _SCHEMA = strict_json_loads(_SCHEMA_RESOURCE.read_bytes())

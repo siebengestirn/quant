@@ -28,7 +28,12 @@ from .schema import (
     validate_complete_trial_accounting,
     validate_registered_experiment,
 )
-from .verify import signed_head_message, verify_chain, verify_dataset_binding, verify_head_signature
+from .verify import (
+    signed_head_message,
+    verify_chain,
+    verify_dataset_binding,
+    verify_head_signature,
+)
 
 
 class DuplicateExperimentError(ExperimentError):

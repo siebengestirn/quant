@@ -936,7 +936,9 @@ def write_dataset(
             try:
                 import base64
 
-                from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+                from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+                    Ed25519PublicKey,
+                )
 
                 public_key = base64.b64decode(signer.public_key_b64, validate=True)
                 if len(public_key) != 32:
@@ -1223,7 +1225,9 @@ def verify_published_dataset(
         try:
             import base64
 
-            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+                Ed25519PublicKey,
+            )
 
             public = base64.b64decode(trusted_public_keys[signature_key_id], validate=True)
             signature_bytes = base64.b64decode(signature["signature_b64"], validate=True)

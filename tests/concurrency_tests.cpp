@@ -17,8 +17,8 @@ int main() {
     }
   }
   std::uint64_t preserved = 1024;
-  if (queue.try_push(1024) || queue.try_push(preserved) ||
-      preserved != 1024 || queue.size_approx() != 1024) {
+  if (queue.try_push(1024) || queue.try_push(preserved) || preserved != 1024 ||
+      queue.size_approx() != 1024) {
     return 3;
   }
   for (std::uint64_t value = 0; value < 1024; ++value) {
@@ -42,8 +42,8 @@ int main() {
   }
   auto first_value = move_only.try_pop();
   auto second_value = move_only.try_pop();
-  if (!first_value || !*first_value || **first_value != 7 ||
-      !second_value || !*second_value || **second_value != 8) {
+  if (!first_value || !*first_value || **first_value != 7 || !second_value ||
+      !*second_value || **second_value != 8) {
     return 8;
   }
 

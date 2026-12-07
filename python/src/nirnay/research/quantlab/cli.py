@@ -16,7 +16,6 @@ from typing import Any
 from ...contracts.canonical_json import strict_json_loads
 from ...errors import ValidationError
 from .alpha_search import AlphaCosts, Bar
-from .data_rights import authorize
 from .dataset_admission import DatasetAdmissionError, admit_published_dataset
 from .experiments.registry import ExperimentRegistry
 from .experiments.schema import load_experiment

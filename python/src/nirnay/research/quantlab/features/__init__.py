@@ -10,7 +10,13 @@ from __future__ import annotations
 
 import hashlib
 
-from ._common import FeatureBatch, FeatureRow, OhlcvBar, batch_as_dict, definition_digest
+from ._common import (
+    FeatureBatch,
+    FeatureRow,
+    OhlcvBar,
+    batch_as_dict,
+    definition_digest,
+)
 from .lineage import (
     FeatureLineage,
     assert_feature_lineage,

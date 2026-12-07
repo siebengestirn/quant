@@ -13,7 +13,12 @@ from .cadence import (
     is_synthetic_record,
     validate_bar_cadence,
 )
-from .calendar import calendar_binding, calendar_digest, expected_timestamps, resolve_calendar
+from .calendar import (
+    calendar_binding,
+    calendar_digest,
+    expected_timestamps,
+    resolve_calendar,
+)
 from .coverage import (
     OBSERVATION_STATUSES,
     explicit_status_observation,

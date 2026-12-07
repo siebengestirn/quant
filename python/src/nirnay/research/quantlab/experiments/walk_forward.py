@@ -11,7 +11,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..walk_forward import WalkForwardSplit, expanding_splits
-from .schema import ExperimentError, build_search_space, content_hash, validate_period_geometry
+from .schema import (
+    ExperimentError,
+    build_search_space,
+    content_hash,
+    validate_period_geometry,
+)
 
 
 @dataclass(frozen=True, slots=True)

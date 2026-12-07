@@ -113,20 +113,6 @@ target_include_directories(quant_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(quant_core PUBLIC CURL::libcurl ZLIB::ZLIB PostgreSQL::PostgreSQL)
 target_compile_options(quant_core PRIVATE -Wall -Wextra)
-if(KDBX_ENABLED)
-  target_compile_definitions(quant_core PUBLIC QUANT_HAS_KDBX=1)
-  target_compile_definitions(quant_core PUBLIC
-    QUANT_PYKX_PYTHON="${QUANT_PYTHON_EXECUTABLE}")
-  target_compile_definitions(quant_core PUBLIC QUANT_PYKX_DIR="${PYKX_DIR}")
-  target_include_directories(quant_core PRIVATE ${KDBX_INCLUDE_DIR})
-  target_link_libraries(quant_core PUBLIC "${KDBX_LIBRARY}")
-  target_compile_definitions(quant_core_legacy PUBLIC QUANT_HAS_KDBX=1)
-  target_compile_definitions(quant_core_legacy PUBLIC
-    QUANT_PYKX_PYTHON="${QUANT_PYTHON_EXECUTABLE}")
-  target_compile_definitions(quant_core_legacy PUBLIC QUANT_PYKX_DIR="${PYKX_DIR}")
-  target_include_directories(quant_core_legacy PRIVATE ${KDBX_INCLUDE_DIR})
-  target_link_libraries(quant_core_legacy PUBLIC "${KDBX_LIBRARY}")
-endif()
 
 add_library(quant_core_legacy
   src/market_data.cpp
@@ -142,6 +128,21 @@ target_include_directories(quant_core_legacy PUBLIC
 target_link_libraries(quant_core_legacy PUBLIC CURL::libcurl ZLIB::ZLIB PostgreSQL::PostgreSQL)
 target_compile_definitions(quant_core_legacy PUBLIC QUANT_LEGACY_MIGRATION_TEST=1)
 target_compile_options(quant_core_legacy PRIVATE -Wall -Wextra)
+
+if(KDBX_ENABLED)
+  target_compile_definitions(quant_core PUBLIC QUANT_HAS_KDBX=1)
+  target_compile_definitions(quant_core PUBLIC
+    QUANT_PYKX_PYTHON="${QUANT_PYTHON_EXECUTABLE}")
+  target_compile_definitions(quant_core PUBLIC QUANT_PYKX_DIR="${PYKX_DIR}")
+  target_include_directories(quant_core PRIVATE ${KDBX_INCLUDE_DIR})
+  target_link_libraries(quant_core PUBLIC "${KDBX_LIBRARY}")
+  target_compile_definitions(quant_core_legacy PUBLIC QUANT_HAS_KDBX=1)
+  target_compile_definitions(quant_core_legacy PUBLIC
+    QUANT_PYKX_PYTHON="${QUANT_PYTHON_EXECUTABLE}")
+  target_compile_definitions(quant_core_legacy PUBLIC QUANT_PYKX_DIR="${PYKX_DIR}")
+  target_include_directories(quant_core_legacy PRIVATE ${KDBX_INCLUDE_DIR})
+  target_link_libraries(quant_core_legacy PUBLIC "${KDBX_LIBRARY}")
+endif()
 
 add_executable(quant src/main.cpp)
 target_link_libraries(quant PRIVATE quant_core)
@@ -170,7 +171,7 @@ target_link_libraries(quant_concurrency_tests PRIVATE Threads::Threads)
 target_compile_options(quant_concurrency_tests PRIVATE -Wall -Wextra)
 
 if(APPLE AND KDBX_ENABLED)
-  foreach(target quant quant_tests quant_contract quant_kdbx_safety_tests)
+  foreach(target quant quant_tests quant_contract quant_kdbx_safety_tests quant_execution_tests)
     add_custom_command(TARGET ${target} POST_BUILD
       COMMAND install_name_tool -change libe.so @rpath/libe.so
         $<TARGET_FILE:${target}>)

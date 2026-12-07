@@ -79,4 +79,4 @@ class SpscRingBuffer final {
   Counter tail_{};
 };
 
-}
+}  // namespace quant::concurrency
