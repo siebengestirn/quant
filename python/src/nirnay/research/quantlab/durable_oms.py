@@ -9,20 +9,45 @@ paper adapters and conformance testing until operational certification exists.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import sqlite3
+import stat
+import time
 import uuid
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Protocol
 
 from ...contracts.canonical_json import strict_json_loads
 from .market import canonical_bytes
 from .oms import BrokerOrderIntent, IdempotencyConflict, OmsError
+from .oms_projection import compare_projection, rebuild_projection
+from .oms_schema import CURRENT_SCHEMA_VERSION, migrate_oms_schema
+
+
+def _freeze_snapshot(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return MappingProxyType(
+            {key: _freeze_snapshot(child) for key, child in value.items()}
+        )
+    if isinstance(value, list):
+        return tuple(_freeze_snapshot(child) for child in value)
+    return value
+
+
+def _thaw_snapshot(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _thaw_snapshot(child) for key, child in value.items()}
+    if isinstance(value, tuple):
+        return [_thaw_snapshot(child) for child in value]
+    return value
 
 
 class OutboxError(OmsError):
@@ -35,12 +60,12 @@ class OutboxCommand:
     client_order_id: str
     broker: str
     command_type: str
-    payload: dict[str, Any]
+    payload: Mapping[str, Any]
     state: str
     attempts: int
     lease_owner: str | None
     lease_until_ns: int | None
-    dispatch_context: dict[str, Any] | None = None
+    dispatch_context: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,44 +77,128 @@ class DurableOrder:
     quantity: int
     filled_quantity: int
     average_fill_price: str | None
-    intent: dict[str, Any]
+    intent: Mapping[str, Any]
 
 
 class DurableOMSStore:
     """SQLite WAL store with FULL synchronous durability and tamper-evident events."""
 
     def __init__(self, path: str | Path) -> None:
-        requested = Path(path)
-        requested.parent.mkdir(parents=True, exist_ok=True)
-        self.path = requested.parent.resolve() / requested.name
-        if self.path.is_symlink():
-            raise OmsError("OMS database path must not be a symlink")
-        if os.name == "posix":
-            os.chmod(self.path.parent, 0o700)
-        self._initialize()
-        if os.name == "posix":
-            os.chmod(self.path, 0o600)
-            for suffix in ("-wal", "-shm"):
-                sidecar = Path(str(self.path) + suffix)
-                if sidecar.exists():
-                    os.chmod(sidecar, 0o600)
+        if os.name != "posix":
+            raise OmsError("the authoritative OMS store requires POSIX filesystem semantics")
+        requested = Path(os.path.abspath(os.fspath(path)))
+        if requested.name in {"", ".", ".."}:
+            raise OmsError("OMS database filename is required")
+        requested.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.path = requested
+        self._closed = False
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        self._dir_fd = os.open(requested.parent, flags)
+        try:
+            directory = os.fstat(self._dir_fd)
+            if (
+                not stat.S_ISDIR(directory.st_mode)
+                or directory.st_uid != os.getuid()
+                or directory.st_mode & 0o077
+            ):
+                raise OmsError("OMS state directory must be owned by the caller and mode 0700")
+            self._lock_fd = self._secure_file(".writer.lock", create=True)[0]
+            try:
+                fcntl.flock(self._lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise OmsError("OMS state already has an active single-writer owner") from exc
+            descriptor, identity = self._secure_file(requested.name, create=True)
+            os.close(descriptor)
+            self._database_identity = identity
+            self._sqlite_path = (
+                Path(f"/proc/self/fd/{self._dir_fd}/{requested.name}")
+                if os.uname().sysname == "Linux"
+                else self.path
+            )
+            self._migration_report = self._initialize()
+        except Exception:
+            self.close()
+            raise
+
+    def _secure_file(self, name: str, *, create: bool) -> tuple[int, tuple[int, int]]:
+        flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        if create:
+            flags |= os.O_CREAT
+        descriptor = os.open(name, flags, 0o600, dir_fd=self._dir_fd)
+        try:
+            info = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.getuid()
+                or info.st_nlink != 1
+            ):
+                raise OmsError("OMS state files must be singly linked regular files owned by the caller")
+            os.fchmod(descriptor, 0o600)
+            return descriptor, (info.st_dev, info.st_ino)
+        except Exception:
+            os.close(descriptor)
+            raise
+
+    def _validate_database(self) -> None:
+        descriptor, identity = self._secure_file(self.path.name, create=False)
+        os.close(descriptor)
+        if identity != self._database_identity:
+            raise OmsError("OMS database file identity changed after the trusted open")
+        for suffix in ("-wal", "-shm"):
+            try:
+                sidecar, _ = self._secure_file(self.path.name + suffix, create=False)
+            except FileNotFoundError:
+                continue
+            os.close(sidecar)
+
+    def close(self) -> None:
+        if getattr(self, "_closed", True):
+            return
+        self._closed = True
+        for name in ("_lock_fd", "_dir_fd"):
+            descriptor = getattr(self, name, None)
+            if descriptor is not None:
+                try:
+                    if name == "_lock_fd":
+                        fcntl.flock(descriptor, fcntl.LOCK_UN)
+                    os.close(descriptor)
+                except OSError:
+                    pass
+                setattr(self, name, None)
+
+    def __enter__(self) -> DurableOMSStore:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        self.close()
+
+    @property
+    def migration_report(self) -> dict[str, Any]:
+        return dict(self._migration_report)
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.path, timeout=15.0, isolation_level=None)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA foreign_keys=ON")
-        db.execute("PRAGMA busy_timeout=15000")
-        db.execute("PRAGMA synchronous=FULL")
-        db.execute("PRAGMA trusted_schema=OFF")
-        db.execute("PRAGMA secure_delete=ON")
-        db.execute("PRAGMA wal_autocheckpoint=1000")
-        if os.name == "posix":
-            os.chmod(self.path, 0o600)
-            for suffix in ("-wal", "-shm"):
-                sidecar = Path(str(self.path) + suffix)
-                if sidecar.exists():
-                    os.chmod(sidecar, 0o600)
-        return db
+        if self._closed:
+            raise OmsError("OMS store is closed")
+        self._validate_database()
+        db: sqlite3.Connection | None = None
+        try:
+            db = sqlite3.connect(self._sqlite_path, timeout=15.0, isolation_level=None)
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA busy_timeout=15000")
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("PRAGMA secure_delete=ON")
+            db.execute("PRAGMA wal_autocheckpoint=1000")
+            self._validate_database()
+            return db
+        except Exception:
+            if db is not None:
+                db.close()
+            raise
 
     @contextmanager
     def _db(self) -> Any:
@@ -99,85 +208,52 @@ class DurableOMSStore:
         finally:
             db.close()
 
-    def _initialize(self) -> None:
+    def _backup_before_migration(self, target_version: int) -> str:
+        self._validate_database()
+        name = (
+            f"{self.path.name}.pre-v{target_version}-"
+            f"{time.time_ns()}-{uuid.uuid4()}.backup"
+        )
+        flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(name, flags, 0o600, dir_fd=self._dir_fd)
+        info = os.fstat(descriptor)
+        identity = (info.st_dev, info.st_ino)
+        os.close(descriptor)
+        backup_path = (
+            Path(f"/proc/self/fd/{self._dir_fd}/{name}")
+            if os.uname().sysname == "Linux"
+            else self.path.parent / name
+        )
+        source = self._connect()
+        destination = sqlite3.connect(backup_path)
+        try:
+            source.backup(destination)
+            result = destination.execute("PRAGMA integrity_check").fetchone()[0]
+            if result != "ok":
+                raise OmsError("pre-migration backup integrity check failed")
+        finally:
+            destination.close()
+            source.close()
+        descriptor, actual = self._secure_file(name, create=False)
+        if actual != identity:
+            os.close(descriptor)
+            raise OmsError("backup file identity changed")
+        os.fsync(descriptor)
+        os.close(descriptor)
+        os.fsync(self._dir_fd)
+        return str(self.path.parent / name)
+
+    def _initialize(self) -> dict[str, Any]:
         with self._db() as db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS oms_events (
-                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-                    event_id TEXT NOT NULL UNIQUE,
-                    event_type TEXT NOT NULL,
-                    entity_id TEXT NOT NULL,
-                    timestamp_ns INTEGER NOT NULL CHECK(timestamp_ns > 0),
-                    payload_json TEXT NOT NULL,
-                    previous_hash TEXT NOT NULL,
-                    record_hash TEXT NOT NULL UNIQUE
-                );
-                CREATE TABLE IF NOT EXISTS oms_orders (
-                    client_order_id TEXT PRIMARY KEY,
-                    broker TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    broker_order_id TEXT,
-                    intent_json TEXT NOT NULL,
-                    quantity INTEGER NOT NULL CHECK(quantity > 0),
-                    filled_quantity INTEGER NOT NULL DEFAULT 0 CHECK(filled_quantity >= 0),
-                    average_fill_price TEXT,
-                    last_update_sequence INTEGER NOT NULL DEFAULT 0 CHECK(last_update_sequence >= 0),
-                    updated_at_ns INTEGER NOT NULL CHECK(updated_at_ns > 0),
-                    UNIQUE(broker, broker_order_id)
-                );
-                CREATE TABLE IF NOT EXISTS oms_outbox (
-                    outbox_id TEXT PRIMARY KEY,
-                    client_order_id TEXT NOT NULL REFERENCES oms_orders(client_order_id),
-                    broker TEXT NOT NULL,
-                    command_type TEXT NOT NULL CHECK(command_type IN ('SUBMIT', 'CANCEL')),
-                    payload_json TEXT NOT NULL,
-                    state TEXT NOT NULL CHECK(state IN ('PENDING','CLAIMED','DISPATCHING','ACKNOWLEDGED','UNKNOWN','REJECTED')),
-                    attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
-                    lease_owner TEXT,
-                    lease_until_ns INTEGER,
-                    dispatch_attempt INTEGER CHECK(dispatch_attempt > 0),
-                    dispatch_worker_id TEXT,
-                    dispatch_context_json TEXT,
-                    created_at_ns INTEGER NOT NULL CHECK(created_at_ns > 0),
-                    UNIQUE(client_order_id, command_type)
-                );
-                CREATE TABLE IF NOT EXISTS oms_broker_events (
-                    broker TEXT NOT NULL,
-                    event_id TEXT NOT NULL,
-                    digest TEXT NOT NULL,
-                    client_order_id TEXT NOT NULL REFERENCES oms_orders(client_order_id),
-                    created_at_ns INTEGER NOT NULL CHECK(created_at_ns > 0),
-                    PRIMARY KEY(broker, event_id)
-                );
-                CREATE TABLE IF NOT EXISTS oms_execution_ids (
-                    broker TEXT NOT NULL,
-                    execution_id TEXT NOT NULL,
-                    client_order_id TEXT NOT NULL REFERENCES oms_orders(client_order_id),
-                    created_at_ns INTEGER NOT NULL CHECK(created_at_ns > 0),
-                    PRIMARY KEY(broker, execution_id)
-                );
-                CREATE INDEX IF NOT EXISTS oms_outbox_ready
-                    ON oms_outbox(state, created_at_ns);
-                CREATE INDEX IF NOT EXISTS oms_orders_status
-                    ON oms_orders(status, broker);
-            """)
-            columns = {
-                row["name"] for row in db.execute("PRAGMA table_info(oms_orders)").fetchall()
-            }
-            if "last_update_sequence" not in columns:
-                db.execute(
-                    "ALTER TABLE oms_orders ADD COLUMN last_update_sequence INTEGER NOT NULL DEFAULT 0"
-                )
-            outbox_columns = {
-                row["name"] for row in db.execute("PRAGMA table_info(oms_outbox)").fetchall()
-            }
-            if "dispatch_attempt" not in outbox_columns:
-                db.execute("ALTER TABLE oms_outbox ADD COLUMN dispatch_attempt INTEGER")
-            if "dispatch_worker_id" not in outbox_columns:
-                db.execute("ALTER TABLE oms_outbox ADD COLUMN dispatch_worker_id TEXT")
-            if "dispatch_context_json" not in outbox_columns:
-                db.execute("ALTER TABLE oms_outbox ADD COLUMN dispatch_context_json TEXT")
+            report = migrate_oms_schema(
+                db,
+                clock_ns=time.time_ns,
+                backup=self._backup_before_migration,
+            )
+        if report["schema_version"] != CURRENT_SCHEMA_VERSION:
+            raise OmsError("OMS migration did not reach the required schema")
+        report["projection"] = self.verify_recovery_projection()
+        return report
 
     @staticmethod
     def _intent_dict(intent: BrokerOrderIntent) -> dict[str, Any]:
@@ -539,16 +615,19 @@ class DurableOMSStore:
         worker_id: str,
         now_ns: int,
         dispatch_lease_ns: int = 15_000_000_000,
-        dispatch_context: dict[str, Any] | None = None,
+        dispatch_context: Mapping[str, Any] | None = None,
     ) -> OutboxCommand:
         if type(dispatch_lease_ns) is not int or dispatch_lease_ns <= 0:
             raise ValueError("dispatch_lease_ns must be positive")
         context_json = None
         if dispatch_context is not None:
-            if not isinstance(dispatch_context, dict):
+            if not isinstance(dispatch_context, Mapping):
                 raise ValueError("dispatch_context must be an object")
             context_json = json.dumps(
-                dispatch_context, sort_keys=True, separators=(",", ":"), allow_nan=False
+                _thaw_snapshot(dispatch_context),
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
             )
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -577,6 +656,7 @@ class DurableOMSStore:
                         "outbox_id": outbox_id,
                         "worker_id": worker_id,
                         "attempt": row["attempts"],
+                        "lease_until_ns": new_until,
                         "command_type": row["command_type"],
                         "dispatch_context_sha256": (
                             None
@@ -1169,7 +1249,7 @@ class DurableOMSStore:
             ).fetchone()
             return None if row is None else self._row_outbox(row)
 
-    def verify_event_chain(self) -> dict[str, Any]:
+    def verify_event_chain(self, *, _check_projection: bool = True) -> dict[str, Any]:
         with self._db() as db:
             rows = db.execute("SELECT * FROM oms_events ORDER BY sequence").fetchall()
         previous = "0" * 64
@@ -1189,10 +1269,56 @@ class DurableOMSStore:
             if digest != row["record_hash"]:
                 raise OmsError(f"OMS event record hash mismatch at {expected_seq}")
             previous = digest
-        return {
+        result = {
             "status": "verified_internal_integrity",
             "event_count": len(rows),
             "last_hash": previous,
+            "signature": False,
+        }
+        if _check_projection:
+            result["projection"] = self.verify_recovery_projection(_chain_verified=True)
+        return result
+
+    def verify_recovery_projection(self, *, _chain_verified: bool = False) -> dict[str, Any]:
+        if not _chain_verified:
+            self.verify_event_chain(_check_projection=False)
+        with self._db() as db:
+            event_rows = db.execute("SELECT * FROM oms_events ORDER BY sequence").fetchall()
+            events = [
+                {
+                    "event_type": row["event_type"],
+                    "entity_id": row["entity_id"],
+                    "timestamp_ns": row["timestamp_ns"],
+                    "payload": strict_json_loads(row["payload_json"]),
+                }
+                for row in event_rows
+            ]
+            current = {
+                "oms_orders": {
+                    row["client_order_id"]: dict(row)
+                    for row in db.execute("SELECT * FROM oms_orders")
+                },
+                "oms_outbox": {
+                    row["outbox_id"]: dict(row)
+                    for row in db.execute("SELECT * FROM oms_outbox")
+                },
+                "oms_broker_events": {
+                    (row["broker"], row["event_id"]): dict(row)
+                    for row in db.execute("SELECT * FROM oms_broker_events")
+                },
+                "oms_execution_ids": {
+                    (row["broker"], row["execution_id"]): dict(row)
+                    for row in db.execute("SELECT * FROM oms_execution_ids")
+                },
+            }
+        rebuilt = rebuild_projection(events)
+        compare_projection(current, rebuilt)
+        return {
+            "status": "verified_deterministic_projection",
+            "orders": len(current["oms_orders"]),
+            "outbox_commands": len(current["oms_outbox"]),
+            "broker_events": len(current["oms_broker_events"]),
+            "execution_ids": len(current["oms_execution_ids"]),
             "signature": False,
         }
 
@@ -1206,7 +1332,7 @@ class DurableOMSStore:
             row["quantity"],
             row["filled_quantity"],
             row["average_fill_price"],
-            strict_json_loads(row["intent_json"]),
+            _freeze_snapshot(strict_json_loads(row["intent_json"])),
         )
 
     @staticmethod
@@ -1216,7 +1342,7 @@ class DurableOMSStore:
             row["client_order_id"],
             row["broker"],
             row["command_type"],
-            strict_json_loads(row["payload_json"]),
+            _freeze_snapshot(strict_json_loads(row["payload_json"])),
             row["state"],
             row["attempts"],
             row["lease_owner"],
@@ -1224,7 +1350,7 @@ class DurableOMSStore:
             (
                 None
                 if row["dispatch_context_json"] is None
-                else strict_json_loads(row["dispatch_context_json"])
+                else _freeze_snapshot(strict_json_loads(row["dispatch_context_json"]))
             ),
         )
 

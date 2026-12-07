@@ -76,6 +76,12 @@ def test_authorized_dispatch_persists_proof_and_never_duplicates_submission(tmp_
     assert proof["canonical_instrument_id"] == order.instrument_id
     assert proof["provider_instrument_id"] == "TEST_KEY"
     assert len(command.dispatch_context["request_sha256"]) == 64
+    with pytest.raises(TypeError):
+        command.payload["client_order_id"] = "mutated"
+    with pytest.raises(TypeError):
+        command.dispatch_context["resolution_proof"]["provider_instrument_id"] = "mutated"
+    with pytest.raises(TypeError):
+        result.intent["instrument_id"] = "mutated"
     assert dispatcher.dispatch_one(worker_id="worker-1", now_ns=upx.NOW_NS + 2) is None
     assert [request.url.path for request in requests].count(upx.PLACE_PATH) == 1
     assert not hasattr(client, "submit") and not hasattr(client, "cancel")

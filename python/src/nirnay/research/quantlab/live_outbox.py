@@ -8,7 +8,7 @@ by blind write retries.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any, Protocol
 
@@ -96,9 +96,9 @@ class ConfiguredUpstoxBroker:
         self,
         intent: BrokerOrderIntent,
         snapshot: ReconciliationSnapshot,
-        dispatch_context: dict[str, Any] | None,
+        dispatch_context: Mapping[str, Any] | None,
     ) -> None:
-        if not isinstance(dispatch_context, dict) or dispatch_context.get(
+        if not isinstance(dispatch_context, Mapping) or dispatch_context.get(
             "schema_version"
         ) != 1:
             raise ReconciliationError("reconcile", "dispatch_identity_context_missing")

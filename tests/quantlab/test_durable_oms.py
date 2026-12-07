@@ -361,6 +361,9 @@ def test_late_submit_return_recovers_after_crash_and_lease_expiry_without_resubm
     assert returned_id == "broker-c-1"
 
     # Simulate a crash after the broker returned but before its ID was committed.
+    with pytest.raises(OmsError, match="single-writer"):
+        DurableOMSStore(path)
+    store.close()
     restarted = DurableOMSStore(path)
     assert restarted.claim_next(worker_id="worker-2", now_ns=14) is None
     assert restarted.outbox(started.outbox_id).state == "UNKNOWN"
