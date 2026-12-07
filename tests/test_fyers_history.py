@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1477,3 +1478,32 @@ def test_forged_calendar_never_completes(tmp_path: Path) -> None:
         pass  # Fail-closed configuration rejection is also an acceptable gate.
     else:
         assert outcome.status != "COMPLETE"
+
+
+def test_authorization_uses_headers_not_url_for_requests_and_httpx() -> None:
+    secret = "app-id:secret-that-must-not-leak"
+    url = "https://api-t1.fyers.in/data/history?symbol=NSE%3ASBIN-EQ&resolution=D"
+    calls = {}
+
+    def requests_shaped_get(url, params=None, headers=None, timeout=0):
+        calls["params"] = params
+        calls["headers"] = headers
+        return fyers.HttpResponse(200, b"{}", {})
+
+    fyers._call_get(requests_shaped_get, url, {"Authorization": secret}, 1.0)
+    assert calls["params"] is None
+    assert calls["headers"] == {"Authorization": secret}
+
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        fyers._call_get(client.get, url, {"Authorization": secret}, 1.0)
+    assert len(seen) == 1
+    assert seen[0].headers["Authorization"] == secret
+    assert seen[0].url.params["symbol"] == "NSE:SBIN-EQ"
+    assert seen[0].url.params["resolution"] == "D"
+    assert secret not in str(seen[0].url)

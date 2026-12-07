@@ -696,9 +696,14 @@ def _call_get(
         options["timeout"] = timeout
     if redirect_control in REDIRECT_CONTROL_PARAMETERS:
         options[redirect_control] = False
-    if options:
-        return get(url, headers, **options)
-    return get(url, headers)
+    keyword_headers = "headers" in parameters or any(
+        value.kind is inspect.Parameter.VAR_KEYWORD
+        for value in parameters.values()
+    )
+    if keyword_headers:
+        options["headers"] = headers
+        return get(url, **options)
+    return get(url, headers, **options)
 
 
 def _auth_headers(secret: str) -> dict[str, str]:
