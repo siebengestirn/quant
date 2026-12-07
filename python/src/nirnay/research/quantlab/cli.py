@@ -16,8 +16,7 @@ from typing import Any
 from ...contracts.canonical_json import strict_json_loads
 from ...errors import ValidationError
 from .alpha_search import AlphaCosts, Bar
-from .backtest import BacktestConfig, EventDrivenBacktester
-from .data_rights import REPLAY, ProductKey, authorize
+from .data_rights import authorize
 from .dataset_admission import DatasetAdmissionError, admit_published_dataset
 from .experiments.registry import ExperimentRegistry
 from .experiments.schema import load_experiment
@@ -37,7 +36,6 @@ from .providers import FyersV3Normalizer, UpstoxV3Normalizer
 from .reconcile import reconcile_latest
 from .reporting import research_report_bytes
 from .reporting.comparison import compare_experiments
-from .sim.replay import compare_records, read_record, replay_in_fresh_process
 
 
 def _iter_jsonl(path: Path) -> Any:
@@ -308,10 +306,6 @@ def _normalize_upstox_bounded(
 
 CANONICAL_EVENT_SCHEMA_VERSION = 1
 NORMALIZER_VERSIONS = {"upstox": "upstox-v3-v1", "fyers": "fyers-v3-v1"}
-PAPER_REPLAY_PRODUCTS = {
-    "upstox": ProductKey("upstox", "full", "NSE", "Cash"),
-    "fyers": ProductKey("fyers", "data_socket", "NSE", "Cash"),
-}
 
 
 def _bind_reference_revision(
@@ -347,19 +341,6 @@ def _bind_reference_revision(
     return digest
 
 
-class NoIntentStrategy:
-    """Deterministic consumer that emits no order intents.
-
-    It proves that the paper engine can consume the projected stream without
-    introducing strategy semantics or trading behavior.
-    """
-
-    strategy_id = "no_intent-v1"
-
-    def on_event(self, event: Any, context: Any) -> Any:
-        return None
-
-
 def reference_revision_digest(path: Path) -> str:
     declared = strict_json_loads(path.read_text(encoding="utf-8"))
     if not isinstance(declared, dict) or declared.get("schema_version") != 1:
@@ -373,82 +354,6 @@ def reference_revision_digest(path: Path) -> str:
     if digest != binding:
         raise ValueError("reference revision hash does not match its content")
     return digest
-
-
-def _cmd_paper_replay(args: argparse.Namespace) -> int:
-    # Rights are checked before any event file is read or output is published.
-    authorize(args.registry, PAPER_REPLAY_PRODUCTS[args.provider], REPLAY)
-    source = Path(args.events).read_bytes()
-    events = [market_event_from_dict(row) for row in _iter_jsonl(Path(args.events))]
-    if not events:
-        raise ValueError("paper replay requires canonical events")
-    if any(not event.instrument_id for event in events):
-        raise ValueError("paper replay refuses unresolved provider instruments")
-    if any(event.source_frame_sha256 is None for event in events):
-        raise ValueError("paper replay requires source_frame_sha256 lineage on every event")
-    if any(event.provider != args.provider for event in events):
-        raise ValueError(f"events contain a provider other than {args.provider}")
-    if args.reference_revision:
-        sidecar = Path(str(args.events) + ".quality.json")
-        report = strict_json_loads(sidecar.read_text(encoding="utf-8"))
-        bound = reference_revision_digest(args.reference_revision)
-        if report.get("reference_revision_sha256") != bound:
-            raise ValueError("projection is not bound to the supplied reference revision")
-        if report.get("output_sha256") != hashlib.sha256(source).hexdigest():
-            raise ValueError("projection sidecar does not match the exact event bytes")
-
-    result = EventDrivenBacktester(BacktestConfig(source_provider=args.provider)).run(
-        events, NoIntentStrategy()
-    )
-    payload = {
-        "schema_version": 1,
-        "input_sha256": hashlib.sha256(source).hexdigest(),
-        "lineage_events": len(events),
-        "summary": result.summary(),
-    }
-    output = canonical_bytes(payload) + b"\n"
-    target = Path(args.output)
-    if target.exists():
-        raise ValueError("paper replay output already exists; immutability is required")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("xb") as stream:
-        stream.write(output)
-        stream.flush()
-        os.fsync(stream.fileno())
-    print(json.dumps(payload, sort_keys=True))
-    return 0
-
-
-def _cmd_sim_replay(args: argparse.Namespace) -> int:
-    """Offline research replay of one content-addressed simulation record."""
-    record = read_record(Path(args.record))
-    payload: dict[str, Any] = {
-        "schema_version": 1,
-        "record_sha256": record.record_sha256,
-        "hash_seed": args.hash_seed,
-        "replay_run_gate": "PRECONDITION: ADR-M1-009 section 9 item 1 is not satisfied",
-        "claim_basis": "implemented, not verified; local research-only replay driver",
-    }
-    if args.compare:
-        fresh = replay_in_fresh_process(record, python_hash_seed=args.hash_seed)
-        comparison = compare_records(record, fresh)
-        payload["comparison"] = {
-            "replayed_record_sha256": fresh.record_sha256,
-            "verified_equal": dict(sorted(comparison.verified_equal.items())),
-            "excluded_fields": list(comparison.excluded_fields),
-            "pnl_basis": comparison.pnl_basis,
-            "fields_equal": comparison.verified,
-        }
-    output = canonical_bytes(payload) + b"\n"
-    if args.output is not None:
-        target = Path(args.output)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("xb") as stream:
-            stream.write(output)
-            stream.flush()
-            os.fsync(stream.fileno())
-    sys.stdout.buffer.write(output)
-    return 0
 
 
 def _cmd_normalize(args: argparse.Namespace) -> int:
@@ -905,36 +810,6 @@ def build_parser() -> argparse.ArgumentParser:
         prog="quantlab", description="Nirnay deterministic quantitative research tools"
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    replay = sub.add_parser("paper-replay", help="consume canonical projection in the paper engine")
-    replay.add_argument(
-        "--registry",
-        type=Path,
-        required=True,
-        help="explicit path to the source-product rights registry (no default)",
-    )
-    replay.add_argument("--events", type=Path, required=True)
-    replay.add_argument("--provider", choices=("upstox", "fyers"), required=True)
-    replay.add_argument("--reference-revision", type=Path)
-    replay.add_argument("--output", type=Path, required=True)
-    replay.set_defaults(handler=_cmd_paper_replay)
-
-    sim_replay = sub.add_parser(
-        "sim-replay", help="offline fresh-process replay of a research simulation record"
-    )
-    sim_replay.add_argument("--record", type=Path, required=True)
-    sim_replay.add_argument(
-        "--compare",
-        action="store_true",
-        help="replay in a fresh process and compare verifier fields",
-    )
-    sim_replay.add_argument(
-        "--hash-seed", default="1", help="fixed fresh-process PYTHONHASHSEED (default: 1)"
-    )
-    sim_replay.add_argument(
-        "--output", type=Path, help="optional immutable output path for the JSON payload"
-    )
-    sim_replay.set_defaults(handler=_cmd_sim_replay)
-
     build = sub.add_parser(
         "build-dataset", help="build immutable bitemporal point-in-time JSONL/Parquet dataset"
     )

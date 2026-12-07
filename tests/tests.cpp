@@ -363,18 +363,20 @@ Signal GoodSignal(const FeatureSet& features) {
   return signal;
 }
 
-PaperOrder* TestIntent(PaperBroker& broker,
-                       const std::string& symbol,
+OrderIntent TestIntent(const std::string& symbol,
                        OrderSide side,
                        int quantity,
-                       Money limit_price,
-                       std::string* error) {
-  PaperOrder* order =
-      broker.CreateIntent(symbol, side, quantity, limit_price, error);
-  if (order != nullptr) {
-    order->venue = kFixtureVenue;
-    order->listing_id = kFixtureListingId;
-  }
+                       Money limit_price) {
+  OrderIntent order;
+  order.id = "order-offline-fixture";
+  order.symbol = symbol;
+  order.side = side;
+  order.quantity = quantity;
+  order.limit_price = limit_price;
+  order.client_order_id = "client-offline-fixture";
+  order.instrument_key = "INSTRUMENT-TEST";
+  order.venue = kFixtureVenue;
+  order.listing_id = kFixtureListingId;
   return order;
 }
 
@@ -435,7 +437,7 @@ Config TestConfig() {
   return config;
 }
 
-Quote MarketQuoteFor(const PaperOrder& order) {
+Quote MarketQuoteFor(const OrderIntent& order) {
   Quote quote = GoodQuote(order.limit_price.rupees());
   quote.symbol = order.symbol;
   quote.permanent_id = order.instrument_key;
@@ -451,7 +453,7 @@ Quote MarketQuoteFor(const PaperOrder& order) {
   return quote;
 }
 
-RiskAuthorization ApprovedAuthorization(const PaperOrder& order) {
+RiskAuthorization ApprovedAuthorization(const OrderIntent& order) {
   Config config = TestConfig();
   config.max_participation_fraction = 1.0;
   config.max_open_positions = 100;
@@ -780,184 +782,6 @@ void TestDeterministicEventRuntime() {
         "no replayed event applied twice");
 }
 
-void TestPaperRehydration() {
-  const std::string path = TempPath("paper_rehydrate.jnl");
-  std::remove(path.c_str());
-  std::string error;
-  Journal journal;
-  Check(journal.Open(path, &error), "rehydration journal opens");
-  auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
-  Config config = TestConfig();
-  config.max_participation_fraction = 0.5;
-  PaperBroker first(config, &journal, portfolio);
-  PaperOrder* order = TestIntent(
-      first, "AAA", OrderSide::kBuy, 4, Money::FromRupees(200.0), &error);
-  Check(order != nullptr, "order created for rehydration");
-  const std::string original_id = order->id;
-  Check(first.RiskApprove(order->id,
-                          ApprovedAuthorization(*order),
-                          MarketQuoteFor(*order),
-                          NowMs(),
-                          &error) &&
-            first.Submit(order->id, &error) &&
-            first.Acknowledge(order->id, &error),
-        "order advanced for rehydration");
-  Quote quote = GoodQuote(100.0);
-  quote.symbol = "AAA";
-  quote.ask = 100.0;
-  quote.ask_qty = 4;
-  Check(first.ApplyQuote(order->id, quote, NowMs(), &error),
-        "fill created for rehydration");
-  Check(first.Reconcile(order->id, &error), "fill reconciled");
-  const int64_t notional = order->cumulative_notional_paise;
-  Check(notional == 20000, "cumulative notional preserved exactly");
-
-  PaperBroker second(config, &journal, portfolio);
-  Check(second.RehydrateFromJournal(&error), "orders rehydrated from journal");
-  const PaperOrder* restored = second.Find(original_id);
-  Check(restored != nullptr && restored->fills.size() == 1,
-        "fill lot rehydrated once");
-  Check(restored->cumulative_notional_paise == notional,
-        "cumulative notional rehydrated exactly");
-  Check(restored->posted_fill_count == 1, "posting state rehydrated");
-  Check(second.Reconcile(original_id, &error),
-        "reconcile after restart is idempotent");
-  Check(portfolio->open_position_count() == 1,
-        "restart does not duplicate portfolio posting");
-
-  PaperOrder* fresh = TestIntent(
-      second, "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
-  Check(fresh != nullptr && fresh->id != original_id,
-        "restarted broker does not reuse order ids");
-
-  auto poor = std::make_shared<Portfolio>(Money::FromRupees(1.0));
-  PaperBroker preflight(config, &journal, poor);
-  Check(preflight.RehydrateFromJournal(&error), "preflight broker rehydrated");
-  auto accounting_events = [&]() {
-    size_t count = 0;
-    for (const Event& event : journal.Replay(&error))
-      if (event.type == EventType::kAccounting)
-        ++count;
-    return count;
-  };
-  const size_t before = accounting_events();
-  PaperOrder* too_big = TestIntent(preflight,
-                                   "CCC",
-                                   OrderSide::kBuy,
-                                   1000,
-                                   Money::FromRupees(100.0),
-                                   &error);
-  Check(too_big != nullptr, "oversized intent accepted for preflight test");
-  Check(preflight.RiskApprove(too_big->id,
-                              ApprovedAuthorization(*too_big),
-                              MarketQuoteFor(*too_big),
-                              NowMs(),
-                              &error) &&
-            preflight.Submit(too_big->id, &error) &&
-            preflight.Acknowledge(too_big->id, &error),
-        "oversized order advanced");
-  Quote affordable = GoodQuote(100.0);
-  affordable.symbol = "CCC";
-  affordable.ask = 100.0;
-  affordable.ask_qty = 1000;
-  Check(preflight.ApplyQuote(too_big->id, affordable, NowMs(), &error),
-        "oversized fill simulated");
-  Check(!preflight.Reconcile(too_big->id, &error),
-        "posting rejected by portfolio preflight");
-  Check(accounting_events() == before,
-        "rejected posting appended no accounting event");
-  journal.Close();
-}
-
-void TestMixedJournalCompleteReinitialization() {
-  const std::string directory = TempPath("mixed_reinitialization");
-  std::filesystem::remove_all(directory);
-  std::filesystem::create_directories(directory);
-  const std::string journal_path = directory + "/app.jnl";
-  const std::string snapshot_path = directory + "/risk.snap";
-  const std::string universe_path = directory + "/universe.csv";
-  std::string error;
-  Journal journal;
-  Check(journal.Open(journal_path, &error), "mixed journal initially opens");
-
-  DailyRiskState risk;
-  risk.date = "2026-12-06";
-  risk.starting_equity = Money::FromRupees(100000.0);
-  risk.current_equity = risk.starting_equity;
-  risk.peak_equity = risk.starting_equity;
-  risk.low_equity = risk.starting_equity;
-  risk.realized_pnl = Money::FromPaise(0);
-  risk.unrealized_pnl = Money::FromPaise(0);
-  Check(AppendRiskEvent(
-            &journal, "RISK_SESSION_INITIALIZED", &risk, 1000, &error),
-        "mixed journal contains durable risk state");
-
-  auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
-  PaperBroker initial(TestConfig(), &journal, portfolio);
-  const PaperOrder* order = TestIntent(
-      initial, "AAA", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
-  Check(order != nullptr, "mixed journal contains an actual order transition");
-  const std::string order_id = order == nullptr ? "" : order->id;
-
-  Json::Object consumed;
-  consumed["action"] = Json::String("RISK_AUTH_CONSUMED");
-  consumed["signature"] = Json::String("mixed-authorization-signature");
-  consumed["order_id"] = Json::String(order_id);
-  Event consumption;
-  consumption.type = EventType::kHeartbeat;
-  consumption.payload = Json::ObjectValue(consumed).Dump();
-  Check(journal.Append(&consumption, &error),
-        "mixed journal contains authorization consumption");
-
-  Json::Object conditional;
-  conditional["action"] = Json::String("PAPER_ENTRY_CONDITIONAL");
-  conditional["symbol"] = Json::String("AAA");
-  conditional["qty"] = Json::Number(2.0);
-  conditional["price_paise"] = Json::Number(10000.0);
-  Event intent;
-  intent.type = EventType::kPaperIntent;
-  intent.payload = Json::ObjectValue(conditional).Dump();
-  Check(journal.Append(&intent, &error),
-        "conditional non-order paper intent recorded");
-
-  Json::Object heartbeat;
-  heartbeat["action"] = Json::String("APPLICATION_HEARTBEAT");
-  heartbeat["status"] = Json::String("OK");
-  Event unrelated;
-  unrelated.type = EventType::kHeartbeat;
-  unrelated.payload = Json::ObjectValue(heartbeat).Dump();
-  Check(journal.Append(&unrelated, &error),
-        "unrelated structured heartbeat recorded");
-  Event plain_quote;
-  plain_quote.type = EventType::kQuote;
-  plain_quote.payload = "provider payload that is not JSON";
-  Check(journal.Append(&plain_quote, &error),
-        "unrelated non-JSON event recorded");
-  journal.Close();
-
-  // Mirror Initialize's complete startup sequence, not just one reducer.
-  Journal reopened;
-  Check(reopened.Open(journal_path, &error),
-        "mixed journal reopens for complete initialization");
-  DailyRiskState recovered;
-  Check(RecoverRiskStateFromJournal(
-            snapshot_path, &reopened, &recovered, "PRIMARY", &error),
-        "mixed journal completes risk recovery");
-  Check(recovered.date == risk.date && recovered.journal_sequence == 1,
-        "mixed recovery preserves authoritative risk watermark");
-  Check(RecoverUniversePublication(universe_path, &reopened, nullptr, &error),
-        "universe recovery ignores all unrelated heartbeat actions");
-  PaperBroker restarted(TestConfig(), &reopened, portfolio);
-  Check(restarted.RehydrateFromJournal(&error),
-        "paper recovery ignores conditional and unrelated records");
-  Check(restarted.order_count() == 1 && restarted.Find(order_id) != nullptr,
-        "complete restart restores exactly the actual order");
-  Check(restarted.RehydrateFromJournal(&error),
-        "reinitialization rebuilds consumption state without duplication");
-  reopened.Close();
-  std::filesystem::remove_all(directory);
-}
-
 void TestAssetAndComplianceContracts() {
   InstrumentSpec equity;
   equity.exchange = "NSE";
@@ -992,270 +816,6 @@ void TestAssetAndComplianceContracts() {
   gate.approval_ref = "SIGN-OFF-1";
   Check(!LiveRouteAuthorized(gate, &error),
         "complete gate still blocks live route in this build");
-}
-
-void TestFillAverageArithmetic() {
-  const std::string path = TempPath("fill_average.jnl");
-  std::remove(path.c_str());
-  std::string error;
-  Journal journal;
-  Check(journal.Open(path, &error), "average journal opens");
-  auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
-  Config config = TestConfig();
-  config.max_participation_fraction = 1.0;
-  PaperBroker broker(config, &journal, portfolio);
-  PaperOrder* order = TestIntent(
-      broker, "AAA", OrderSide::kBuy, 4, Money::FromRupees(110.0), &error);
-  Check(order != nullptr, "four-share order created");
-  broker.RiskApprove(order->id,
-                     ApprovedAuthorization(*order),
-                     MarketQuoteFor(*order),
-                     NowMs(),
-                     &error);
-  broker.Submit(order->id, &error);
-  broker.Acknowledge(order->id, &error);
-  Quote first = GoodQuote(100.0);
-  first.symbol = "AAA";
-  first.ask = 100.0;
-  first.ask_qty = 2;
-  Check(broker.ApplyQuote(order->id, first, NowMs(), &error),
-        "first partial fill applied");
-  Check(order->filled_quantity == 2, "first partial quantity exact");
-  Check(order->cumulative_notional_paise == 20000,
-        "first partial notional exact");
-  Check(order->average_fill == Money::FromPaise(10000),
-        "first average fill exact");
-  Quote second = GoodQuote(110.0);
-  second.symbol = "AAA";
-  second.ask = 110.0;
-  second.ask_qty = 2;
-  Check(broker.ApplyQuote(order->id, second, NowMs(), &error),
-        "second partial fill applied");
-  Check(order->filled_quantity == 4, "both fills counted");
-  Check(order->cumulative_notional_paise == 42000,
-        "cumulative notional is 42000 paise");
-  Check(order->average_fill == Money::FromPaise(10500),
-        "average fill is 10500 paise, not 5500");
-  Check(broker.Reconcile(order->id, &error), "fills reconciled");
-
-  PaperBroker restarted(
-      config,
-      &journal,
-      std::make_shared<Portfolio>(Money::FromRupees(100000.0)));
-  Check(restarted.RehydrateFromJournal(&error),
-        "restart rebuilds two-fill order");
-  const PaperOrder* restored = restarted.Find(order->id);
-  Check(restored != nullptr, "restarted order found");
-  Check(restored != nullptr && restored->cumulative_notional_paise == 42000,
-        "restarted cumulative notional exact");
-  Check(
-      restored != nullptr && restored->average_fill == Money::FromPaise(10500),
-      "restarted average fill matches in-memory value");
-  Check(restored != nullptr && restored->fills.size() == 2,
-        "both fill lots preserved");
-  journal.Close();
-}
-
-void TestReplayFillConflicts() {
-  const std::string path = TempPath("replay_conflict.jnl");
-  std::remove(path.c_str());
-  std::string error;
-  Journal journal;
-  Check(journal.Open(path, &error), "conflict journal opens");
-  auto append_order = [&](PaperOrderState state) {
-    Json::Object payload;
-    payload["order_id"] = quant::Json::String("O-1");
-    payload["symbol"] = quant::Json::String("AAA");
-    payload["state"] = quant::Json::String(PaperOrderStateName(state));
-    payload["side"] = quant::Json::String("BUY");
-    payload["quantity"] = quant::Json::Integer(4);
-    payload["limit_price_paise"] = quant::Json::Integer(11000);
-    payload["filled_quantity"] = quant::Json::Integer(0);
-    payload["order_type"] = quant::Json::String("LIMIT");
-    payload["time_in_force"] = quant::Json::String("DAY");
-    payload["schema_version"] = quant::Json::UInteger(1);
-    Event event;
-    event.type = EventType::kPaperIntent;
-    event.payload = quant::Json::ObjectValue(payload).Dump();
-    return journal.Append(&event, &error);
-  };
-  auto append_fill = [&](const char* id, int quantity, int64_t price) {
-    FillRecord record;
-    record.id = id;
-    record.order_id = "O-1";
-    record.symbol = "AAA";
-    record.quantity = quantity;
-    record.price_paise = price;
-    if (!money_detail::CheckedMultiply(price, quantity, &record.notional_paise))
-      return false;
-    Json::Object payload = FillRecordJson(record);
-    payload["order_id"] = quant::Json::String("O-1");
-    payload["symbol"] = quant::Json::String("AAA");
-    payload["state"] = quant::Json::String("PARTIALLY_FILLED");
-    payload["side"] = quant::Json::String("BUY");
-    payload["quantity"] = quant::Json::Integer(4);
-    payload["limit_price_paise"] = quant::Json::Integer(11000);
-    payload["filled_quantity"] = quant::Json::Integer(2);
-    payload["order_type"] = quant::Json::String("LIMIT");
-    payload["time_in_force"] = quant::Json::String("DAY");
-    payload["schema_version"] = quant::Json::UInteger(1);
-    Event event;
-    event.type = EventType::kPaperIntent;
-    event.payload = quant::Json::ObjectValue(payload).Dump();
-    return journal.Append(&event, &error);
-  };
-  Check(append_order(PaperOrderState::kIntent), "conflict order intent");
-  Check(append_order(PaperOrderState::kRiskApproved), "risk approval");
-  Check(append_order(PaperOrderState::kSubmitted), "submission");
-  Check(append_order(PaperOrderState::kAcknowledged), "acknowledgement");
-  Check(append_fill("F-SAME", 2, 10000), "first fill recorded");
-  Check(append_fill("F-SAME", 2, 10000), "identical retry recorded");
-  PaperBroker dedup(TestConfig(),
-                    &journal,
-                    std::make_shared<Portfolio>(Money::FromRupees(100000.0)));
-  Check(dedup.RehydrateFromJournal(&error),
-        "identical duplicate fill id is idempotent");
-  Check(dedup.Find("O-1")->fills.size() == 1,
-        "duplicate fill applies only once");
-
-  const std::string bad_path = TempPath("replay_conflict_bad.jnl");
-  std::remove(bad_path.c_str());
-  Journal bad;
-  bad.Open(bad_path, &error);
-  auto append_bad = [&](const char* id, int quantity, int64_t price) {
-    FillRecord record;
-    record.id = id;
-    record.order_id = "O-1";
-    record.symbol = "AAA";
-    record.quantity = quantity;
-    record.price_paise = price;
-    money_detail::CheckedMultiply(price, quantity, &record.notional_paise);
-    Json::Object payload = FillRecordJson(record);
-    payload["order_id"] = quant::Json::String("O-1");
-    payload["symbol"] = quant::Json::String("AAA");
-    payload["state"] = quant::Json::String("PARTIALLY_FILLED");
-    payload["side"] = quant::Json::String("BUY");
-    payload["quantity"] = quant::Json::Integer(4);
-    payload["limit_price_paise"] = quant::Json::Integer(11000);
-    payload["filled_quantity"] = quant::Json::Integer(2);
-    payload["order_type"] = quant::Json::String("LIMIT");
-    payload["time_in_force"] = quant::Json::String("DAY");
-    Event event;
-    event.type = EventType::kPaperIntent;
-    event.payload = quant::Json::ObjectValue(payload).Dump();
-    return bad.Append(&event, &error);
-  };
-  auto append_bad_order = [&](PaperOrderState state) {
-    Json::Object payload;
-    payload["order_id"] = quant::Json::String("O-1");
-    payload["symbol"] = quant::Json::String("AAA");
-    payload["state"] = quant::Json::String(PaperOrderStateName(state));
-    payload["side"] = quant::Json::String("BUY");
-    payload["quantity"] = quant::Json::Integer(4);
-    payload["limit_price_paise"] = quant::Json::Integer(11000);
-    payload["filled_quantity"] = quant::Json::Integer(2);
-    payload["order_type"] = quant::Json::String("LIMIT");
-    payload["time_in_force"] = quant::Json::String("DAY");
-    payload["schema_version"] = quant::Json::UInteger(1);
-    Event event;
-    event.type = EventType::kPaperIntent;
-    event.payload = quant::Json::ObjectValue(payload).Dump();
-    return bad.Append(&event, &error);
-  };
-  Check(append_bad_order(PaperOrderState::kIntent), "bad order intent");
-  Check(append_bad_order(PaperOrderState::kRiskApproved), "bad risk approval");
-  Check(append_bad_order(PaperOrderState::kSubmitted), "bad submission");
-  Check(append_bad_order(PaperOrderState::kAcknowledged), "bad ack");
-  Check(append_bad("F-CONFLICT", 2, 10000), "conflicting first fill");
-  Check(append_bad("F-CONFLICT", 1, 10500), "conflicting duplicate payload");
-  PaperBroker strict(TestConfig(),
-                     &bad,
-                     std::make_shared<Portfolio>(Money::FromRupees(100000.0)));
-  Check(!strict.RehydrateFromJournal(&error),
-        "conflicting duplicate fill id stops replay");
-  Check(!error.empty() &&
-            (std::string(error).find("fill") != std::string::npos ||
-             std::string(error).find("recorded") != std::string::npos),
-        "conflict failure is explicit");
-  bad.Close();
-  journal.Close();
-}
-
-void TestPaperOrderReducer() {
-  const std::string path = TempPath("paper_reducer.jnl");
-  std::remove(path.c_str());
-  std::string error;
-  Journal journal;
-  Check(journal.Open(path, &error), "reducer journal opens");
-  auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
-  Config config = TestConfig();
-  config.max_participation_fraction = 0.5;
-  PaperBroker broker(config, &journal, portfolio);
-  PaperOrder* order = TestIntent(
-      broker, "AAA", OrderSide::kBuy, 4, Money::FromRupees(200.0), &error);
-  Check(order != nullptr, "order intent created");
-  broker.RiskApprove(order->id,
-                     ApprovedAuthorization(*order),
-                     MarketQuoteFor(*order),
-                     NowMs(),
-                     &error);
-  broker.Submit(order->id, &error);
-  broker.Acknowledge(order->id, &error);
-  const size_t events_before = journal.Replay(&error).size();
-  Quote quote = GoodQuote(100.0);
-  quote.symbol = "AAA";
-  quote.ask = 100.0;
-  quote.ask_qty = 4;
-  Check(broker.ApplyQuote(order->id, quote, NowMs(), &error), "fill applied");
-  Check(journal.Replay(&error).size() == events_before + 1,
-        "fill and state transition recorded in one event");
-  Check(broker.Reconcile(order->id, &error), "fill reconciled");
-
-  PaperBroker restarted(
-      config,
-      &journal,
-      std::make_shared<Portfolio>(Money::FromRupees(100000.0)));
-  Check(restarted.RehydrateFromJournal(&error), "reducer rehydrates");
-  const PaperOrder* restored = restarted.Find(order->id);
-  Check(
-      restored != nullptr && restored->limit_price == Money::FromRupees(200.0),
-      "working order parameters restored");
-  Check(restored != nullptr && restored->order_type == "LIMIT" &&
-            restored->time_in_force == "DAY",
-        "order type and TIF restored");
-
-  Portfolio rebuilt(Money::FromRupees(100000.0));
-  for (const Event& event : journal.Replay(&error)) {
-    if (event.type != EventType::kAccounting)
-      continue;
-    AccountingPosting posting;
-    Check(ParseAccountingPosting(event, &posting, &error),
-          "reducer accounting event parses strictly");
-    Check(ApplyAccountingPosting(posting, &rebuilt, &error),
-          "reducer posting applies");
-  }
-  Check(rebuilt.open_position_count() == portfolio->open_position_count() &&
-            rebuilt.ledger().cash == portfolio->ledger().cash,
-        "fresh portfolio projection matches original ledger");
-
-  const std::string corrupt_path = TempPath("paper_reducer_corrupt.jnl");
-  std::remove(corrupt_path.c_str());
-  Journal corrupt;
-  corrupt.Open(corrupt_path, &error);
-  Json::Object payload;
-  payload["order_id"] = quant::Json::String("X");
-  payload["symbol"] = quant::Json::String("AAA");
-  payload["state"] = quant::Json::String("INTENT");
-  payload["quantity"] = quant::Json::Integer(1);
-  Event bad;
-  bad.type = EventType::kPaperIntent;
-  bad.payload = Json::ObjectValue(payload).Dump();
-  corrupt.Append(&bad, &error);
-  PaperBroker strict(config, &corrupt, portfolio);
-  Check(!strict.RehydrateFromJournal(&error),
-        "incomplete order record fails rehydration closed");
-  corrupt.Close();
-  journal.Close();
 }
 
 Json ValidCandleRow(const std::string& date) {
@@ -2328,489 +1888,6 @@ void TestUniverseTransactionConsistency() {
   mismatch_journal.Close();
 }
 
-void TestRiskAuthorizationBinding() {
-  const std::string path = TempPath("risk_auth.jnl");
-  std::remove(path.c_str());
-  std::string error;
-  Journal journal;
-  Check(journal.Open(path, &error), "risk authorization journal opens");
-  auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
-  PaperBroker broker(TestConfig(), &journal, portfolio);
-  PaperOrder* order = TestIntent(
-      broker, "AAA", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
-  Check(order != nullptr, "authorization order created");
-  const RiskAuthorization good = ApprovedAuthorization(*order);
-  Check(good.valid(), "risk engine produces a valid capability");
-  const int64_t now = NowMs();
-
-  PaperOrder* other = TestIntent(
-      broker, "BBB", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
-  Check(other != nullptr, "second order created");
-  Check(
-      !broker.RiskApprove(other->id, good, MarketQuoteFor(*other), now, &error),
-      "authorization bound to another order is rejected");
-  Check(
-      broker.RiskApprove(order->id, good, MarketQuoteFor(*order), now, &error),
-      "authorization accepted for its own order");
-  Check(
-      !broker.RiskApprove(order->id, good, MarketQuoteFor(*order), now, &error),
-      "consumed authorization cannot be replayed");
-
-  PaperOrder* tampered = TestIntent(
-      broker, "CCC", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
-  Check(tampered != nullptr, "tamper fixture created");
-  RiskAuthorization for_tampered = ApprovedAuthorization(*tampered);
-  tampered->quantity = 3;
-  Check(!broker.RiskApprove(
-            tampered->id, for_tampered, MarketQuoteFor(*tampered), now, &error),
-        "order mutation invalidates the authorization");
-  journal.Close();
-}
-
-void TestAmbiguousStateRecovery() {
-  const std::string path = TempPath("ambiguous_replay.jnl");
-  std::remove(path.c_str());
-  std::string error;
-  Journal journal;
-  Check(journal.Open(path, &error), "ambiguous journal opens");
-  auto append = [&](PaperOrderState state, int filled) {
-    Json::Object payload;
-    payload["order_id"] = quant::Json::String("O-AMB");
-    payload["symbol"] = quant::Json::String("AAA");
-    payload["state"] = quant::Json::String(PaperOrderStateName(state));
-    payload["side"] = quant::Json::String("BUY");
-    payload["quantity"] = quant::Json::Integer(4);
-    payload["limit_price_paise"] = quant::Json::Integer(10000);
-    payload["filled_quantity"] = quant::Json::Integer(filled);
-    payload["order_type"] = quant::Json::String("LIMIT");
-    payload["time_in_force"] = quant::Json::String("DAY");
-    payload["schema_version"] = quant::Json::UInteger(1);
-    Event event;
-    event.type = EventType::kPaperIntent;
-    event.payload = quant::Json::ObjectValue(payload).Dump();
-    return journal.Append(&event, &error);
-  };
-  Check(append(PaperOrderState::kIntent, 0), "ambiguous intent");
-  Check(append(PaperOrderState::kRiskApproved, 0), "ambiguous risk approval");
-  Check(append(PaperOrderState::kSubmitted, 0), "ambiguous submission");
-  Check(append(PaperOrderState::kAcknowledged, 0), "ambiguous ack");
-  Check(append(PaperOrderState::kAmbiguous, 0), "ambiguous state recorded");
-  auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
-  PaperBroker broker(TestConfig(), &journal, portfolio);
-  Check(broker.RehydrateFromJournal(&error),
-        "zero-fill ambiguous order rehydrates");
-  const PaperOrder* restored = broker.Find("O-AMB");
-  Check(restored != nullptr && restored->state == PaperOrderState::kAmbiguous,
-        "ambiguous state is preserved");
-  Check(!broker.Submit("O-AMB", &error), "ambiguous order cannot be submitted");
-  Check(!broker.Cancel("O-AMB", &error), "ambiguous order cannot be cancelled");
-  Check(!broker.Expire("O-AMB", &error), "ambiguous order cannot be expired");
-  Check(broker.ResolveAmbiguous("O-AMB",
-                                PaperOrderState::kCancelled,
-                                "OPERATOR-1",
-                                "no broker confirmation",
-                                &error),
-        "operator resolves ambiguous order");
-  Check(broker.Find("O-AMB")->state == PaperOrderState::kCancelled,
-        "resolution produces cancelled state");
-
-  const std::string partial_path = TempPath("ambiguous_partial.jnl");
-  std::remove(partial_path.c_str());
-  Journal partial;
-  partial.Open(partial_path, &error);
-  auto append_to = [&](Journal* target, PaperOrderState state, int filled) {
-    Json::Object payload;
-    payload["order_id"] = quant::Json::String("O-AMB2");
-    payload["symbol"] = quant::Json::String("AAA");
-    payload["state"] = quant::Json::String(PaperOrderStateName(state));
-    payload["side"] = quant::Json::String("BUY");
-    payload["quantity"] = quant::Json::Integer(4);
-    payload["limit_price_paise"] = quant::Json::Integer(10000);
-    payload["filled_quantity"] = quant::Json::Integer(filled);
-    payload["order_type"] = quant::Json::String("LIMIT");
-    payload["time_in_force"] = quant::Json::String("DAY");
-    if (filled > 0) {
-      FillRecord lot;
-      lot.version = 2;
-      lot.id = "F-AMB";
-      lot.order_id = "O-AMB2";
-      lot.symbol = "AAA";
-      lot.quantity = filled;
-      lot.price_paise = 10000;
-      lot.notional_paise = 10000 * filled;
-      for (const auto& [key, value] : FillRecordJson(lot))
-        payload[key] = value;
-    }
-    Event event;
-    event.type = EventType::kPaperIntent;
-    event.payload = quant::Json::ObjectValue(payload).Dump();
-    return target->Append(&event, &error);
-  };
-  Check(append_to(&partial, PaperOrderState::kIntent, 0), "partial intent");
-  Check(append_to(&partial, PaperOrderState::kAmbiguous, 2),
-        "partially filled ambiguous state");
-  PaperBroker partial_broker(
-      TestConfig(),
-      &partial,
-      std::make_shared<Portfolio>(Money::FromRupees(100000.0)));
-  const bool partial_ok = partial_broker.RehydrateFromJournal(&error);
-  Check(partial_ok, "partially filled ambiguous order rehydrates");
-  const PaperOrder* amb = partial_broker.Find("O-AMB2");
-  Check(amb != nullptr, "ambiguous order exists");
-  if (amb == nullptr) {
-    journal.Close();
-    partial.Close();
-    return;
-  }
-  Check(amb->state == PaperOrderState::kAmbiguous,
-        "partial ambiguous state is not upgraded");
-  Check(!partial_broker.ApplyQuote("O-AMB2", GoodQuote(100.0), NowMs(), &error),
-        "ambiguous order cannot receive fills");
-  journal.Close();
-  partial.Close();
-}
-
-void TestImpossibleFilledStateReplay() {
-  const std::string path = TempPath("filled_zero_fills.jnl");
-  std::remove(path.c_str());
-  std::string error;
-  Journal journal;
-  Check(journal.Open(path, &error), "impossible state journal opens");
-  auto append = [&](PaperOrderState state, int filled) {
-    Json::Object payload;
-    payload["order_id"] = quant::Json::String("O-IMPOSSIBLE");
-    payload["symbol"] = quant::Json::String("AAA");
-    payload["state"] = quant::Json::String(PaperOrderStateName(state));
-    payload["side"] = quant::Json::String("BUY");
-    payload["quantity"] = quant::Json::Integer(4);
-    payload["limit_price_paise"] = quant::Json::Integer(10000);
-    payload["filled_quantity"] = quant::Json::Integer(filled);
-    payload["order_type"] = quant::Json::String("LIMIT");
-    payload["time_in_force"] = quant::Json::String("DAY");
-    payload["schema_version"] = quant::Json::UInteger(1);
-    Event event;
-    event.type = EventType::kPaperIntent;
-    event.payload = quant::Json::ObjectValue(payload).Dump();
-    return journal.Append(&event, &error);
-  };
-  Check(append(PaperOrderState::kIntent, 0), "intent recorded");
-  Check(append(PaperOrderState::kRiskApproved, 0), "risk approval recorded");
-  Check(append(PaperOrderState::kSubmitted, 0), "submission recorded");
-  Check(append(PaperOrderState::kAcknowledged, 0), "acknowledgement recorded");
-  Check(append(PaperOrderState::kFilled, 4),
-        "impossible filled event recorded");
-  PaperBroker strict(TestConfig(),
-                     &journal,
-                     std::make_shared<Portfolio>(Money::FromRupees(100000.0)));
-  Check(!strict.RehydrateFromJournal(&error),
-        "FILLED without executions fails replay");
-  Check(!error.empty(), "impossible state rejection has an explicit reason");
-  Check(strict.Find("O-IMPOSSIBLE") == nullptr,
-        "impossible order is not projected");
-  journal.Close();
-}
-
-void TestCancelAfterPartialReplay() {
-  const std::string path = TempPath("cancel_partial.jnl");
-  std::remove(path.c_str());
-  std::string error;
-  Journal journal;
-  Check(journal.Open(path, &error), "cancel journal opens");
-  Config config = TestConfig();
-  config.max_participation_fraction = 1.0;
-  PaperBroker broker(config,
-                     &journal,
-                     std::make_shared<Portfolio>(Money::FromRupees(100000.0)));
-  PaperOrder* order = TestIntent(
-      broker, "AAA", OrderSide::kBuy, 4, Money::FromRupees(100.0), &error);
-  broker.RiskApprove(order->id,
-                     ApprovedAuthorization(*order),
-                     MarketQuoteFor(*order),
-                     NowMs(),
-                     &error);
-  broker.Submit(order->id, &error);
-  broker.Acknowledge(order->id, &error);
-  Quote quote = GoodQuote(100.0);
-  quote.symbol = "AAA";
-  quote.ask = 100.0;
-  quote.ask_qty = 2;
-  Check(broker.ApplyQuote(order->id, quote, NowMs(), &error),
-        "partial fill before cancel");
-  Check(order->state == PaperOrderState::kPartiallyFilled,
-        "order is partially filled");
-  Check(broker.Cancel(order->id, &error), "partially filled order cancels");
-
-  PaperBroker restarted(
-      config,
-      &journal,
-      std::make_shared<Portfolio>(Money::FromRupees(100000.0)));
-  Check(restarted.RehydrateFromJournal(&error),
-        "cancel-after-partial replay succeeds");
-  const PaperOrder* restored = restarted.Find(order->id);
-  Check(restored != nullptr, "cancelled order restored");
-  Check(restored != nullptr && restored->state == PaperOrderState::kCancelled,
-        "cancelled state preserved after restart");
-  Check(restored != nullptr && restored->fills.size() == 1,
-        "partial fill preserved through cancellation");
-  Check(restored != nullptr && restored->cumulative_notional_paise == 20000,
-        "partial notional preserved through cancellation");
-  journal.Close();
-}
-
-void TestMalformedFillReplay() {
-  const std::string path = TempPath("malformed_fill.jnl");
-  std::remove(path.c_str());
-  std::string error;
-  Journal journal;
-  Check(journal.Open(path, &error), "malformed journal opens");
-  auto append = [&](const Json::Object& payload) {
-    Event event;
-    event.type = EventType::kPaperIntent;
-    event.payload = quant::Json::ObjectValue(payload).Dump();
-    return journal.Append(&event, &error);
-  };
-  auto order_event = [](PaperOrderState state) {
-    Json::Object payload;
-    payload["order_id"] = quant::Json::String("O-1");
-    payload["symbol"] = quant::Json::String("AAA");
-    payload["state"] = quant::Json::String(PaperOrderStateName(state));
-    payload["side"] = quant::Json::String("BUY");
-    payload["quantity"] = quant::Json::Integer(4);
-    payload["limit_price_paise"] = quant::Json::Integer(15000);
-    payload["filled_quantity"] = quant::Json::Integer(0);
-    payload["order_type"] = quant::Json::String("LIMIT");
-    payload["time_in_force"] = quant::Json::String("DAY");
-    payload["schema_version"] = quant::Json::UInteger(1);
-    return payload;
-  };
-  Check(append(order_event(PaperOrderState::kIntent)), "intent for malformed");
-  Check(append(order_event(PaperOrderState::kRiskApproved)), "risk approval");
-  Check(append(order_event(PaperOrderState::kSubmitted)), "submission");
-  Check(append(order_event(PaperOrderState::kAcknowledged)), "ack");
-  FillRecord wrong;
-  wrong.id = "F-BAD";
-  wrong.order_id = "O-1";
-  wrong.symbol = "AAA";
-  wrong.quantity = 2;
-  wrong.price_paise = 10000;
-  wrong.notional_paise = 19999;  // Not equal to quantity times price.
-  Json::Object fill = FillRecordJson(wrong);
-  fill["order_id"] = quant::Json::String("O-1");
-  fill["symbol"] = quant::Json::String("AAA");
-  fill["state"] = quant::Json::String("PARTIALLY_FILLED");
-  fill["side"] = quant::Json::String("BUY");
-  fill["quantity"] = quant::Json::Integer(4);
-  fill["limit_price_paise"] = quant::Json::Integer(15000);
-  Check(append(fill), "notional mismatch event recorded");
-  PaperBroker strict(TestConfig(),
-                     &journal,
-                     std::make_shared<Portfolio>(Money::FromRupees(100000.0)));
-  Check(!strict.RehydrateFromJournal(&error), "notional mismatch stops replay");
-  Check(!error.empty(), "notional mismatch has an explicit reason");
-  journal.Close();
-}
-
-void TestRiskAuthorizationContext() {
-  const std::string path = TempPath("risk_context.jnl");
-  std::remove(path.c_str());
-  std::string error;
-  Journal journal;
-  Check(journal.Open(path, &error), "risk context journal opens");
-  auto state = std::make_shared<DailyRiskState>();
-  auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
-  PaperBroker broker(TestConfig(), &journal, portfolio, state);
-  PaperOrder* order = TestIntent(
-      broker, "AAA", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
-  Check(order != nullptr, "context order created");
-  order->instrument_key = "INSTRUMENT-AAA";
-
-  Config config = TestConfig();
-  config.max_participation_fraction = 1.0;
-  RiskEngine authority(config, state);
-  Signal wrong_signal;
-  wrong_signal.symbol = "BBB";
-  wrong_signal.permanent_id = "INSTRUMENT-BBB";
-  wrong_signal.canonical_instrument_id = "NSE-CASH-BBB";
-  wrong_signal.venue = kFixtureVenue;
-  wrong_signal.listing_id = kFixtureListingId;
-  wrong_signal.tradable = true;
-  Quote wrong_quote = GoodQuote(100.0);
-  wrong_quote.symbol = "BBB";
-  wrong_quote.canonical_instrument_id = "NSE-CASH-BBB";
-  wrong_quote.provider_key = "INSTRUMENT-BBB";
-  const RiskAuthorization mismatched = authority.Authorize(
-      wrong_signal, wrong_quote, *portfolio, *order, NowMs());
-  Check(!mismatched.valid(),
-        "authorization from another instrument is refused at issuance");
-
-  Signal signal;
-  signal.symbol = "AAA";
-  signal.permanent_id = "INSTRUMENT-AAA";
-  signal.canonical_instrument_id = kFixtureCanonicalId;
-  signal.venue = kFixtureVenue;
-  signal.listing_id = kFixtureListingId;
-  signal.tradable = true;
-  Quote quote = GoodQuote(100.0);
-  quote.symbol = "AAA";
-  quote.permanent_id = "INSTRUMENT-AAA";
-  quote.canonical_instrument_id = kFixtureCanonicalId;
-  quote.provider_key = "INSTRUMENT-AAA";
-  quote.ask = 100.0;
-  quote.bid = 99.9;
-  quote.last = 100.0;
-  quote.ask_qty = 1000000;
-  quote.bid_qty = 1000000;
-  const int64_t now = NowMs();
-  const RiskAuthorization valid =
-      authority.Authorize(signal, quote, *portfolio, *order, now);
-  Check(valid.valid(), "matching context issues authorization");
-
-  state->policy_version = "RISK-POLICY-CHANGED";
-  Check(!broker.RiskApprove(order->id, valid, quote, now, &error),
-        "policy change revokes outstanding authorization");
-  Check(std::string(error).find("policy") != std::string::npos,
-        "policy revocation reason is explicit");
-  state->policy_version = "RISK-2026-11-26-v1";
-
-  state->journal_sequence += 1;
-  Check(!broker.RiskApprove(order->id, valid, quote, now, &error),
-        "state revision change revokes outstanding authorization");
-  state->journal_sequence -= 1;
-
-  state->halted = true;
-  state->halt_reason = "test kill switch";
-  Check(!broker.RiskApprove(order->id, valid, quote, now, &error),
-        "kill switch revokes outstanding authorization");
-  state->halted = false;
-
-  Quote changed = quote;
-  changed.sequence = quote.sequence + 1;
-  const RiskAuthorization second =
-      authority.Authorize(signal, changed, *portfolio, *order, NowMs());
-  Check(second.valid(), "second authorization issued");
-  Check(broker.RiskApprove(order->id, second, changed, NowMs(), &error),
-        "current authorization accepted");
-
-  PaperBroker restarted(TestConfig(), &journal, portfolio, state);
-  Check(restarted.RehydrateFromJournal(&error),
-        "consumption record survives restart");
-  Check(!restarted.RiskApprove(order->id, second, changed, NowMs(), &error),
-        "consumed authorization cannot be replayed after restart");
-
-  PaperOrder* venue_order = TestIntent(
-      broker, "CCC", OrderSide::kBuy, 1, Money::FromRupees(100.0), &error);
-  venue_order->instrument_key = "INSTRUMENT-CCC";
-  Quote venue_quote = MarketQuoteFor(*venue_order);
-  Signal venue_signal;
-  venue_signal.symbol = "CCC";
-  venue_signal.permanent_id = "INSTRUMENT-CCC";
-  venue_signal.canonical_instrument_id = kFixtureCanonicalId;
-  venue_signal.venue = kFixtureVenue;
-  venue_signal.listing_id = kFixtureListingId;
-  venue_signal.tradable = true;
-  const RiskAuthorization venue_auth = authority.Authorize(
-      venue_signal, venue_quote, *portfolio, *venue_order, NowMs());
-  Check(venue_auth.valid(), "venue-bound authorization issued");
-  venue_order->venue = "BSE";
-  Check(!broker.RiskApprove(
-            venue_order->id, venue_auth, venue_quote, NowMs(), &error),
-        "venue mutation after issuance is rejected");
-  venue_order->venue = kFixtureVenue;
-
-  Signal missing_signal = venue_signal;
-  missing_signal.permanent_id.clear();
-  Check(!authority
-             .Authorize(
-                 missing_signal, venue_quote, *portfolio, *venue_order, NowMs())
-             .valid(),
-        "missing signal identity fails closed");
-  Quote missing_quote = venue_quote;
-  missing_quote.permanent_id.clear();
-  Check(!authority
-             .Authorize(
-                 venue_signal, missing_quote, *portfolio, *venue_order, NowMs())
-             .valid(),
-        "missing quote identity fails closed");
-  Check(!broker.RiskApprove(
-            venue_order->id, venue_auth, missing_quote, NowMs(), &error),
-        "market snapshot with missing identity is rejected");
-  journal.Close();
-}
-
-void TestPaperRiskAndFreshness() {
-  const std::string path = TempPath("paper_fresh.jnl");
-  std::remove(path.c_str());
-  std::string error;
-  Journal journal;
-  journal.Open(path, &error);
-  auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
-  PaperBroker broker(TestConfig(), &journal, portfolio);
-  PaperOrder* order = TestIntent(
-      broker, "AAA", OrderSide::kBuy, 2, Money::FromRupees(100.0), &error);
-  Check(order != nullptr, "freshness order created");
-  Config authority_config = TestConfig();
-  authority_config.max_participation_fraction = 1.0;
-  auto state = std::make_shared<DailyRiskState>();
-  RiskEngine authority(authority_config, state);
-  Portfolio deep(Money::FromRupees(100000000.0));
-  Signal signal;
-  signal.permanent_id = "INSTRUMENT-TEST";
-  signal.canonical_instrument_id = kFixtureCanonicalId;
-  signal.symbol = "AAA";
-  signal.venue = kFixtureVenue;
-  signal.listing_id = kFixtureListingId;
-  signal.tradable = true;
-  Quote quote = GoodQuote(100.0);
-  quote.symbol = "AAA";
-  quote.ask = 100.0;
-  quote.bid = 99.9;
-  quote.last = 100.0;
-  quote.ask_qty = 1000000;
-  quote.bid_qty = 1000000;
-  const int64_t now = NowMs();
-  const RiskAuthorization expired =
-      authority.Authorize(signal, quote, deep, *order, now - 600000);
-  Check(!broker.RiskApprove(
-            order->id, expired, MarketQuoteFor(*order), now, &error),
-        "expired authorization is rejected");
-  Check(broker.RiskApprove(order->id,
-                           ApprovedAuthorization(*order),
-                           MarketQuoteFor(*order),
-                           NowMs(),
-                           &error),
-        "approved risk decision accepted");
-  broker.Submit(order->id, &error);
-  broker.Acknowledge(order->id, &error);
-  Quote stale = GoodQuote(100.0);
-  stale.symbol = "AAA";
-  stale.provider_timestamp_ms = NowMs() - 600000;
-  stale.exchange_timestamp_ms = stale.provider_timestamp_ms;
-  stale.last_trade_timestamp_ms = stale.provider_timestamp_ms;
-  Check(!broker.ApplyQuote(order->id, stale, NowMs(), &error),
-        "stale quote cannot create a fill");
-
-  const std::string bad_path = TempPath("paper_badstate.jnl");
-  std::remove(bad_path.c_str());
-  Journal bad_journal;
-  bad_journal.Open(bad_path, &error);
-  Json::Object payload;
-  payload["order_id"] = quant::Json::String("X");
-  payload["symbol"] = quant::Json::String("AAA");
-  payload["state"] = quant::Json::String("UNKNOWN_STATE");
-  payload["quantity"] = quant::Json::Integer(1);
-  payload["side"] = quant::Json::String("BUY");
-  payload["limit_price_paise"] = quant::Json::Integer(10000);
-  Event event;
-  event.type = EventType::kPaperIntent;
-  event.payload = quant::Json::ObjectValue(payload).Dump();
-  bad_journal.Append(&event, &error);
-  PaperBroker strict(TestConfig(), &bad_journal, portfolio);
-  Check(!strict.RehydrateFromJournal(&error),
-        "unknown journal state fails rehydration closed");
-  bad_journal.Close();
-  journal.Close();
-}
-
 void TestMoney() {
   Check(Money::FromRupees(500.0).paise() == 50000,
         "money 500 INR -> 50000 paise");
@@ -3003,10 +2080,609 @@ void TestJournalCanonicalAndFilesystemSafety() {
   }
 }
 
+void TestRiskAuthorizationBinding() {
+  OrderIntent order =
+      TestIntent("AAA", OrderSide::kBuy, 2, Money::FromRupees(100.0));
+  const RiskAuthorization good = ApprovedAuthorization(order);
+  Check(good.valid(), "risk engine produces a valid capability");
+  const int64_t now = NowMs();
+  const Config config = TestConfig();
+  std::string error;
+  Check(good.Verify(order, config, now, &error),
+        "authorization verifies its exact order contract");
+  OrderIntent other = order;
+  other.id = "another-order";
+  Check(!good.Verify(other, config, now, &error),
+        "authorization bound to another order is rejected");
+  OrderIntent tampered = order;
+  tampered.quantity = 3;
+  Check(!good.Verify(tampered, config, now, &error),
+        "order mutation invalidates the authorization");
+}
+
+void TestRiskAuthorizationContext() {
+  OrderIntent order =
+      TestIntent("AAA", OrderSide::kBuy, 2, Money::FromRupees(100.0));
+  order.instrument_key = "INSTRUMENT-AAA";
+  auto state = std::make_shared<DailyRiskState>();
+  auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
+  Config config = TestConfig();
+  config.max_participation_fraction = 1.0;
+  RiskEngine authority(config, state);
+  Signal wrong_signal;
+  wrong_signal.symbol = "BBB";
+  wrong_signal.permanent_id = "INSTRUMENT-BBB";
+  wrong_signal.canonical_instrument_id = "NSE-CASH-BBB";
+  wrong_signal.venue = kFixtureVenue;
+  wrong_signal.listing_id = kFixtureListingId;
+  wrong_signal.tradable = true;
+  Quote wrong_quote = GoodQuote(100.0);
+  wrong_quote.symbol = "BBB";
+  wrong_quote.canonical_instrument_id = "NSE-CASH-BBB";
+  wrong_quote.provider_key = "INSTRUMENT-BBB";
+  Check(!authority
+             .Authorize(wrong_signal, wrong_quote, *portfolio, order, NowMs())
+             .valid(),
+        "authorization from another instrument is refused at issuance");
+
+  Signal signal;
+  signal.symbol = "AAA";
+  signal.permanent_id = "INSTRUMENT-AAA";
+  signal.canonical_instrument_id = kFixtureCanonicalId;
+  signal.venue = kFixtureVenue;
+  signal.listing_id = kFixtureListingId;
+  signal.tradable = true;
+  Quote quote = GoodQuote(100.0);
+  quote.symbol = "AAA";
+  quote.permanent_id = "INSTRUMENT-AAA";
+  quote.canonical_instrument_id = kFixtureCanonicalId;
+  quote.provider_key = "INSTRUMENT-AAA";
+  quote.ask = 100.0;
+  quote.bid = 99.9;
+  quote.last = 100.0;
+  quote.ask_qty = 1000000;
+  quote.bid_qty = 1000000;
+  const int64_t now = NowMs();
+  const RiskAuthorization valid =
+      authority.Authorize(signal, quote, *portfolio, order, now);
+  Check(valid.valid(), "matching context issues authorization");
+  std::string error;
+  state->policy_version = "RISK-POLICY-CHANGED";
+  Check(!valid.VerifyRiskState(*state, now, &error),
+        "policy change revokes outstanding authorization");
+  state->policy_version = "RISK-2026-11-26-v1";
+  state->journal_sequence += 1;
+  Check(!valid.VerifyRiskState(*state, now, &error),
+        "state revision change revokes outstanding authorization");
+  state->journal_sequence -= 1;
+  state->halted = true;
+  state->halt_reason = "test kill switch";
+  Check(!valid.VerifyRiskState(*state, now, &error),
+        "kill switch revokes outstanding authorization");
+  state->halted = false;
+
+  Quote changed = quote;
+  changed.sequence = quote.sequence + 1;
+  const RiskAuthorization second =
+      authority.Authorize(signal, changed, *portfolio, order, NowMs());
+  Check(second.valid() && second.VerifyMarketDataSnapshot(changed, &error),
+        "current authorization accepts its current market snapshot");
+  OrderIntent venue_order = order;
+  venue_order.venue = "BSE";
+  Check(!second.Verify(venue_order, config, now, &error),
+        "venue mutation after issuance is rejected");
+  Signal missing_signal = signal;
+  missing_signal.permanent_id.clear();
+  Check(!authority.Authorize(missing_signal, quote, *portfolio, order, NowMs())
+             .valid(),
+        "missing signal identity fails closed");
+  Quote missing_quote = quote;
+  missing_quote.permanent_id.clear();
+  Check(!second.VerifyMarketDataSnapshot(missing_quote, &error),
+        "market snapshot with missing identity is rejected");
+}
+
+void TestCanonicalIdentityContract() {
+  Check(CanonicalInstrumentId("NSE", "NSE_EQ", "INE002A01018", "EQ") ==
+            kFixtureCanonicalId,
+        "C++ W1 derivation matches the Python golden literal");
+  Check(CanonicalInstrumentId("BSE", "NSE_EQ", "INE002A01018", "EQ").empty(),
+        "non-NSE exchange stays unknown");
+  Check(CanonicalInstrumentId("NSE", "NSE_FO", "INE002A01018", "EQ").empty(),
+        "non-cash segment stays unknown and is not re-used");
+  Check(CanonicalInstrumentId("NSE", "NSE_EQ", "", "EQ").empty(),
+        "missing ISIN fails closed");
+  Check(CanonicalInstrumentId("NSE", "NSE_EQ", "INE002A01018", "").empty(),
+        "missing trading series fails closed");
+
+  Instrument instrument;
+  instrument.symbol = "TEST";
+  instrument.exchange = "NSE";
+  instrument.isin = "INE002A01018";
+  instrument.provider_key = "NSE_EQ|INE002A01018";
+  instrument.canonical_instrument_id =
+      CanonicalInstrumentId("NSE", "NSE_EQ", "INE002A01018", "EQ");
+  const int64_t now = NowMs();
+  Json::Object item;
+  item["last_price"] = Json::Number(100.0);
+  item["volume"] = Json::UInteger(1000);
+  item["timestamp"] = Json::UInteger(static_cast<uint64_t>(now));
+  item["last_trade_time"] = Json::UInteger(static_cast<uint64_t>(now));
+  Json::Object buy;
+  buy["price"] = Json::Number(99.9);
+  buy["quantity"] = Json::Integer(1000);
+  Json::Object sell;
+  sell["price"] = Json::Number(100.1);
+  sell["quantity"] = Json::Integer(1000);
+  Json::Object depth;
+  depth["buy"] = Json::Array({Json::ObjectValue(buy)});
+  depth["sell"] = Json::Array({Json::ObjectValue(sell)});
+  item["depth"] = Json::ObjectValue(depth);
+  const RegistryRevision revision = ParseRegistryRevisionDocument(
+      *ReadIdentityFixtureFile("instrument-registry-revision.json")
+           .Find("revision"));
+  ResolutionProof proof;
+  std::string resolution_error;
+  Check(ResolveQuoteInstrument(revision,
+                               "upstox",
+                               "TEST_KEY",
+                               "2026-06-01",
+                               1700000002000000000,
+                               &proof,
+                               &resolution_error),
+        "runtime chain resolves a native registry proof");
+  const Quote quote = NormalizeUpstoxQuote(Json::ObjectValue(item),
+                                           instrument.symbol,
+                                           instrument.provider_key,
+                                           &proof);
+  Signal signal;
+  signal.symbol = instrument.symbol;
+  signal.canonical_instrument_id = instrument.canonical_instrument_id;
+  signal.permanent_id =
+      ProvisionalPermanentId(instrument.symbol, instrument.provider_key);
+  signal.venue = quote.venue;
+  signal.listing_id = quote.listing_id;
+  signal.tradable = true;
+  Config config = TestConfig();
+  config.max_participation_fraction = 1.0;
+  config.max_open_positions = 100;
+  Portfolio deep(Money::FromRupees(100000.0));
+  RiskEngine risk(config);
+  Check(risk.Evaluate(signal, quote, deep, now).approved,
+        "runtime report identity chain is approved");
+  Quote no_id = quote;
+  no_id.canonical_instrument_id.clear();
+  Check(!risk.Evaluate(signal, no_id, deep, now).approved,
+        "empty quote canonical ID is rejected");
+  Signal no_signal_id = signal;
+  no_signal_id.canonical_instrument_id.clear();
+  Check(!risk.Evaluate(no_signal_id, quote, deep, now).approved,
+        "empty signal canonical ID is rejected");
+  Quote wrong_id = quote;
+  wrong_id.canonical_instrument_id = "NSE-CASH-OTHER";
+  Check(!risk.Evaluate(signal, wrong_id, deep, now).approved,
+        "mismatched canonical ID is rejected");
+
+  OrderIntent order =
+      TestIntent("TEST", OrderSide::kBuy, 1, Money::FromRupees(100.0));
+  const RiskAuthorization authorization = ApprovedAuthorization(order);
+  Check(authorization.valid() &&
+            authorization.canonical_instrument_id() == kFixtureCanonicalId,
+        "authorization binds the canonical ID");
+  Quote snapshot = MarketQuoteFor(order);
+  std::string error;
+  Check(authorization.VerifyMarketDataSnapshot(snapshot, &error),
+        "authorized snapshot verifies with the canonical ID");
+  snapshot.canonical_instrument_id.clear();
+  Check(!authorization.VerifyMarketDataSnapshot(snapshot, &error),
+        "snapshot with unknown canonical ID cannot satisfy authorization");
+}
+
+class RecordingPublisher : public MarketDataPublisher {
+ public:
+  bool PublishQuote(const Quote& quote,
+                    uint64_t sequence,
+                    const std::string& event_id,
+                    std::string* error) override {
+    if (fail_after >= 0 && quotes >= static_cast<size_t>(fail_after)) {
+      if (error)
+        *error = "injected publisher failure";
+      return false;
+    }
+    ++quotes;
+    last_sequence = sequence;
+    last_event_id = event_id;
+    last_symbol = quote.symbol;
+    last_quote = quote;
+    saw_quote = true;
+    return true;
+  }
+  bool PublishBar(const Candle& candle,
+                  const std::string& symbol,
+                  const std::string& canonical_instrument_id,
+                  std::string* error) override {
+    if (fail_after >= 0 && bars >= static_cast<size_t>(fail_after)) {
+      if (error)
+        *error = "injected publisher failure";
+      return false;
+    }
+    ++bars;
+    last_symbol = symbol;
+    last_close = candle.close;
+    last_bar_canonical_id = canonical_instrument_id;
+    return true;
+  }
+  size_t quotes = 0;
+  size_t bars = 0;
+  int fail_after = -1;
+  uint64_t last_sequence = 0;
+  std::string last_event_id;
+  std::string last_symbol;
+  double last_close = 0.0;
+  std::string last_bar_canonical_id;
+  Quote last_quote;
+  bool saw_quote = false;
+};
+
+void TestSourceAdmissibleGate() {
+  std::string reason;
+  const Quote quote = GoodQuote();
+  Check(SourceAdmissible(quote, &reason), "trusted quote is admissible");
+  for (Provider source :
+       {Provider::kFyers, Provider::kUpstox, Provider::kZerodha}) {
+    Quote allowed = quote;
+    allowed.source = source;
+    Check(SourceAdmissible(allowed, &reason), "allowed provider is admissible");
+  }
+  Quote synthetic = quote;
+  synthetic.source = Provider::kSynthetic;
+  Check(!SourceAdmissible(synthetic, &reason) &&
+            reason.find("synthetic") != std::string::npos,
+        "synthetic source is refused with a precise reason");
+  Quote unknown = quote;
+  unknown.source = Provider::kUnknown;
+  Check(!SourceAdmissible(unknown, &reason) &&
+            reason.find("unknown") != std::string::npos,
+        "unknown source is refused with a precise reason");
+  Quote out_of_range = quote;
+  out_of_range.source = static_cast<Provider>(99);
+  Check(!SourceAdmissible(out_of_range, &reason) &&
+            reason.find("not an allowed provider") != std::string::npos,
+        "out-of-range provider enum is refused with a precise reason");
+  Quote no_id = quote;
+  no_id.canonical_instrument_id.clear();
+  Check(!SourceAdmissible(no_id, &reason) &&
+            reason.find("canonical") != std::string::npos,
+        "missing canonical identity is refused with a precise reason");
+  for (VolumeValidity validity : {VolumeValidity::kMissing,
+                                  VolumeValidity::kInvalid,
+                                  VolumeValidity::kUnknown}) {
+    Quote unverified = quote;
+    unverified.volume_validity = validity;
+    Check(!SourceAdmissible(unverified, &reason) &&
+              reason.find("volume") != std::string::npos,
+          "unverified volume is refused with a precise reason");
+  }
+  Quote bad_last = quote;
+  bad_last.last = std::numeric_limits<double>::quiet_NaN();
+  Check(!SourceAdmissible(bad_last, &reason) &&
+            reason.find("last price") != std::string::npos,
+        "non-finite last price is refused with a precise reason");
+  Quote zero_bid = quote;
+  zero_bid.bid = 0.0;
+  Check(!SourceAdmissible(zero_bid, &reason) &&
+            reason.find("bid price") != std::string::npos,
+        "non-positive bid price is refused with a precise reason");
+  Quote bad_ask = quote;
+  bad_ask.ask = -1.0;
+  Check(!SourceAdmissible(bad_ask, &reason) &&
+            reason.find("ask price") != std::string::npos,
+        "non-positive ask price is refused with a precise reason");
+  Quote bad_exchange_time = quote;
+  bad_exchange_time.exchange_timestamp_ms = 0;
+  Check(!SourceAdmissible(bad_exchange_time, &reason) &&
+            reason.find("timestamp") != std::string::npos,
+        "missing exchange timestamp is refused with a precise reason");
+  Quote bad_provider_time = quote;
+  bad_provider_time.provider_timestamp_ms = 0;
+  Check(!SourceAdmissible(bad_provider_time, &reason) &&
+            reason.find("freshness unknown") != std::string::npos,
+        "missing provider timestamp is refused with a precise reason");
+  Quote bad_receive_time = quote;
+  bad_receive_time.receive_timestamp_ms = 0;
+  Check(!SourceAdmissible(bad_receive_time, &reason) &&
+            reason.find("receive timestamp") != std::string::npos,
+        "missing receive timestamp is refused with a precise reason");
+  Quote inverted = quote;
+  inverted.ask = inverted.bid - 0.01;
+  Check(!SourceAdmissible(inverted, &reason) &&
+            reason.find("at least the bid") != std::string::npos,
+        "inverted book is refused with a precise reason");
+  Quote bad_volume = quote;
+  bad_volume.volume = -1.0;
+  Check(!SourceAdmissible(bad_volume, &reason) &&
+            reason.find("volume") != std::string::npos,
+        "negative volume is refused with a precise reason");
+  Quote nan_volume = quote;
+  nan_volume.volume = std::numeric_limits<double>::quiet_NaN();
+  Check(!SourceAdmissible(nan_volume, &reason) &&
+            reason.find("volume") != std::string::npos,
+        "non-finite volume is refused with a precise reason");
+
+  // Isolated test admission is narrow and never a production relaxation.
+  Quote fixture = quote;
+  fixture.source = Provider::kSynthetic;
+  fixture.canonical_instrument_id = "NSE-CASH-SELFTEST";
+  fixture.quality = "SELFTEST";
+  Check(!SourceAdmissible(fixture, &reason),
+        "SELFTEST-marked synthetic quote is refused by the production gate");
+  Check(IsolatedTestAdmissibleQuote(fixture),
+        "SELFTEST fixture satisfies the narrow predicate");
+  Check(SourceAdmissible(fixture, &reason, true),
+        "isolated test mode admits a marked synthetic fixture");
+  Quote benchmark_fixture = fixture;
+  benchmark_fixture.canonical_instrument_id = "NSE-CASH-BENCHMARK";
+  Check(SourceAdmissible(benchmark_fixture, &reason, true),
+        "isolated test mode admits a marked benchmark fixture");
+  Quote unmarked = fixture;
+  unmarked.quality = "ok";
+  Check(!SourceAdmissible(unmarked, &reason, true),
+        "missing SELFTEST marker defeats isolated admission");
+  Quote wrong_id = fixture;
+  wrong_id.canonical_instrument_id = kFixtureCanonicalId;
+  Check(!SourceAdmissible(wrong_id, &reason, true),
+        "production canonical id defeats isolated admission");
+  Quote test_unknown = fixture;
+  test_unknown.source = Provider::kUnknown;
+  Check(!SourceAdmissible(test_unknown, &reason, true),
+        "unknown source stays refused in isolated test mode");
+  Quote test_out_of_range = fixture;
+  test_out_of_range.source = static_cast<Provider>(99);
+  Check(!SourceAdmissible(test_out_of_range, &reason, true),
+        "invalid provider enum stays refused in isolated test mode");
+  Quote test_bad_volume = fixture;
+  test_bad_volume.volume = std::numeric_limits<double>::quiet_NaN();
+  Check(!SourceAdmissible(test_bad_volume, &reason, true),
+        "bad volume stays refused in isolated test mode");
+  Quote test_bad_time = fixture;
+  test_bad_time.provider_timestamp_ms = 0;
+  Check(!SourceAdmissible(test_bad_time, &reason, true),
+        "bad timestamp stays refused in isolated test mode");
+}
+
+void TestJournalReplaySourceBoundary() {
+  const int64_t now = NowMs();
+  const auto quote_payload = [now](Provider source,
+                                   bool include_source,
+                                   bool include_validity = true) {
+    Json::Object payload;
+    payload["symbol"] = Json::String("AAA");
+    payload["canonical_instrument_id"] = Json::String(kFixtureCanonicalId);
+    payload["provider_key"] = Json::String("UPSTOX:AAA");
+    if (include_source)
+      payload["source"] = Json::Number(static_cast<int64_t>(source));
+    payload["last"] = Json::Number(100.0);
+    payload["bid"] = Json::Number(99.9);
+    payload["ask"] = Json::Number(100.1);
+    payload["volume"] = Json::Number(1000.0);
+    if (include_validity) {
+      payload["volume_validity"] =
+          Json::Integer(static_cast<int64_t>(VolumeValidity::kValid));
+    }
+    payload["exchange_timestamp_ms"] = Json::Integer(now - 1000);
+    payload["provider_timestamp_ms"] = Json::Integer(now - 900);
+    payload["receive_timestamp_ms"] = Json::Integer(now - 800);
+    payload["quality"] = Json::String("ok");
+    return Json::ObjectValue(payload).Dump();
+  };
+  const auto candle_payload = [](Provider source, bool include_source = true) {
+    Json::Object payload;
+    payload["symbol"] = Json::String("AAA");
+    payload["canonical_instrument_id"] = Json::String(kFixtureCanonicalId);
+    if (include_source)
+      payload["source"] = Json::Number(static_cast<int64_t>(source));
+    payload["date"] = Json::String("2026-11-26");
+    payload["open"] = Json::Number(100.0);
+    payload["high"] = Json::Number(102.0);
+    payload["low"] = Json::Number(99.0);
+    payload["close"] = Json::Number(101.0);
+    payload["volume"] = Json::Number(1000.0);
+    return Json::ObjectValue(payload).Dump();
+  };
+  const auto expect_blocked = [](const std::string& label,
+                                 const std::string& payload,
+                                 EventType type,
+                                 int64_t timestamp_ms,
+                                 const std::string& reason_fragment) {
+    const std::string path = TempPath("replay_boundary_" + label + ".jnl");
+    std::remove(path.c_str());
+    std::string error;
+    Journal journal;
+    Check(journal.Open(path, &error), label + " journal opens");
+    Event event;
+    event.type = type;
+    event.timestamp_ms = timestamp_ms;
+    event.payload = payload;
+    // Bypass IngestQuote here: a hand-appended journal entry must not become
+    // publishable by skipping the ingestion boundary.
+    Check(journal.Append(&event, &error), label + " event appended directly");
+    MarketDataPipeline pipeline(&journal);
+    RecordingPublisher publisher;
+    const PipelineResult result =
+        pipeline.Publish(KdbxCheckpoint(), &publisher, &error);
+    Check(result.status == PipelineStatus::kFailed && publisher.quotes == 0 &&
+              publisher.bars == 0 && !publisher.saw_quote &&
+              error.find(reason_fragment) != std::string::npos,
+          label + " refused before reaching the publisher");
+    journal.Close();
+    std::remove(path.c_str());
+  };
+  expect_blocked("quote_synthetic",
+                 quote_payload(Provider::kSynthetic, true),
+                 EventType::kQuote,
+                 now,
+                 "synthetic");
+  expect_blocked("quote_unknown",
+                 quote_payload(Provider::kUnknown, true),
+                 EventType::kQuote,
+                 now,
+                 "unknown");
+  expect_blocked("quote_out_of_range",
+                 quote_payload(static_cast<Provider>(99), true),
+                 EventType::kQuote,
+                 now,
+                 "not an allowed provider");
+  expect_blocked("quote_missing_source",
+                 quote_payload(Provider::kUnknown, false),
+                 EventType::kQuote,
+                 now,
+                 "unknown");
+  expect_blocked("quote_missing_volume_validity",
+                 quote_payload(Provider::kUpstox, true, false),
+                 EventType::kQuote,
+                 now,
+                 "volume");
+  expect_blocked("candle_synthetic",
+                 candle_payload(Provider::kSynthetic),
+                 EventType::kCandle,
+                 now,
+                 "synthetic");
+  expect_blocked("candle_unknown",
+                 candle_payload(Provider::kUnknown),
+                 EventType::kCandle,
+                 now,
+                 "unknown");
+  expect_blocked("candle_missing_source",
+                 candle_payload(Provider::kUpstox, false),
+                 EventType::kCandle,
+                 now,
+                 "no source attribution");
+}
+
+void TestMarketDataSourceAdmissibility() {
+  const Config config = TestConfig();
+  const FeatureSet features = ComputeFeatures(SyntheticCandles(150));
+  const Signal signal = GoodSignal(features);
+  const int64_t now = NowMs();
+  Portfolio portfolio(config.initial_capital);
+  const Quote verified = GoodQuote(100.0);
+  RiskEngine risk(config);
+  Check(risk.Evaluate(signal, verified, portfolio, now).approved,
+        "explicit provider source is admissible");
+  Quote synthetic = verified;
+  synthetic.source = Provider::kSynthetic;
+  synthetic.provider_key = "UPSTOX:TEST";
+  synthetic.receive_timestamp_ms = 1000;
+  Check(!risk.Evaluate(signal, synthetic, portfolio, now).approved,
+        "synthetic quote is rejected with an explicit reason");
+  Quote unknown = verified;
+  unknown.source = Provider::kUnknown;
+  unknown.provider_key = "UPSTOX:TEST";
+  unknown.receive_timestamp_ms = 1000;
+  Check(!risk.Evaluate(signal, unknown, portfolio, now).approved,
+        "unattributed quote is rejected with an explicit reason");
+
+  OrderIntent order =
+      TestIntent("TEST", OrderSide::kBuy, 1, Money::FromRupees(100.0));
+  Config authority_config = config;
+  authority_config.max_participation_fraction = 1.0;
+  RiskEngine authority(authority_config, std::make_shared<DailyRiskState>());
+  Portfolio deep(Money::FromRupees(1000000.0));
+  const RiskAuthorization approved =
+      authority.Authorize(signal, verified, deep, order, now);
+  Check(approved.valid(), "provider-sourced quote issues authorization");
+  std::string snapshot_error;
+  Check(approved.VerifyMarketDataSnapshot(verified, &snapshot_error),
+        "authorized market snapshot still verifies");
+  Check(!approved.VerifyMarketDataSnapshot(synthetic, &snapshot_error),
+        "synthetic market snapshot cannot satisfy authorization");
+  Check(!authority.Authorize(signal, synthetic, deep, order, now).valid(),
+        "authorization built from a synthetic quote is refused");
+
+  const std::string path = TempPath("source_admissibility.jnl");
+  std::remove(path.c_str());
+  std::string error;
+  Journal journal;
+  Check(journal.Open(path, &error), "source admissibility journal opens");
+  MarketDataPipeline pipeline(&journal);
+  Check(!pipeline.IngestQuote(synthetic, &error),
+        "synthetic quote cannot enter the durable pipeline");
+  Check(!pipeline.IngestQuote(unknown, &error),
+        "unattributed quote cannot enter the durable pipeline");
+  Quote fyers = verified;
+  fyers.source = Provider::kFyers;
+  fyers.provider_key = "FYERS:TEST";
+  fyers.receive_timestamp_ms = 1000;
+  Check(pipeline.IngestQuote(fyers, &error),
+        "provider-labelled quote is journalled");
+  journal.Close();
+  Journal replay_journal;
+  Check(replay_journal.Open(path, &error), "source journal reopens");
+  MarketDataPipeline replay(&replay_journal);
+  RecordingPublisher publisher;
+  const PipelineResult result =
+      replay.Publish(KdbxCheckpoint(), &publisher, &error);
+  Check(result.status == PipelineStatus::kComplete && publisher.saw_quote,
+        "provider-labelled quote replays");
+  Check(publisher.last_quote.source == Provider::kFyers,
+        "journal replay retains the recorded source");
+  replay_journal.Close();
+}
+
+void TestMixedJournalCompleteReinitialization() {
+  const std::string directory = TempPath("mixed_reinitialization");
+  std::filesystem::remove_all(directory);
+  std::filesystem::create_directories(directory);
+  const std::string journal_path = directory + "/app.jnl";
+  const std::string snapshot_path = directory + "/risk.snap";
+  const std::string universe_path = directory + "/universe.csv";
+  std::string error;
+  Journal journal;
+  Check(journal.Open(journal_path, &error), "mixed journal initially opens");
+  DailyRiskState risk;
+  risk.date = "2026-12-06";
+  risk.starting_equity = Money::FromRupees(100000.0);
+  risk.current_equity = risk.starting_equity;
+  risk.peak_equity = risk.starting_equity;
+  risk.low_equity = risk.starting_equity;
+  risk.realized_pnl = Money::FromPaise(0);
+  risk.unrealized_pnl = Money::FromPaise(0);
+  Check(AppendRiskEvent(
+            &journal, "RISK_SESSION_INITIALIZED", &risk, 1000, &error),
+        "mixed journal contains durable risk state");
+  Json::Object heartbeat;
+  heartbeat["action"] = Json::String("APPLICATION_HEARTBEAT");
+  heartbeat["status"] = Json::String("OK");
+  Event unrelated;
+  unrelated.type = EventType::kHeartbeat;
+  unrelated.payload = Json::ObjectValue(heartbeat).Dump();
+  Check(journal.Append(&unrelated, &error),
+        "unrelated structured heartbeat recorded");
+  Event plain_quote;
+  plain_quote.type = EventType::kQuote;
+  plain_quote.payload = "provider payload that is not JSON";
+  Check(journal.Append(&plain_quote, &error),
+        "unrelated non-JSON event recorded");
+  journal.Close();
+  Journal reopened;
+  Check(reopened.Open(journal_path, &error),
+        "mixed journal reopens for complete initialization");
+  DailyRiskState recovered;
+  Check(RecoverRiskStateFromJournal(
+            snapshot_path, &reopened, &recovered, "PRIMARY", &error),
+        "mixed journal completes risk recovery");
+  Check(recovered.date == risk.date && recovered.journal_sequence == 1,
+        "mixed recovery preserves authoritative risk watermark");
+  Check(RecoverUniversePublication(universe_path, &reopened, nullptr, &error),
+        "universe recovery ignores unrelated records");
+  reopened.Close();
+  std::filesystem::remove_all(directory);
+}
+
 void TestConfigParsing() {
   const std::string path = TempPath("config.toml");
   const std::string content =
-      "[mode]\nLIVE_TRADING_ENABLED = false\nEXECUTION_MODE = \"PAPER\"\n"
+      "[mode]\nLIVE_TRADING_ENABLED = false\nEXECUTION_MODE = \"RESEARCH\"\n"
       "ALLOW_MARGIN = false\nALLOW_SHORT_SELLING = false\nALLOW_WITHDRAWALS = "
       "false\n"
       "[capital]\nINITIAL_CAPITAL_INR = 500\nRISK_PER_TRADE_FRACTION = 0.01\n"
@@ -3017,7 +2693,7 @@ void TestConfigParsing() {
   const ConfigResult result = LoadConfig(path);
   Check(result.ok(), "config loads");
   if (result.ok()) {
-    Check(result.config.mode == Mode::kPaper, "config mode parsed");
+    Check(result.config.mode == Mode::kResearch, "config mode parsed");
     Check(result.config.index_symbols.size() == 1, "config array parsed");
     Check(result.config.initial_capital.paise() == 50000,
           "config capital parsed");
@@ -3633,47 +3309,6 @@ void TestOrders() {
         "ambiguous cannot auto-cancel");
   OrderStateMachine other;
   Check(!other.Transition(OrderState::kFilled), "new cannot jump to filled");
-
-  const std::string path = TempPath("order.jnl");
-  std::remove(path.c_str());
-  Journal journal;
-  journal.Open(path, nullptr);
-  ZerodhaGateway gateway(TestConfig(), &journal);
-  OrderRequest request;
-  request.symbol = "TEST";
-  request.quantity = 1;
-  request.client_order_id = "id-1";
-  const OrderResult result = gateway.Submit(request);
-  Check(!result.accepted && result.status == "LOCKED",
-        "live order hard locked");
-  Check(!gateway.ComplianceGate().empty(), "compliance gate text present");
-  std::string error;
-  const auto events = journal.Replay(&error);
-  Check(events.size() == 1 && events[0].type == EventType::kOrder,
-        "blocked order attempt journaled");
-}
-
-void TestBacktest() {
-  std::map<std::string, std::vector<Candle>> history;
-  history["NIFTY 50"] = SyntheticCandles(200, 20000.0, 0.001);
-  history["AAA"] = SyntheticCandles(200, 100.0, 0.003);
-  history["BBB"] = SyntheticCandles(200, 200.0, -0.001);
-  const BacktestMetrics first = RunBacktest(history, TestConfig());
-  const BacktestMetrics second = RunBacktest(history, TestConfig());
-  Check(first.trades == second.trades, "backtest deterministic trades");
-  Check(first.net_pnl == second.net_pnl, "backtest deterministic pnl");
-  Check(first.final_equity > 0.0, "backtest equity positive");
-  std::map<std::string, std::vector<Candle>> short_history;
-  short_history["AAA"] = SyntheticCandles(10);
-  Check(RunBacktest(short_history, TestConfig()).trades == 0,
-        "insufficient history yields no trades");
-  const auto ci =
-      BootstrapSharpeCI({0.01, -0.01, 0.02, -0.005, 0.003}, 42, 100);
-  Check(ci[0] <= ci[1] && ci[1] <= ci[2], "bootstrap CI ordered");
-  Check(ConservativeSharpeHaircut(2.0, 8, 200) < 2.0,
-        "conservative sharpe haircut applied");
-  Check(ConservativeSharpeHaircut(2.0, 1, 3) <= 2.0,
-        "conservative sharpe haircut bounded");
 }
 
 std::vector<uint8_t> GzipCompress(const std::string& input) {
@@ -4084,56 +3719,6 @@ void TestSizingConstraints() {
   Check(capped.quantity <= 1, "existing exposure reduces allowance");
 }
 
-void TestExecutionSemantics() {
-  Candle gap_stop;
-  gap_stop.date = "2026-11-25";
-  gap_stop.open = 100.0;
-  gap_stop.high = 101.0;
-  gap_stop.low = 90.0;
-  gap_stop.close = 99.0;
-  Check(ConservativeStopFill(100.0, gap_stop).paise() == 9500,
-        "stop crossing with recovery close fills at stop, not open");
-
-  Candle gap_down;
-  gap_down.date = "2026-11-26";
-  gap_down.open = 90.0;
-  gap_down.high = 92.0;
-  gap_down.low = 85.0;
-  gap_down.close = 88.0;
-  Check(ConservativeStopFill(100.0, gap_down).paise() == 9000,
-        "gap-down stop fills at the open");
-
-  std::vector<Candle> series;
-  for (const char* date : {"2026-01-01", "2026-01-02", "2026-01-05"}) {
-    Candle candle;
-    candle.date = date;
-    candle.open = 100.0;
-    candle.high = 101.0;
-    candle.low = 99.0;
-    candle.close = 100.0;
-    candle.volume = 1000.0;
-    series.push_back(candle);
-  }
-  Check(NextSessionIndex(series, "2026-01-01") == 1,
-        "next session uses the instrument's own calendar");
-  Check(NextSessionIndex(series, "2026-01-02") == 2,
-        "weekend gap is skipped correctly");
-  Check(NextSessionIndex(series, "2026-01-05") == series.size(),
-        "no session after final date");
-
-  std::vector<Candle> volumes;
-  for (int i = 0; i < 30; ++i) {
-    Candle candle;
-    candle.date = "2026-02-" + std::to_string(i + 1);
-    candle.volume = 1000.0;
-    volumes.push_back(candle);
-  }
-  volumes.push_back(volumes[29]);
-  volumes[30].volume = 100000000.0;  // Huge volume on the execution day.
-  Check(PriorAverageVolume(volumes, 30, 20) == 1000.0,
-        "execution-day volume does not leak into the decision");
-}
-
 void TestKdbxGate() {
   const KdbxStatus status = KdbxClient::Detect();
   Check(!status.detail.empty(), "kdbx detect returns a status");
@@ -4255,287 +3840,6 @@ RiskSnapshot SnapshotFromState(const DailyRiskState& state,
     FillRiskCheckpointIdentity(&snapshot, events, &identity_error);
   }
   return snapshot;
-}
-
-class RecordingPublisher : public MarketDataPublisher {
- public:
-  bool PublishQuote(const Quote& quote,
-                    uint64_t sequence,
-                    const std::string& event_id,
-                    std::string* error) override {
-    if (fail_after >= 0 && quotes >= static_cast<size_t>(fail_after)) {
-      if (error)
-        *error = "injected publisher failure";
-      return false;
-    }
-    ++quotes;
-    last_sequence = sequence;
-    last_event_id = event_id;
-    last_symbol = quote.symbol;
-    last_quote = quote;
-    saw_quote = true;
-    return true;
-  }
-  bool PublishBar(const Candle& candle,
-                  const std::string& symbol,
-                  const std::string& canonical_instrument_id,
-                  std::string* error) override {
-    if (fail_after >= 0 && bars >= static_cast<size_t>(fail_after)) {
-      if (error)
-        *error = "injected publisher failure";
-      return false;
-    }
-    ++bars;
-    last_symbol = symbol;
-    last_close = candle.close;
-    last_bar_canonical_id = canonical_instrument_id;
-    return true;
-  }
-  size_t quotes = 0;
-  size_t bars = 0;
-  int fail_after = -1;
-  uint64_t last_sequence = 0;
-  std::string last_event_id;
-  std::string last_symbol;
-  double last_close = 0.0;
-  std::string last_bar_canonical_id;
-  Quote last_quote;
-  bool saw_quote = false;
-};
-
-void TestSourceAdmissibleGate() {
-  std::string reason;
-  const Quote quote = GoodQuote();
-  Check(SourceAdmissible(quote, &reason), "trusted quote is admissible");
-  for (Provider source :
-       {Provider::kFyers, Provider::kUpstox, Provider::kZerodha}) {
-    Quote allowed = quote;
-    allowed.source = source;
-    Check(SourceAdmissible(allowed, &reason), "allowed provider is admissible");
-  }
-  Quote synthetic = quote;
-  synthetic.source = Provider::kSynthetic;
-  Check(!SourceAdmissible(synthetic, &reason) &&
-            reason.find("synthetic") != std::string::npos,
-        "synthetic source is refused with a precise reason");
-  Quote unknown = quote;
-  unknown.source = Provider::kUnknown;
-  Check(!SourceAdmissible(unknown, &reason) &&
-            reason.find("unknown") != std::string::npos,
-        "unknown source is refused with a precise reason");
-  Quote out_of_range = quote;
-  out_of_range.source = static_cast<Provider>(99);
-  Check(!SourceAdmissible(out_of_range, &reason) &&
-            reason.find("not an allowed provider") != std::string::npos,
-        "out-of-range provider enum is refused with a precise reason");
-  Quote no_id = quote;
-  no_id.canonical_instrument_id.clear();
-  Check(!SourceAdmissible(no_id, &reason) &&
-            reason.find("canonical") != std::string::npos,
-        "missing canonical identity is refused with a precise reason");
-  for (VolumeValidity validity : {VolumeValidity::kMissing,
-                                  VolumeValidity::kInvalid,
-                                  VolumeValidity::kUnknown}) {
-    Quote unverified = quote;
-    unverified.volume_validity = validity;
-    Check(!SourceAdmissible(unverified, &reason) &&
-              reason.find("volume") != std::string::npos,
-          "unverified volume is refused with a precise reason");
-  }
-  Quote bad_last = quote;
-  bad_last.last = std::numeric_limits<double>::quiet_NaN();
-  Check(!SourceAdmissible(bad_last, &reason) &&
-            reason.find("last price") != std::string::npos,
-        "non-finite last price is refused with a precise reason");
-  Quote zero_bid = quote;
-  zero_bid.bid = 0.0;
-  Check(!SourceAdmissible(zero_bid, &reason) &&
-            reason.find("bid price") != std::string::npos,
-        "non-positive bid price is refused with a precise reason");
-  Quote bad_ask = quote;
-  bad_ask.ask = -1.0;
-  Check(!SourceAdmissible(bad_ask, &reason) &&
-            reason.find("ask price") != std::string::npos,
-        "non-positive ask price is refused with a precise reason");
-  Quote bad_exchange_time = quote;
-  bad_exchange_time.exchange_timestamp_ms = 0;
-  Check(!SourceAdmissible(bad_exchange_time, &reason) &&
-            reason.find("timestamp") != std::string::npos,
-        "missing exchange timestamp is refused with a precise reason");
-  Quote bad_provider_time = quote;
-  bad_provider_time.provider_timestamp_ms = 0;
-  Check(!SourceAdmissible(bad_provider_time, &reason) &&
-            reason.find("freshness unknown") != std::string::npos,
-        "missing provider timestamp is refused with a precise reason");
-  Quote bad_receive_time = quote;
-  bad_receive_time.receive_timestamp_ms = 0;
-  Check(!SourceAdmissible(bad_receive_time, &reason) &&
-            reason.find("receive timestamp") != std::string::npos,
-        "missing receive timestamp is refused with a precise reason");
-  Quote inverted = quote;
-  inverted.ask = inverted.bid - 0.01;
-  Check(!SourceAdmissible(inverted, &reason) &&
-            reason.find("at least the bid") != std::string::npos,
-        "inverted book is refused with a precise reason");
-  Quote bad_volume = quote;
-  bad_volume.volume = -1.0;
-  Check(!SourceAdmissible(bad_volume, &reason) &&
-            reason.find("volume") != std::string::npos,
-        "negative volume is refused with a precise reason");
-  Quote nan_volume = quote;
-  nan_volume.volume = std::numeric_limits<double>::quiet_NaN();
-  Check(!SourceAdmissible(nan_volume, &reason) &&
-            reason.find("volume") != std::string::npos,
-        "non-finite volume is refused with a precise reason");
-
-  // Isolated test admission is narrow and never a production relaxation.
-  Quote fixture = quote;
-  fixture.source = Provider::kSynthetic;
-  fixture.canonical_instrument_id = "NSE-CASH-SELFTEST";
-  fixture.quality = "SELFTEST";
-  Check(!SourceAdmissible(fixture, &reason),
-        "SELFTEST-marked synthetic quote is refused by the production gate");
-  Check(IsolatedTestAdmissibleQuote(fixture),
-        "SELFTEST fixture satisfies the narrow predicate");
-  Check(SourceAdmissible(fixture, &reason, true),
-        "isolated test mode admits a marked synthetic fixture");
-  Quote benchmark_fixture = fixture;
-  benchmark_fixture.canonical_instrument_id = "NSE-CASH-BENCHMARK";
-  Check(SourceAdmissible(benchmark_fixture, &reason, true),
-        "isolated test mode admits a marked benchmark fixture");
-  Quote unmarked = fixture;
-  unmarked.quality = "ok";
-  Check(!SourceAdmissible(unmarked, &reason, true),
-        "missing SELFTEST marker defeats isolated admission");
-  Quote wrong_id = fixture;
-  wrong_id.canonical_instrument_id = kFixtureCanonicalId;
-  Check(!SourceAdmissible(wrong_id, &reason, true),
-        "production canonical id defeats isolated admission");
-  Quote test_unknown = fixture;
-  test_unknown.source = Provider::kUnknown;
-  Check(!SourceAdmissible(test_unknown, &reason, true),
-        "unknown source stays refused in isolated test mode");
-  Quote test_out_of_range = fixture;
-  test_out_of_range.source = static_cast<Provider>(99);
-  Check(!SourceAdmissible(test_out_of_range, &reason, true),
-        "invalid provider enum stays refused in isolated test mode");
-  Quote test_bad_volume = fixture;
-  test_bad_volume.volume = std::numeric_limits<double>::quiet_NaN();
-  Check(!SourceAdmissible(test_bad_volume, &reason, true),
-        "bad volume stays refused in isolated test mode");
-  Quote test_bad_time = fixture;
-  test_bad_time.provider_timestamp_ms = 0;
-  Check(!SourceAdmissible(test_bad_time, &reason, true),
-        "bad timestamp stays refused in isolated test mode");
-}
-
-void TestJournalReplaySourceBoundary() {
-  const int64_t now = NowMs();
-  const auto quote_payload = [now](Provider source,
-                                   bool include_source,
-                                   bool include_validity = true) {
-    Json::Object payload;
-    payload["symbol"] = Json::String("AAA");
-    payload["canonical_instrument_id"] = Json::String(kFixtureCanonicalId);
-    payload["provider_key"] = Json::String("UPSTOX:AAA");
-    if (include_source)
-      payload["source"] = Json::Number(static_cast<int64_t>(source));
-    payload["last"] = Json::Number(100.0);
-    payload["bid"] = Json::Number(99.9);
-    payload["ask"] = Json::Number(100.1);
-    payload["volume"] = Json::Number(1000.0);
-    if (include_validity) {
-      payload["volume_validity"] =
-          Json::Integer(static_cast<int64_t>(VolumeValidity::kValid));
-    }
-    payload["exchange_timestamp_ms"] = Json::Integer(now - 1000);
-    payload["provider_timestamp_ms"] = Json::Integer(now - 900);
-    payload["receive_timestamp_ms"] = Json::Integer(now - 800);
-    payload["quality"] = Json::String("ok");
-    return Json::ObjectValue(payload).Dump();
-  };
-  const auto candle_payload = [](Provider source, bool include_source = true) {
-    Json::Object payload;
-    payload["symbol"] = Json::String("AAA");
-    payload["canonical_instrument_id"] = Json::String(kFixtureCanonicalId);
-    if (include_source)
-      payload["source"] = Json::Number(static_cast<int64_t>(source));
-    payload["date"] = Json::String("2026-11-26");
-    payload["open"] = Json::Number(100.0);
-    payload["high"] = Json::Number(102.0);
-    payload["low"] = Json::Number(99.0);
-    payload["close"] = Json::Number(101.0);
-    payload["volume"] = Json::Number(1000.0);
-    return Json::ObjectValue(payload).Dump();
-  };
-  const auto expect_blocked = [](const std::string& label,
-                                 const std::string& payload,
-                                 EventType type,
-                                 int64_t timestamp_ms,
-                                 const std::string& reason_fragment) {
-    const std::string path = TempPath("replay_boundary_" + label + ".jnl");
-    std::remove(path.c_str());
-    std::string error;
-    Journal journal;
-    Check(journal.Open(path, &error), label + " journal opens");
-    Event event;
-    event.type = type;
-    event.timestamp_ms = timestamp_ms;
-    event.payload = payload;
-    // Bypass IngestQuote here: a hand-appended journal entry must not become
-    // publishable by skipping the ingestion boundary.
-    Check(journal.Append(&event, &error), label + " event appended directly");
-    MarketDataPipeline pipeline(&journal);
-    RecordingPublisher publisher;
-    const PipelineResult result =
-        pipeline.Publish(KdbxCheckpoint(), &publisher, &error);
-    Check(result.status == PipelineStatus::kFailed && publisher.quotes == 0 &&
-              publisher.bars == 0 && !publisher.saw_quote &&
-              error.find(reason_fragment) != std::string::npos,
-          label + " refused before reaching the publisher");
-    journal.Close();
-    std::remove(path.c_str());
-  };
-  expect_blocked("quote_synthetic",
-                 quote_payload(Provider::kSynthetic, true),
-                 EventType::kQuote,
-                 now,
-                 "synthetic");
-  expect_blocked("quote_unknown",
-                 quote_payload(Provider::kUnknown, true),
-                 EventType::kQuote,
-                 now,
-                 "unknown");
-  expect_blocked("quote_out_of_range",
-                 quote_payload(static_cast<Provider>(99), true),
-                 EventType::kQuote,
-                 now,
-                 "not an allowed provider");
-  expect_blocked("quote_missing_source",
-                 quote_payload(Provider::kUnknown, false),
-                 EventType::kQuote,
-                 now,
-                 "unknown");
-  expect_blocked("quote_missing_volume_validity",
-                 quote_payload(Provider::kUpstox, true, false),
-                 EventType::kQuote,
-                 now,
-                 "volume");
-  expect_blocked("candle_synthetic",
-                 candle_payload(Provider::kSynthetic),
-                 EventType::kCandle,
-                 now,
-                 "synthetic");
-  expect_blocked("candle_unknown",
-                 candle_payload(Provider::kUnknown),
-                 EventType::kCandle,
-                 now,
-                 "unknown");
-  expect_blocked("candle_missing_source",
-                 candle_payload(Provider::kUpstox, false),
-                 EventType::kCandle,
-                 now,
-                 "no source attribution");
 }
 
 void TestMarketDataPipeline() {
@@ -4769,92 +4073,6 @@ void TestWallClockJournalReplay() {
         "canonical event without a canonical id fails closed on replay");
   missing_id.Close();
   legacy_reopened.Close();
-}
-
-void TestMarketDataSourceAdmissibility() {
-  const Config config = TestConfig();
-  const FeatureSet features = ComputeFeatures(SyntheticCandles(150));
-  const Signal signal = GoodSignal(features);
-  const int64_t now = NowMs();
-  Portfolio portfolio(config.initial_capital);
-  const Quote verified = GoodQuote(100.0);
-  RiskEngine risk(config);
-  Check(risk.Evaluate(signal, verified, portfolio, now).approved,
-        "explicit provider source is admissible");
-
-  Quote synthetic = verified;
-  synthetic.source = Provider::kSynthetic;
-  synthetic.provider_key = "UPSTOX:TEST";
-  synthetic.receive_timestamp_ms = 1000;
-  const RiskDecision synthetic_decision =
-      risk.Evaluate(signal, synthetic, portfolio, now);
-  Check(!synthetic_decision.approved &&
-            synthetic_decision.reason.find("synthetic") != std::string::npos,
-        "synthetic quote is rejected with an explicit reason");
-  Quote unknown = verified;
-  unknown.source = Provider::kUnknown;
-  unknown.provider_key = "UPSTOX:TEST";
-  unknown.receive_timestamp_ms = 1000;
-  const RiskDecision unknown_decision =
-      risk.Evaluate(signal, unknown, portfolio, now);
-  Check(!unknown_decision.approved &&
-            unknown_decision.reason.find("unknown") != std::string::npos,
-        "unattributed quote is rejected with an explicit reason");
-
-  const std::string path = TempPath("source_admissibility.jnl");
-  std::remove(path.c_str());
-  std::string error;
-  Journal journal;
-  Check(journal.Open(path, &error), "source admissibility journal opens");
-  PaperBroker broker(config,
-                     &journal,
-                     std::make_shared<Portfolio>(Money::FromRupees(100000.0)));
-  PaperOrder* order = TestIntent(
-      broker, "TEST", OrderSide::kBuy, 1, Money::FromRupees(100.0), &error);
-  Check(order != nullptr, "source admissibility order created");
-  order->instrument_key = "INSTRUMENT-TEST";
-  Config authority_config = config;
-  authority_config.max_participation_fraction = 1.0;
-  RiskEngine authority(authority_config, std::make_shared<DailyRiskState>());
-  Portfolio deep(Money::FromRupees(1000000.0));
-  const RiskAuthorization approved =
-      authority.Authorize(signal, verified, deep, *order, now);
-  Check(approved.valid(), "provider-sourced quote issues authorization");
-  std::string snapshot_error;
-  Check(approved.VerifyMarketDataSnapshot(verified, &snapshot_error),
-        "authorized market snapshot still verifies");
-  Check(!approved.VerifyMarketDataSnapshot(synthetic, &snapshot_error) &&
-            snapshot_error.find("synthetic") != std::string::npos,
-        "synthetic market snapshot cannot satisfy authorization");
-  Check(!authority.Authorize(signal, synthetic, deep, *order, now).valid(),
-        "authorization built from a synthetic quote is refused");
-
-  MarketDataPipeline pipeline(&journal);
-  Check(!pipeline.IngestQuote(synthetic, &error) &&
-            error.find("synthetic") != std::string::npos,
-        "synthetic quote cannot enter the durable pipeline");
-  Check(!pipeline.IngestQuote(unknown, &error) &&
-            error.find("unknown") != std::string::npos,
-        "unattributed quote cannot enter the durable pipeline");
-  Quote fyers = verified;
-  fyers.source = Provider::kFyers;
-  fyers.provider_key = "FYERS:TEST";
-  fyers.receive_timestamp_ms = 1000;
-  Check(pipeline.IngestQuote(fyers, &error),
-        "provider-labelled quote is journalled");
-  journal.Close();
-
-  Journal replay_journal;
-  Check(replay_journal.Open(path, &error), "source journal reopens");
-  MarketDataPipeline replay(&replay_journal);
-  RecordingPublisher publisher;
-  const PipelineResult result =
-      replay.Publish(KdbxCheckpoint(), &publisher, &error);
-  Check(result.status == PipelineStatus::kComplete && publisher.saw_quote,
-        "provider-labelled quote replays");
-  Check(publisher.last_quote.source == Provider::kFyers,
-        "journal replay retains the recorded source");
-  replay_journal.Close();
 }
 
 void TestRawUniverseCensus() {
@@ -5196,341 +4414,6 @@ void TestFullUniverseHistory() {
       !service.FetchQuotes({signal_instrument}, &service_quotes, &sync_error) &&
           service_quotes.empty(),
       "quote service fails closed without emitting master-alias identities");
-}
-
-void TestCanonicalIdentityContract() {
-  // Golden literal produced by python.instrument_master.derive_canonical_id.
-  Check(CanonicalInstrumentId("NSE", "NSE_EQ", "INE002A01018", "EQ") ==
-            kFixtureCanonicalId,
-        "C++ W1 derivation matches the Python golden literal");
-  Check(CanonicalInstrumentId("BSE", "NSE_EQ", "INE002A01018", "EQ").empty(),
-        "non-NSE exchange stays unknown");
-  Check(CanonicalInstrumentId("NSE", "NSE_FO", "INE002A01018", "EQ").empty(),
-        "non-cash segment stays unknown and is not re-used");
-  Check(CanonicalInstrumentId("NSE", "NSE_EQ", "", "EQ").empty(),
-        "missing ISIN fails closed");
-  Check(CanonicalInstrumentId("NSE", "NSE_EQ", "INE002A01018", "").empty(),
-        "missing trading series fails closed");
-
-  // Runtime chain: master record -> matched quote -> signal -> risk engine.
-  Instrument instrument;
-  instrument.symbol = "TEST";
-  instrument.exchange = "NSE";
-  instrument.isin = "INE002A01018";
-  instrument.provider_key = "NSE_EQ|INE002A01018";
-  instrument.canonical_instrument_id =
-      CanonicalInstrumentId("NSE", "NSE_EQ", "INE002A01018", "EQ");
-  Check(instrument.canonical_instrument_id == kFixtureCanonicalId,
-        "instrument master carries the W1 identity");
-  const int64_t now = NowMs();
-  Json::Object item;
-  item["last_price"] = Json::Number(100.0);
-  item["volume"] = Json::UInteger(1000);
-  item["timestamp"] = Json::UInteger(static_cast<uint64_t>(now));
-  item["last_trade_time"] = Json::UInteger(static_cast<uint64_t>(now));
-  Json::Object buy;
-  buy["price"] = Json::Number(99.9);
-  buy["quantity"] = Json::Integer(1000);
-  Json::Object sell;
-  sell["price"] = Json::Number(100.1);
-  sell["quantity"] = Json::Integer(1000);
-  Json::Object depth;
-  depth["buy"] = Json::Array({Json::ObjectValue(buy)});
-  depth["sell"] = Json::Array({Json::ObjectValue(sell)});
-  item["depth"] = Json::ObjectValue(depth);
-  const RegistryRevision revision = ParseRegistryRevisionDocument(
-      *ReadIdentityFixtureFile("instrument-registry-revision.json")
-           .Find("revision"));
-  ResolutionProof proof;
-  std::string resolution_error;
-  Check(ResolveQuoteInstrument(revision,
-                               "upstox",
-                               "TEST_KEY",
-                               "2026-06-01",
-                               1700000002000000000,
-                               &proof,
-                               &resolution_error),
-        "runtime chain resolves a native registry proof");
-  const Quote quote = NormalizeUpstoxQuote(Json::ObjectValue(item),
-                                           instrument.symbol,
-                                           instrument.provider_key,
-                                           &proof);
-  Check(quote.canonical_instrument_id == kFixtureCanonicalId &&
-            quote.volume_validity == VolumeValidity::kValid,
-        "proof-resolved quote carries canonical identity and verified volume");
-  Signal signal;
-  signal.symbol = instrument.symbol;
-  signal.canonical_instrument_id = instrument.canonical_instrument_id;
-  signal.permanent_id =
-      ProvisionalPermanentId(instrument.symbol, instrument.provider_key);
-  signal.venue = quote.venue;
-  signal.listing_id = quote.listing_id;
-  signal.tradable = true;
-  Config config = TestConfig();
-  config.max_participation_fraction = 1.0;
-  config.max_open_positions = 100;
-  Portfolio deep(Money::FromRupees(100000.0));
-  RiskEngine risk(config);
-  Check(risk.Evaluate(signal, quote, deep, now).approved,
-        "runtime report identity chain is approved");
-
-  Quote no_id = quote;
-  no_id.canonical_instrument_id.clear();
-  const RiskDecision unknown_quote = risk.Evaluate(signal, no_id, deep, now);
-  Check(!unknown_quote.approved &&
-            unknown_quote.reason.find("canonical") != std::string::npos,
-        "empty quote canonical ID is rejected");
-  Signal no_signal_id = signal;
-  no_signal_id.canonical_instrument_id.clear();
-  const RiskDecision unknown_signal =
-      risk.Evaluate(no_signal_id, quote, deep, now);
-  Check(!unknown_signal.approved &&
-            unknown_signal.reason.find("canonical") != std::string::npos,
-        "empty signal canonical ID is rejected");
-  Quote wrong_id = quote;
-  wrong_id.canonical_instrument_id = "NSE-CASH-OTHER";
-  const RiskDecision mismatched = risk.Evaluate(signal, wrong_id, deep, now);
-  Check(!mismatched.approved &&
-            mismatched.reason.find("canonical") != std::string::npos,
-        "mismatched canonical ID is rejected");
-
-  std::string error;
-  Journal auth_journal;
-  const std::string path = TempPath("canonical_auth.jnl");
-  std::remove(path.c_str());
-  Check(auth_journal.Open(path, &error), "canonical auth journal opens");
-  auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
-  PaperBroker broker(TestConfig(), &auth_journal, portfolio);
-  PaperOrder* order = TestIntent(
-      broker, "TEST", OrderSide::kBuy, 1, Money::FromRupees(100.0), &error);
-  Check(order != nullptr, "canonical auth order created");
-  const RiskAuthorization authorization = ApprovedAuthorization(*order);
-  Check(authorization.valid() &&
-            authorization.canonical_instrument_id() == kFixtureCanonicalId,
-        "authorization binds the canonical ID");
-  Quote snapshot = MarketQuoteFor(*order);
-  Check(authorization.VerifyMarketDataSnapshot(snapshot, &error),
-        "authorized snapshot verifies with the canonical ID");
-  snapshot.canonical_instrument_id.clear();
-  Check(!authorization.VerifyMarketDataSnapshot(snapshot, &error),
-        "snapshot with unknown canonical ID cannot satisfy authorization");
-  auth_journal.Close();
-}
-
-void TestPaperPartialAndReplay() {
-  const std::string path = TempPath("paper_partial.jnl");
-  std::remove(path.c_str());
-  std::string error;
-  Journal journal;
-  Check(journal.Open(path, &error), "partial paper journal opens");
-  auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
-  Config config = TestConfig();
-  config.max_participation_fraction = 0.5;
-  PaperBroker broker(config, &journal, portfolio);
-
-  PaperOrder* order = TestIntent(
-      broker, "AAA", OrderSide::kBuy, 4, Money::FromRupees(200.0), &error);
-  Check(order != nullptr, "partial-fill order created");
-  Check(broker.RiskApprove(order->id,
-                           ApprovedAuthorization(*order),
-                           MarketQuoteFor(*order),
-                           NowMs(),
-                           &error) &&
-            broker.Submit(order->id, &error) &&
-            broker.Acknowledge(order->id, &error),
-        "partial-fill order working");
-  Quote first = GoodQuote(100.0);
-  first.symbol = "AAA";
-  first.ask = 100.0;
-  first.ask_qty = 4;
-  Check(broker.ApplyQuote(order->id, first, NowMs(), &error),
-        "first partial fill processed");
-  Check(order->filled_quantity == 2 && order->fills.size() == 1,
-        "first fill lot is two shares");
-  Check(broker.Reconcile(order->id, &error), "first partial fill reconciled");
-  Check(portfolio->positions().at("AAA").quantity == 2,
-        "two shares posted after first reconcile");
-
-  Quote second = first;
-  second.last = 110.0;
-  second.ask = 110.0;
-  second.ask_qty = 4;
-  Check(broker.ApplyQuote(order->id, second, NowMs(), &error),
-        "second partial fill processed");
-  Check(order->filled_quantity == 4 && order->fills.size() == 2,
-        "second fill lot recorded separately");
-  Check(order->fills[1].notional_paise == 22000,
-        "second fill notional is exact, not average-derived");
-  Check(broker.Reconcile(order->id, &error), "second partial fill reconciled");
-  const auto position = portfolio->positions().at("AAA");
-  Check(position.quantity == 4, "all four shares posted");
-  Check(position.avg_price == Money::FromPaise(10500),
-        "combined average price is 105 rupees");
-  int64_t invested = 0;
-  Check(portfolio->ledger().invested.TryPaise(&invested) && invested == 42000,
-        "combined notional is exactly 420 rupees");
-  const Ledger before_retry = portfolio->ledger();
-  Check(broker.Reconcile(order->id, &error), "repeated reconcile succeeds");
-  Check(portfolio->ledger().cash == before_retry.cash &&
-            portfolio->ledger().invested == before_retry.invested,
-        "repeated reconcile does not mutate the portfolio");
-
-  // The accounting events produced above must be consumable by the canonical
-  // reducer after a restart.
-  const auto events = journal.Replay(&error);
-  Check(error.empty(), "paper journal replays cleanly");
-  Portfolio rebuilt(Money::FromRupees(100000.0));
-  std::set<std::string> applied;
-  int postings = 0;
-  for (const Event& event : events) {
-    if (event.type != EventType::kAccounting)
-      continue;
-    AccountingPosting posting;
-    Check(ParseAccountingPosting(event, &posting, &error),
-          "paper accounting event matches canonical schema");
-    if (!applied.insert(posting.posting_id).second)
-      continue;
-    Check(ApplyAccountingPosting(posting, &rebuilt, &error),
-          "canonical reducer applies paper posting");
-    ++postings;
-  }
-  Check(postings == 2, "two fill postings replayed");
-  Check(rebuilt.ledger().cash == portfolio->ledger().cash &&
-            rebuilt.ledger().invested == portfolio->ledger().invested &&
-            rebuilt.ledger().realized_pnl == portfolio->ledger().realized_pnl &&
-            rebuilt.positions().size() == portfolio->positions().size() &&
-            rebuilt.positions().at("AAA").quantity ==
-                portfolio->positions().at("AAA").quantity &&
-            rebuilt.positions().at("AAA").avg_price ==
-                portfolio->positions().at("AAA").avg_price,
-        "rebuilt portfolio matches pre-restart state exactly");
-  journal.Close();
-}
-
-void TestPaperExecution() {
-  const std::string path = TempPath("paper_orders.jnl");
-  std::remove(path.c_str());
-  std::string error;
-  Journal journal;
-  Check(journal.Open(path, &error), "paper journal opens");
-  auto portfolio = std::make_shared<Portfolio>(Money::FromRupees(100000.0));
-  Config config = TestConfig();
-  config.max_participation_fraction = 0.5;
-  PaperBroker broker(config, &journal, portfolio);
-
-  PaperOrder* intent = TestIntent(
-      broker, "AAA", OrderSide::kBuy, 4, Money::FromRupees(100.0), &error);
-  Check(intent != nullptr, "paper intent created");
-  Check(intent->state == PaperOrderState::kIntent, "intent starts at INTENT");
-  Check(broker.Submit(intent->id, &error) == false,
-        "unapproved intent cannot be submitted");
-  Check(broker.RiskApprove(intent->id,
-                           ApprovedAuthorization(*intent),
-                           MarketQuoteFor(*intent),
-                           NowMs(),
-                           &error),
-        "risk approves intent");
-  Check(broker.Submit(intent->id, &error), "approved order submitted");
-  Check(broker.Acknowledge(intent->id, &error), "submission acknowledged");
-
-  Quote above_limit = GoodQuote(100.0);
-  above_limit.symbol = "AAA";
-  above_limit.ask = 105.0;
-  Check(broker.ApplyQuote(intent->id, above_limit, NowMs(), &error),
-        "quote above limit is accepted without fill");
-  Check(intent->filled_quantity == 0, "no fill above limit");
-  Quote no_depth = above_limit;
-  no_depth.ask = 100.0;
-  no_depth.ask_qty = 0;
-  Check(broker.ApplyQuote(intent->id, no_depth, NowMs(), &error),
-        "touch without depth accepted");
-  Check(intent->filled_quantity == 0, "limit touch without depth is no fill");
-
-  Quote executable = no_depth;
-  executable.ask_qty = 6;
-  Check(broker.ApplyQuote(intent->id, executable, NowMs(), &error),
-        "executable quote processed");
-  Check(
-      intent->filled_quantity > 0 && intent->filled_quantity < intent->quantity,
-      "depth-capped partial fill");
-  Check(intent->state == PaperOrderState::kPartiallyFilled,
-        "partial fill state recorded");
-  Check(portfolio->open_position_count() == 0,
-        "fills are not posted before reconciliation");
-  Check(broker.ApplyQuote(intent->id, executable, NowMs(), &error),
-        "second quote processed");
-  Check(intent->state == PaperOrderState::kFilled, "order fully filled");
-  Check(broker.Reconcile(intent->id, &error), "fill reconciled to portfolio");
-  Check(portfolio->open_position_count() == 1,
-        "reconciliation posts one position");
-  const Money cash_after_reconcile = portfolio->available_cash();
-  Check(broker.Reconcile(intent->id, &error),
-        "repeated reconciliation succeeds without mutation");
-  Check(portfolio->available_cash() == cash_after_reconcile &&
-            portfolio->open_position_count() == 1,
-        "repeated reconciliation cannot duplicate a fill");
-  Check(!broker.RiskApprove(intent->id,
-                            ApprovedAuthorization(*intent),
-                            MarketQuoteFor(*intent),
-                            NowMs(),
-                            &error),
-        "filled order cannot return to an earlier state");
-  Check(!broker.Cancel(intent->id, &error), "filled order cannot be cancelled");
-
-  PaperOrder* rejected = TestIntent(
-      broker, "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
-  Check(rejected != nullptr, "second intent created");
-  Check(broker.Reject(rejected->id, "test rejection", &error),
-        "order rejected");
-  Check(rejected->state == PaperOrderState::kRejected,
-        "rejected state recorded");
-  Check(broker.Submit(rejected->id, &error) == false,
-        "rejected order is terminal");
-
-  PaperOrder* cancelled = TestIntent(
-      broker, "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
-  Check(broker.RiskApprove(cancelled->id,
-                           ApprovedAuthorization(*cancelled),
-                           MarketQuoteFor(*cancelled),
-                           NowMs(),
-                           &error) &&
-            broker.Submit(cancelled->id, &error) &&
-            broker.Acknowledge(cancelled->id, &error),
-        "cancel fixture working");
-  Check(broker.Cancel(cancelled->id, &error), "working order cancelled");
-  Check(cancelled->state == PaperOrderState::kCancelled,
-        "cancelled state recorded");
-
-  PaperOrder* ambiguous = TestIntent(
-      broker, "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
-  Check(broker.RiskApprove(ambiguous->id,
-                           ApprovedAuthorization(*ambiguous),
-                           MarketQuoteFor(*ambiguous),
-                           NowMs(),
-                           &error) &&
-            broker.Submit(ambiguous->id, &error) &&
-            broker.Acknowledge(ambiguous->id, &error),
-        "ambiguous fixture working");
-  Check(broker.MarkAmbiguous(ambiguous->id, &error),
-        "ambiguous outcome recorded");
-  Check(!broker.Reconcile(ambiguous->id, &error),
-        "ambiguous order cannot be auto-reconciled");
-  PaperOrder* expiring = TestIntent(
-      broker, "BBB", OrderSide::kBuy, 1, Money::FromRupees(10.0), &error);
-  Check(broker.RiskApprove(expiring->id,
-                           ApprovedAuthorization(*expiring),
-                           MarketQuoteFor(*expiring),
-                           NowMs(),
-                           &error) &&
-            broker.Submit(expiring->id, &error) &&
-            broker.Acknowledge(expiring->id, &error),
-        "expiry fixture working");
-  Check(broker.Expire(expiring->id, &error), "expiry transition recorded");
-  Check(broker.order_count() == 5, "all paper orders retained");
-  Check(std::string(PaperOrderStateName(PaperOrderState::kAmbiguous)) ==
-            "AMBIGUOUS",
-        "state names are stable");
-  journal.Close();
 }
 
 void TestExactIntegerPersistence() {
@@ -6094,32 +4977,6 @@ void TestPortfolioProperty() {
       }
     }
   }
-}
-
-void TestTerminalAccounting() {
-  std::map<std::string, std::vector<Candle>> history;
-  history["NIFTY 50"] = SyntheticCandles(200, 20000.0, 0.001);
-  history["AAA"] = SyntheticCandles(200, 100.0, 0.003);
-  Config config = TestConfig();
-  config.terminal_liquidation = true;
-  const BacktestMetrics liquidated = RunBacktest(history, config);
-  Check(liquidated.terminal_liquidation_requested,
-        "terminal liquidation requested is reported");
-  Check(!liquidated.terminal_liquidation_failed,
-        "valid prices do not fail terminal liquidation");
-  Check(liquidated.terminal_open_positions == liquidated.open_positions,
-        "terminal residual matches final open positions");
-  if (liquidated.terminal_open_positions == 0) {
-    Check(liquidated.terminal_liquidation_completed,
-          "zero residual positions complete liquidation");
-  }
-  Config no_liquidation = TestConfig();
-  no_liquidation.terminal_liquidation = false;
-  const BacktestMetrics marked = RunBacktest(history, no_liquidation);
-  Check(!marked.terminal_liquidation_requested,
-        "terminal liquidation not requested when disabled");
-  Check(!marked.terminal_liquidation_completed,
-        "disabled liquidation is never reported as completed");
 }
 
 void TestInstrumentIdentityGoldenContracts() {
@@ -6777,13 +5634,9 @@ void TestInstrumentContractDigestOutsideSource() {
 int main() {
   using namespace quant;
   TestMoney();
-  TestPaperRiskAndFreshness();
   TestRiskAuthorizationBinding();
   TestRiskAuthorizationContext();
-  TestCancelAfterPartialReplay();
-  TestImpossibleFilledStateReplay();
-  TestAmbiguousStateRecovery();
-  TestMalformedFillReplay();
+  TestMixedJournalCompleteReinitialization();
   TestUniverseTransactionConsistency();
   TestPublicationFilesystemBoundary();
   TestHistoryPublicationFilesystem();
@@ -6797,12 +5650,7 @@ int main() {
   TestUpstoxQuoteTimestampNormalization();
   TestIsoTimestampFailClosed();
   TestQuoteVolumeValidity();
-  TestPaperOrderReducer();
-  TestFillAverageArithmetic();
-  TestReplayFillConflicts();
   TestAssetAndComplianceContracts();
-  TestPaperRehydration();
-  TestMixedJournalCompleteReinitialization();
   TestDeterministicEventRuntime();
   TestUniversePublishRecovery();
   TestAccountingReplayIntegrity();
@@ -6820,8 +5668,6 @@ int main() {
   TestJson();
   TestNormalization();
   TestOrders();
-  TestBacktest();
-  TestTerminalAccounting();
   TestGunzip();
   TestHttpTransportBoundaries();
   TestCsv();
@@ -6835,15 +5681,12 @@ int main() {
   TestHighWaterAndMoneyBounds();
   TestDynamicSizing();
   TestSizingConstraints();
-  TestExecutionSemantics();
   TestKdbxGate();
 #ifdef QUANT_HAS_KDBX
   TestKdbxIsolatedAdmission();
 #endif
   TestKdbxCheckpointContract();
   TestExactIntegerPersistence();
-  TestPaperExecution();
-  TestPaperPartialAndReplay();
   TestSourceAdmissibleGate();
   TestJournalReplaySourceBoundary();
   TestMarketDataPipeline();

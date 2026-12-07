@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """QUANT quantitative research (Python).
 
-Research only. Authoritative accounting, costs, risk and order decisions live in
-the C++ core. This module computes signal statistics and multiple-testing
-diagnostics, then invokes `quant research` for authoritative simulated P&L.
+Research only. Accounting, costs, risk and order decisions live in the C++
+trading runtime. This module computes signal statistics and multiple-testing
+diagnostics without manufacturing orders, fills or executable P&L.
 
-Labels: VERIFIED = observed, ESTIMATED = modelled, SIMULATED = no real orders,
-INCONCLUSIVE = insufficient evidence, NOT IMPLEMENTED = absent.
+Labels: VERIFIED = observed, ESTIMATED = modelled, INCONCLUSIVE = insufficient
+evidence, NOT IMPLEMENTED = absent.
 
 An optional offline W1 resolver annotates dataset/feature records; no live
 qualification is claimed and C++/q/journal integration is FUTURE WORK.
@@ -39,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from numbers import Real
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -1004,18 +1005,229 @@ def nested_walk_forward(
     }
 
 
-def selection_test_status(trial_matrix: list[list[float]] | None) -> dict:
-    """White Reality Check / Hansen SPA status for a complete trial universe."""
-    if not trial_matrix or len(trial_matrix) < 8 or len(trial_matrix[0]) < 8:
-        return {
-            "status": "UNAVAILABLE",
-            "reason": "complete trial performance matrix not registered",
-        }
+def _stationary_bootstrap_indices(
+    observations: int, block_length: int, rng: random.Random
+) -> list[int]:
+    """Draw Politis-Romano stationary-bootstrap indices in time order.
+
+    A new uniformly located block starts with probability ``1/block_length``;
+    otherwise the next chronological observation is used, wrapping at the end.
+    The same index path must be applied to every trial to retain both serial
+    and cross-sectional dependence. Unit blocks are the iid special case.
+    """
+    if block_length == 1:
+        return [rng.randrange(observations) for _ in range(observations)]
+    index = rng.randrange(observations)
+    indices: list[int] = []
+    for position in range(observations):
+        if position > 0 and rng.random() < 1.0 / block_length:
+            index = rng.randrange(observations)
+        indices.append(index)
+        index = (index + 1) % observations
+    return indices
+
+
+def _selection_test_failure(status: str, reason: str) -> dict:
+    """Keep unavailable and invalid results distinguishable from p-values."""
     return {
-        "status": "UNAVAILABLE",
-        "reason": (
-            "dependence-aware White Reality Check and Hansen SPA "
-            "implementation pending; bounded diagnostics only"
+        "status": status,
+        "reason": reason,
+        "white_rc_pvalue": None,
+        "hansen_spa_pvalue": None,
+    }
+
+
+def selection_test_status(
+    trial_matrix: list[list[float]] | None,
+    *,
+    draws: int = BOOTSTRAP_DRAWS,
+    block_length: int = 5,
+    seed: int = SEED,
+) -> dict:
+    """Calculate White RC and consistent Hansen SPA p-values.
+
+    Rows are trials and columns are chronologically ordered performance
+    observations; larger performance is better. In the absence of a separately
+    registered benchmark, the benchmark is the cross-sectional mean at each
+    time. Relative loss is benchmark performance minus trial performance, so
+    its negative (trial minus benchmark) is the advantage used below.
+
+    White's Reality Check max-statistic uses advantages centered at every
+    trial's full-sample mean. Hansen's consistent SPA (SPA-C) studentizes with
+    Bartlett-HAC standard errors (``block_length - 1`` lags), recomputed in each
+    bootstrap sample, and recenters only trials satisfying Hansen's
+    ``-sqrt(2 * log(log(n)))`` standard-error relevance bound. A degenerate
+    bootstrap variance falls back to the corresponding full-sample scale. For
+    a degenerate full sample, a local floating-point scale preserves the
+    zero-variance limit instead of discarding the trial or inventing variance.
+
+    Dependence is handled by a circular stationary bootstrap (Politis and
+    Romano, 1994) with the requested expected block length. Each draw resamples
+    whole time vectors synchronously across trials. The local deterministic
+    random generator never mutates global random state. P-values are the
+    fraction of bootstrap max-statistics greater than or equal to the observed
+    statistic. Including ties is conservative for discrete and degenerate
+    bootstrap distributions; in particular, identical trials yield p-value 1.
+
+    These are numerical multiple-testing diagnostics for the supplied matrix,
+    not evidence of production readiness or strategy promotion. See White
+    (2000), Hansen (2005), and Politis and Romano (1994) for the methods.
+    """
+    if trial_matrix is None:
+        return _selection_test_failure(
+            "UNAVAILABLE", "complete trial performance matrix not registered"
+        )
+    if not isinstance(trial_matrix, (list, tuple)):
+        return _selection_test_failure(
+            "INVALID_INPUT", "trial matrix must be a rectangular numeric matrix"
+        )
+    if not trial_matrix:
+        return _selection_test_failure(
+            "UNAVAILABLE", "complete trial performance matrix not registered"
+        )
+    if not all(isinstance(row, (list, tuple)) for row in trial_matrix):
+        return _selection_test_failure(
+            "INVALID_INPUT", "every trial must be a numeric observation sequence"
+        )
+
+    observations = len(trial_matrix[0])
+    if any(len(row) != observations for row in trial_matrix):
+        return _selection_test_failure(
+            "INVALID_INPUT", "trial matrix must be rectangular"
+        )
+    matrix: list[list[float]] = []
+    for trial_index, row in enumerate(trial_matrix):
+        converted: list[float] = []
+        for time_index, value in enumerate(row):
+            if isinstance(value, bool) or not isinstance(value, Real):
+                return _selection_test_failure(
+                    "INVALID_INPUT",
+                    "trial matrix values must be real numbers; "
+                    f"invalid value at trial {trial_index}, time {time_index}",
+                )
+            try:
+                numeric = float(value)
+            except (OverflowError, TypeError, ValueError):
+                return _selection_test_failure(
+                    "INVALID_INPUT",
+                    "trial matrix values must be finite real numbers; "
+                    f"invalid value at trial {trial_index}, time {time_index}",
+                )
+            if not math.isfinite(numeric):
+                return _selection_test_failure(
+                    "INVALID_INPUT",
+                    "trial matrix values must be finite; "
+                    f"invalid value at trial {trial_index}, time {time_index}",
+                )
+            converted.append(numeric)
+        matrix.append(converted)
+
+    trials = len(matrix)
+    if trials < 8 or observations < 8:
+        return _selection_test_failure(
+            "UNAVAILABLE",
+            "complete trial performance matrix requires at least 8 trials "
+            "and 8 chronological observations",
+        )
+    if type(draws) is not int or draws < 1:
+        return _selection_test_failure(
+            "INVALID_INPUT", "draws must be a positive integer"
+        )
+    if type(block_length) is not int or not 1 <= block_length <= observations:
+        return _selection_test_failure(
+            "INVALID_INPUT",
+            "block_length must be an integer between 1 and the observation count",
+        )
+    if type(seed) is not int or seed < 0:
+        return _selection_test_failure(
+            "INVALID_INPUT", "seed must be a non-negative integer"
+        )
+
+    benchmark = [
+        statistics.fmean(matrix[trial][time] for trial in range(trials))
+        for time in range(observations)
+    ]
+    advantages = [
+        [value - benchmark[time] for time, value in enumerate(row)]
+        for row in matrix
+    ]
+    means = [statistics.fmean(series) for series in advantages]
+    lags = block_length - 1
+    raw_scales = [hac_standard_error(series, lags=lags) for series in advantages]
+    scales: list[float] = []
+    for series, scale in zip(advantages, raw_scales, strict=True):
+        magnitude = max(abs(value) for value in series)
+        # A positive constant differential has a well-defined zero-variance
+        # limit. math.ulp supplies a scale-local denominator; an all-zero
+        # series instead has the exactly neutral statistic 0 / 1.
+        floor = math.ulp(magnitude) if magnitude > 0.0 else 1.0
+        scales.append(scale if scale > 0.0 else floor)
+
+    white_observed = max(means)
+    spa_observed = max(
+        mean / scale for mean, scale in zip(means, scales, strict=True)
+    )
+    relevance_bound = math.sqrt(2.0 * math.log(math.log(observations)))
+    spa_relevant = [
+        mean >= -scale * relevance_bound
+        for mean, scale in zip(means, scales, strict=True)
+    ]
+    spa_centers = [
+        mean if relevant else 0.0
+        for mean, relevant in zip(means, spa_relevant, strict=True)
+    ]
+
+    rng = random.Random(seed)
+    white_exceedances = 0
+    spa_exceedances = 0
+    for _ in range(draws):
+        indices = _stationary_bootstrap_indices(observations, block_length, rng)
+        sampled = [
+            [series[index] for index in indices] for series in advantages
+        ]
+        sampled_means = [statistics.fmean(series) for series in sampled]
+        white_max = max(
+            sampled_mean - mean
+            for sampled_mean, mean in zip(sampled_means, means, strict=True)
+        )
+        if white_max >= white_observed:
+            white_exceedances += 1
+
+        spa_values: list[float] = []
+        for trial, series in enumerate(sampled):
+            bootstrap_scale = hac_standard_error(series, lags=lags)
+            if bootstrap_scale <= 0.0:
+                bootstrap_scale = scales[trial]
+            spa_values.append(
+                (sampled_means[trial] - spa_centers[trial]) / bootstrap_scale
+            )
+        if max(spa_values) >= spa_observed:
+            spa_exceedances += 1
+
+    return {
+        "status": "CALCULATED",
+        "white_rc_pvalue": white_exceedances / draws,
+        "hansen_spa_pvalue": spa_exceedances / draws,
+        "white_rc_statistic": white_observed,
+        "hansen_spa_statistic": spa_observed,
+        "white_rc_exceedances": white_exceedances,
+        "hansen_spa_exceedances": spa_exceedances,
+        "method": "White RC and consistent Hansen SPA (SPA-C)",
+        "bootstrap_method": "circular stationary (Politis-Romano)",
+        "draws": draws,
+        "block_length": block_length,
+        "expected_block_length": block_length,
+        "hac_lags": lags,
+        "seed": seed,
+        "trials": trials,
+        "observations": observations,
+        "benchmark": "cross-sectional mean performance per time",
+        "studentization": (
+            "Bartlett-HAC; recomputed per draw with full-sample fallback"
+        ),
+        "zero_variance_trials": sum(scale <= 0.0 for scale in raw_scales),
+        "pvalue_convention": (
+            "bootstrap max-statistic greater than or equal to observed"
         ),
     }
 
@@ -1122,32 +1334,6 @@ def kdbx_research_summary(root: Path) -> dict:
     return summary
 
 
-def cpp_authoritative_backtest(root: Path) -> dict:
-    """Invoke the C++ core for accounting and simulated P&L."""
-    binary = root / "build" / "quant"
-    if not binary.exists():
-        return {"status": "NOT IMPLEMENTED", "detail": "build/quant not found"}
-    try:
-        completed = subprocess.run(
-            [str(binary), "research"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-        )
-        return {
-            "status": (
-                "SIMULATED" if completed.returncode == 0 else "INCONCLUSIVE"
-            ),
-            "returncode": completed.returncode,
-            "stdout": completed.stdout[-4000:],
-            "stderr": completed.stderr[-2000:],
-        }
-    except (OSError, subprocess.SubprocessError) as error:
-        return {"status": "INCONCLUSIVE", "detail": str(error)}
-
-
 def synthetic_history() -> dict[str, list[dict[str, float]]]:
     """Deterministic SIMULATED dataset for self-tests only."""
     rng = random.Random(SEED)
@@ -1242,7 +1428,6 @@ def analyze(
             },
             "walk_forward": {},
             "baselines": {},
-            "authoritative_cpp_backtest": {},
             "experiment_registration": registration_summary(sink, registered),
             "rejections": [
                 f"{dataset.status} research dataset rejected before analysis"
@@ -1265,7 +1450,6 @@ def analyze(
     report: dict = {
         "labels": {
             "statistics": "ESTIMATED",
-            "authoritative_pnl": "SIMULATED",
             "live_trading": "NOT IMPLEMENTED (locked)",
         },
         "input_series": len(usable),
@@ -1322,7 +1506,6 @@ def analyze(
                 "costs and execution effects are excluded"
             ),
         },
-        "authoritative_cpp_backtest": cpp_authoritative_backtest(root),
         "experiment_registration": registration_summary(sink, registered),
         "rejections": [],
     }
@@ -1514,16 +1697,6 @@ def render_markdown(report: dict) -> str:
         )
     lines += [
         "",
-        "## Authoritative simulated P&L (SIMULATED)",
-        "",
-        "The C++ core owns costs, accounting and risk. Its output is "
-        "authoritative for simulated P&L; Python statistics above are research "
-        "diagnostics only.",
-        "",
-        "```text",
-        report["authoritative_cpp_backtest"].get("stdout", "")[:2500],
-        "```",
-        "",
         "## Rejections and limitations",
         "",
     ]
@@ -1531,13 +1704,13 @@ def render_markdown(report: dict) -> str:
         lines.append(f"- {rejection}")
     lines += [
         "- NOT IMPLEMENTED in this build: LightGBM meta-labeling, Kalman fair "
-        "value, HMM, GARCH/EGARCH, Johansen cointegration, full order-book "
-        "microstructure, White Reality Check and Hansen SPA. CSCV is a "
-        "bounded diagnostic over four IC signal families, not a full "
+        "value, HMM, GARCH/EGARCH, Johansen cointegration and full order-book "
+        "microstructure. White RC/Hansen SPA require a registered rectangular "
+        "trial-by-time matrix and remain numerical diagnostics, not promotion "
+        "evidence. CSCV is bounded over four IC signal families, not a full "
         "parameter-search logit distribution.",
-        "- SIMULATED fills use next-session open with 10 bps slippage; no "
-        "order-book history is available, and survivorship bias is not "
-        "corrected.",
+        "- No orders, fills, execution simulation or executable P&L are produced "
+        "by this research report.",
         "",
     ]
     return "\n".join(lines)

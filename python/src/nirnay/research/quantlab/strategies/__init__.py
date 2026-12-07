@@ -11,8 +11,9 @@ from collections.abc import Sequence
 from decimal import Decimal
 
 from ..alpha_search import _ema
-from ..backtest import OrderIntent, StrategyContext
 from ..market import MarketEvent
+from ..proposal import OrderProposal as OrderIntent
+from ..proposal import ProposalContext as StrategyContext
 from .factor import assert_factor_budget, factor_weights
 from .mean_reversion import mean_reversion_signal
 from .momentum import momentum_signal
@@ -23,8 +24,8 @@ class DeterministicEmaCross:
     """Streaming long-only EMA crossover fixture.
 
     EMA state is recursive and never recomputed from a truncated rolling window.
-    A signal uses only the event just received; the simulator applies configured
-    order latency. This is a deterministic systems test, not validated alpha.
+    A proposal uses only the event just received and carries no execution or
+    financial authority. This is a deterministic research candidate, not alpha.
     """
 
     strategy_id = "fixture.ema-cross.v2"

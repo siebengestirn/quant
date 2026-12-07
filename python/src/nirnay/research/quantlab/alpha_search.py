@@ -124,7 +124,7 @@ def _net_returns(
 
     Each output item is the close-to-close return ending at bar index ``t``.
     Signals are computed causally using data through bar ``t-1``. Segment
-    boundaries reset the simulated position to flat and include entry and
+    boundaries reset the research exposure hypothesis to flat and include entry and
     liquidation turnover costs, while indicator warm-up may use earlier bars.
     ``stop_return_bar`` is exclusive and no greater than len(closes).
     """

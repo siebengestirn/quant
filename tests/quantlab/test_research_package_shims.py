@@ -1,4 +1,4 @@
-"""Tests for research package helpers and the canonical simulation digest."""
+"""Tests for research package helpers and proposal-value contracts."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from nirnay.research.quantlab.experiments.verify import signed_head_message
 from nirnay.research.quantlab.market import market_event_from_dict
 from nirnay.research.quantlab.point_in_time import PITDatasetBuilder
 from nirnay.research.quantlab.reporting import research_report_bytes
-from nirnay.research.quantlab.sim import cost_assumptions_digest
+from nirnay.research.quantlab.proposal import cost_assumptions_digest
 from nirnay.research.quantlab.strategies import DeterministicEmaCross
 from nirnay.research.quantlab.validation import (
     assert_no_holdout_leakage,
@@ -140,7 +140,7 @@ def test_validation_shim_keeps_diagnostics_and_adds_leakage_detector():
 
 
 def test_strategy_shim_keeps_deterministic_fixture():
-    from nirnay.research.quantlab.backtest import StrategyContext
+    from nirnay.research.quantlab.proposal import ProposalContext as StrategyContext
 
     strategy = DeterministicEmaCross(instrument_id="in.x")
     context = StrategyContext(0, False, Decimal("0"))

@@ -30,7 +30,7 @@ namespace quant {
 
 class Journal;
 struct Event;
-struct PaperOrder;
+struct OrderIntent;
 struct DailyRiskState;
 struct RegistryRevision;
 
@@ -218,11 +218,10 @@ bool IsCanonicalExchangeDate(std::string_view text);
 // Enumerations and configuration.
 // ---------------------------------------------------------------------------
 enum class Mode {
-  kDisabled,
-  kBacktest,
-  kPaper,
-  kReadOnlyBroker,
-  kLive,
+  kDisabled = 0,
+  kResearch = 1,
+  kReadOnlyBroker = 3,
+  kLive = 4,
 };
 
 // kUnknown is appended so serialized ordinals of the existing providers stay
@@ -237,7 +236,7 @@ enum class EventType {
   kOrder,
   kFill,
   kAccounting,
-  kPaperIntent,
+  kLegacyConditionalIntent,  // Ordinal retained for read-only legacy migration.
   kHeartbeat,
 };
 
@@ -561,23 +560,6 @@ struct Signal {
   std::string rejection_reason;
 };
 
-struct OrderRequest {
-  std::string symbol;
-  std::string provider_key;
-  OrderSide side = OrderSide::kBuy;
-  int quantity = 0;
-  double limit_price = 0.0;
-  std::string client_order_id;
-};
-
-struct OrderResult {
-  bool accepted = false;
-  bool simulated = false;
-  std::string broker_order_id;
-  std::string status;
-  std::string message;
-};
-
 struct Position {
   std::string symbol;
   int quantity = 0;
@@ -657,7 +639,7 @@ class CostAggregator {
                          const std::string& session);
 
   // Records a committed execution's DP entitlement. Estimation never mutates
-  // this state; only an actual or simulated recognised execution may do so.
+  // this state; only an externally evidenced recognised execution may do so.
   // dp_applicable reports whether this execution is the first qualifying
   // delivery sell for the scrip/session.
   bool RecognizeExecution(const std::string& symbol,
@@ -861,7 +843,7 @@ class RiskAuthorization {
   const std::string& canonical_instrument_id() const {
     return canonical_instrument_id_;
   }
-  bool Verify(const PaperOrder& order,
+  bool Verify(const OrderIntent& order,
               const Config& config,
               int64_t now_ms,
               std::string* error) const;
@@ -995,7 +977,7 @@ struct SizingResult {
   std::string reason;
 };
 
-// Single authoritative sizing calculation shared by risk, backtest and paper.
+// Single authoritative sizing calculation shared by risk and order admission.
 // Uses current verified equity, available cash, reserves, drawdown and costs.
 SizingResult SizePosition(const Config& config,
                           const Portfolio& portfolio,
@@ -1018,7 +1000,7 @@ class RiskEngine {
   RiskAuthorization Authorize(const Signal& signal,
                               const Quote& quote,
                               const Portfolio& portfolio,
-                              const PaperOrder& order,
+                              const OrderIntent& order,
                               int64_t now_ms);
   const DailyRiskState& daily_state() const {
     return *state_;
@@ -1048,52 +1030,6 @@ double VolumeBreakoutScore(const FeatureSet& features);
 double RegimeScore(const std::vector<Candle>& index_candles);
 double EnsembleScore(const FeatureSet& features, double regime);
 
-struct BacktestMetrics {
-  int trades = 0;
-  int wins = 0;
-  int open_positions = 0;
-  Money gross_pnl;
-  Money net_pnl;
-  Money realized_pnl;
-  Money unrealized_pnl;
-  Money brokerage;
-  Money statutory;
-  Money slippage;
-  Money max_drawdown;
-  bool terminal_liquidation_requested = false;
-  bool terminal_liquidation_completed = false;
-  bool terminal_liquidation_failed = false;
-  int terminal_open_positions = 0;
-  bool halted = false;
-  std::string profit_factor_status = "UNDEFINED";
-  std::string cost_to_gross_status = "NOT_MEANINGFUL";
-  std::vector<std::string> warnings;
-  std::vector<std::string> audit;
-  double sharpe = 0.0;
-  double sortino = 0.0;
-  double profit_factor = 0.0;
-  double cost_to_gross = 0.0;
-  double final_equity = 0.0;
-};
-
-// Conservative long-stop fill: if the stop was crossed, assume the adverse
-// path occurred before any favourable move. A gap-down fills at the open.
-Money ConservativeStopFill(double entry_price,
-                           const Candle& candle,
-                           double stop_fraction = 0.05);
-
-// First session strictly after the given date, in an instrument's own series.
-size_t NextSessionIndex(const std::vector<Candle>& series,
-                        const std::string& date);
-
-// Average volume from observations strictly before the given index.
-double PriorAverageVolume(const std::vector<Candle>& series,
-                          size_t index,
-                          size_t window = 20);
-
-BacktestMetrics RunBacktest(
-    const std::map<std::string, std::vector<Candle>>& history,
-    const Config& config);
 std::vector<double> BootstrapSharpeCI(const std::vector<double>& returns,
                                       uint64_t seed,
                                       size_t draws = 1000);
@@ -1253,9 +1189,9 @@ class MarketDataPipeline {
   Journal* journal_;
 };
 
-// Paper execution is a local simulation. It never contacts a broker order
-// endpoint and never requires a live trading session.
-enum class PaperOrderState {
+// External order states represent route evidence, including ambiguity. They
+// never authorize a state transition by themselves.
+enum class ExternalOrderState {
   kIntent,
   kRiskApproved,
   kSubmitted,
@@ -1268,7 +1204,7 @@ enum class PaperOrderState {
   kExpired,
   kAmbiguous,
 };
-const char* PaperOrderStateName(PaperOrderState state);
+const char* ExternalOrderStateName(ExternalOrderState state);
 
 // One versioned fill identity, used by live application and by replay. The
 // reducer below is the only place that mutates order fill accumulators.
@@ -1281,7 +1217,7 @@ struct FillRecord {
   int64_t price_paise = 0;
   int64_t notional_paise = 0;
 };
-struct PaperOrder {
+struct OrderIntent {
   std::string id;
   std::string symbol;
   OrderSide side = OrderSide::kBuy;
@@ -1289,7 +1225,7 @@ struct PaperOrder {
   int filled_quantity = 0;
   Money limit_price;
   Money average_fill;
-  PaperOrderState state = PaperOrderState::kIntent;
+  ExternalOrderState state = ExternalOrderState::kIntent;
   struct Fill {
     std::string id;
     int quantity = 0;
@@ -1312,71 +1248,6 @@ struct PaperOrder {
   size_t posted_fill_count = 0;
   std::string reason;
   std::vector<std::string> audit;
-};
-
-class PaperBroker {
- public:
-  PaperBroker(Config config,
-              Journal* journal,
-              std::shared_ptr<Portfolio> portfolio,
-              std::shared_ptr<DailyRiskState> risk_state = nullptr);
-  PaperOrder* CreateIntent(const std::string& symbol,
-                           OrderSide side,
-                           int quantity,
-                           Money limit_price,
-                           std::string* error);
-  bool RiskApprove(const std::string& id,
-                   const RiskAuthorization& authorization,
-                   const Quote& market_snapshot,
-                   int64_t now_ms,
-                   std::string* error);
-  bool Reject(const std::string& id,
-              const std::string& reason,
-              std::string* error);
-  bool Submit(const std::string& id, std::string* error);
-  bool Acknowledge(const std::string& id, std::string* error);
-  bool ApplyQuote(const std::string& id,
-                  const Quote& quote,
-                  int64_t now_ms,
-                  std::string* error);
-  bool Cancel(const std::string& id, std::string* error);
-  bool Expire(const std::string& id, std::string* error);
-  bool MarkAmbiguous(const std::string& id, std::string* error);
-  bool ResolveAmbiguous(const std::string& id,
-                        PaperOrderState resolved_state,
-                        const std::string& operator_id,
-                        const std::string& reason,
-                        std::string* error);
-  bool Reconcile(const std::string& id, std::string* error);
-  bool RehydrateFromJournal(std::string* error);
-  const PaperOrder* Find(const std::string& id) const;
-  void ShareAuthorityLock(std::shared_ptr<std::recursive_mutex> lock) {
-    authority_lock_ = std::move(lock);
-  }
-  size_t order_count() const {
-    return orders_.size();
-  }
-
- private:
-  bool ApplyFillRecord(PaperOrder* order,
-                       const FillRecord& fill,
-                       std::string* error);
-  bool Transition(PaperOrder* order,
-                  PaperOrderState state,
-                  const std::string& reason,
-                  std::string* error,
-                  const PaperOrder::Fill* fill = nullptr);
-  Config config_;
-  Journal* journal_;
-  std::shared_ptr<Portfolio> portfolio_;
-  std::shared_ptr<DailyRiskState> risk_state_;
-  std::map<std::string, PaperOrder> orders_;
-  std::set<std::string> posted_ids_;
-  std::set<std::string> consumed_authorizations_;
-  std::set<std::string> all_fill_ids_;
-  std::shared_ptr<std::recursive_mutex> authority_lock_ =
-      std::make_shared<std::recursive_mutex>();
-  uint64_t next_id_ = 1;
 };
 
 // ---------------------------------------------------------------------------
@@ -1445,7 +1316,7 @@ class Json {
 bool ParseFillRecord(const Json& payload, FillRecord* out, std::string* error);
 Json::Object FillRecordJson(const FillRecord& record);
 bool ValidateFillRecord(const FillRecord& record,
-                        const PaperOrder& order,
+                        const OrderIntent& order,
                         std::string* error);
 
 // ---------------------------------------------------------------------------
@@ -1773,12 +1644,10 @@ class ZerodhaGateway {
  public:
   ZerodhaGateway(Config config, Journal* journal);
   bool ReadOnlyConnectivity(std::string* detail, std::string* error) const;
-  OrderResult Submit(const OrderRequest& request) const;  // Always locked.
   std::string ComplianceGate() const;
 
  private:
   Config config_;
-  Journal* journal_;
 };
 
 // ---------------------------------------------------------------------------

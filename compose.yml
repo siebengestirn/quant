@@ -1,0 +1,42 @@
+services:
+  postgres:
+    image: postgres:18-bookworm
+    environment:
+      POSTGRES_USER: nirnay_test
+      POSTGRES_PASSWORD: offline-test-password
+      POSTGRES_DB: nirnay_test
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nirnay_test -d nirnay_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    tmpfs:
+      - /var/lib/postgresql/data:rw,noexec,nosuid,size=512m
+  development:
+    build:
+      context: .
+      target: development
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PYTHONHASHSEED: "1"
+    volumes:
+      - .:/src:cached
+    working_dir: /src
+    command: ["bash", "scripts/container-test.sh"]
+  runtime:
+    build:
+      context: .
+      target: runtime
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    volumes:
+      - nirnay-state:/var/lib/nirnay
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  nirnay-state:

@@ -1,4 +1,5 @@
 #include "quant.hpp"
+#include "execution.hpp"
 
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -55,11 +56,7 @@ const char* StatusName(DatasetStatus status) {
 struct App {
   Config config;
   Journal journal;
-  std::shared_ptr<std::recursive_mutex> risk_authority_lock;
-  std::shared_ptr<DailyRiskState> risk_state =
-      std::make_shared<DailyRiskState>();
   DatasetVerification dataset_status;
-  std::shared_ptr<PaperBroker> paper_broker;
   bool ready = false;
 };
 
@@ -79,18 +76,6 @@ App Initialize(std::string* error) {
     *error = journal_error;
     return app;
   }
-  std::string risk_error;
-  DailyRiskState recovered;
-  if (!RecoverRiskStateFromJournal(app.config.risk_snapshot_path,
-                                   &app.journal,
-                                   &recovered,
-                                   app.config.account_id,
-                                   &risk_error)) {
-    app.journal.Close();
-    *error = "risk state recovery failed: " + risk_error;
-    return app;
-  }
-  *app.risk_state = recovered;
   std::string universe_recovery_error;
   if (!RecoverUniversePublication(app.config.universe_path,
                                   &app.journal,
@@ -98,19 +83,6 @@ App Initialize(std::string* error) {
                                   &universe_recovery_error)) {
     app.journal.Close();
     *error = "universe publication recovery failed: " + universe_recovery_error;
-    return app;
-  }
-  app.risk_authority_lock = std::make_shared<std::recursive_mutex>();
-  app.paper_broker = std::make_shared<PaperBroker>(
-      app.config,
-      &app.journal,
-      std::make_shared<Portfolio>(app.config.initial_capital),
-      app.risk_state);
-  app.paper_broker->ShareAuthorityLock(app.risk_authority_lock);
-  std::string paper_error;
-  if (!app.paper_broker->RehydrateFromJournal(&paper_error)) {
-    app.journal.Close();
-    *error = "paper order rehydration failed: " + paper_error;
     return app;
   }
   app.ready = true;
@@ -137,12 +109,11 @@ void PrintHelp() {
       << "  data sync         download BOD universe and daily history\n"
       << "  universe scan     summarise the cached dynamic universe\n"
       << "  market report     next-session research report from real data\n"
-      << "  research          run deterministic backtest on cached history\n"
-      << "  backtest          alias for research\n"
       << "  research verify   statistical verification and multiple testing\n"
       << "  replay            verify journal integrity and replay events\n"
-      << "  paper start       one simulated pass; never places real orders\n"
       << "  portfolio         event-sourced ledger state\n"
+      << "  execution status  verify execution-store health; never sends "
+         "orders\n"
       << "  report            print the most recent generated report\n";
 }
 
@@ -972,9 +943,8 @@ DailyReport BuildReport(App& app, bool* ok) {
   report.regime =
       index_it == history.end() ? 0.0 : RegimeScore(index_it->second);
 
-  Portfolio paper(app.config.initial_capital);
-  RiskEngine risk(app.config, app.risk_state, &app.journal);
-  risk.ShareAuthorityLock(app.risk_authority_lock);
+  Portfolio portfolio(app.config.initial_capital);
+  RiskEngine risk(app.config);
   const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::system_clock::now().time_since_epoch())
                           .count();
@@ -1043,7 +1013,7 @@ DailyReport BuildReport(App& app, bool* ok) {
     signal.score = score;
     signal.features = features;
     signal.tradable = true;
-    const RiskDecision decision = risk.Evaluate(signal, quote, paper, now);
+    const RiskDecision decision = risk.Evaluate(signal, quote, portfolio, now);
     if (!decision.approved) {
       report.rejections.push_back(instrument.symbol + ": risk rejected — " +
                                   decision.reason);
@@ -1103,53 +1073,10 @@ DailyReport BuildReport(App& app, bool* ok) {
               "open session"
             : "no candidate passed filters with live depth and risk approval";
   } else {
-    report.decision = "SIMULATED SHORTLIST ONLY";
+    report.decision = "RESEARCH SHORTLIST ONLY";
     report.decision_reason =
         "conditional research candidates; live execution remains locked and "
-        "order-book confirmation is required before paper entry";
-  }
-  RiskSnapshot checkpoint;
-  checkpoint.account_id = "PRIMARY";
-  checkpoint.session_id = app.risk_state->date;
-  checkpoint.policy_version = app.risk_state->policy_version;
-  checkpoint.journal_sequence = app.risk_state->journal_sequence;
-  checkpoint.starting_equity_paise =
-      app.risk_state->starting_equity.valid()
-          ? app.risk_state->starting_equity.paise()
-          : 0;
-  checkpoint.current_equity_paise = app.risk_state->current_equity.valid()
-                                        ? app.risk_state->current_equity.paise()
-                                        : 0;
-  checkpoint.peak_equity_paise = app.risk_state->peak_equity.valid()
-                                     ? app.risk_state->peak_equity.paise()
-                                     : 0;
-  checkpoint.low_equity_paise = app.risk_state->low_equity.valid()
-                                    ? app.risk_state->low_equity.paise()
-                                    : 0;
-  checkpoint.realized_pnl_paise = app.risk_state->realized_pnl.valid()
-                                      ? app.risk_state->realized_pnl.paise()
-                                      : 0;
-  checkpoint.unrealized_pnl_paise = app.risk_state->unrealized_pnl.valid()
-                                        ? app.risk_state->unrealized_pnl.paise()
-                                        : 0;
-  checkpoint.halted = app.risk_state->halted;
-  checkpoint.halt_reason = app.risk_state->halt_reason;
-  std::string checkpoint_error;
-  const auto identity_events = app.journal.Replay(&checkpoint_error);
-  if (!checkpoint_error.empty() ||
-      !FillRiskCheckpointIdentity(
-          &checkpoint, identity_events, &checkpoint_error)) {
-    report.rejections.push_back("risk checkpoint identity failed: " +
-                                checkpoint_error);
-    *ok = false;
-    return report;
-  }
-  if (!SaveRiskSnapshot(
-          app.config.risk_snapshot_path, checkpoint, &checkpoint_error)) {
-    report.rejections.push_back("risk checkpoint not committed: " +
-                                checkpoint_error);
-    *ok = false;
-    return report;
+        "order-book confirmation is required before any order proposal";
   }
   *ok = true;
   return report;
@@ -1168,57 +1095,6 @@ int CommandMarketReport(App& app) {
   std::cout << text;
   std::cout << "\nSaved: " << (error.empty() ? path : "not saved") << "\n";
   return ok ? 0 : 2;
-}
-
-int CommandResearch(App& app) {
-  const auto history = LoadHistory(app);
-  if (history.size() < 10) {
-    std::cout << "INCONCLUSIVE: fewer than 10 cached series; run 'quant data "
-                 "sync'.\n";
-    return 2;
-  }
-  const BacktestMetrics metrics = RunBacktest(history, app.config);
-  std::ostringstream oss;
-  oss << "== SIMULATED: deterministic event-driven backtest ==\n"
-      << "series=" << history.size() << " trades=" << metrics.trades
-      << " wins=" << metrics.wins << "\n"
-      << "gross_pnl_inr=" << std::fixed << std::setprecision(2)
-      << metrics.gross_pnl.rupees() << "\n"
-      << "net_pnl_inr=" << metrics.net_pnl.rupees() << "\n"
-      << "realized_inr=" << metrics.realized_pnl.rupees()
-      << " unrealized_inr=" << metrics.unrealized_pnl.rupees() << "\n"
-      << "brokerage_inr=" << metrics.brokerage.rupees()
-      << " statutory_inr=" << metrics.statutory.rupees()
-      << " open_positions=" << metrics.open_positions << "\n"
-      << "max_drawdown_inr=" << metrics.max_drawdown.rupees() << "\n"
-      << "final_equity_inr=" << metrics.final_equity << "\n"
-      << "sharpe=" << metrics.sharpe << " sortino=" << metrics.sortino << "\n"
-      << "gross_profit_factor=" << metrics.profit_factor << " ("
-      << metrics.profit_factor_status << ")\n"
-      << "cost_to_gross=" << metrics.cost_to_gross << " ("
-      << metrics.cost_to_gross_status << ")\n"
-      << "halted=" << (metrics.halted ? "true" : "false") << "\n"
-      << "terminal_liquidation_requested="
-      << (metrics.terminal_liquidation_requested ? "true" : "false") << "\n"
-      << "terminal_liquidation_completed="
-      << (metrics.terminal_liquidation_completed ? "true" : "false") << "\n"
-      << "terminal_liquidation_failed="
-      << (metrics.terminal_liquidation_failed ? "true" : "false") << "\n"
-      << "terminal_open_positions=" << metrics.terminal_open_positions << "\n"
-      << "labels: SIMULATED fills at next-day open, conservative 10 bps "
-         "slippage, "
-         "no order-book history, no survivorship-bias correction.\n";
-  const std::string json =
-      "{\"trades\":" + std::to_string(metrics.trades) +
-      ",\"net_pnl_inr\":" + std::to_string(metrics.net_pnl.rupees()) +
-      ",\"sharpe\":" + std::to_string(metrics.sharpe) +
-      ",\"max_drawdown_inr\":" + std::to_string(metrics.max_drawdown.rupees()) +
-      "}";
-  WriteTextFile(app.config.report_dir + "/backtest.json", json);
-  WriteTextFile(app.config.report_dir + "/backtest.md", oss.str());
-  std::cout << oss.str();
-  std::cout << "Saved: " << app.config.report_dir << "/backtest.json\n";
-  return 0;
 }
 
 int CommandVerify(App& app) {
@@ -1270,92 +1146,6 @@ int CommandReplay(App& app) {
               << " id=" << events[i].id << " payload=" << events[i].payload
               << "\n";
   }
-  return 0;
-}
-
-bool RebuildPortfolio(App& app, Portfolio* out, std::string* error) {
-  return RebuildPortfolioFromJournal(
-      &app.journal, app.config.initial_capital, out, error);
-}
-
-int CommandPaper(App& app) {
-  bool ok = false;
-  const DailyReport report = BuildReport(app, &ok);
-  if (!ok) {
-    std::cout << "PAPER: no action — " << report.decision_reason << "\n";
-    return 2;
-  }
-  Portfolio portfolio;
-  std::string replay_error;
-  if (!RebuildPortfolio(app, &portfolio, &replay_error)) {
-    std::cout << "FAILED: portfolio replay — " << replay_error << "\n";
-    return 1;
-  }
-  std::cout << "== SIMULATED: paper pass, no broker orders ==\n";
-  std::cout << "market_status=" << report.market_status << "\n";
-  if (report.candidates.empty()) {
-    std::cout << "NO TRADE — " << report.decision_reason << "\n";
-  } else {
-    const CandidateReport& candidate = report.candidates.front();
-    std::cout << "would_enter=" << candidate.symbol
-              << " qty=" << candidate.quantity
-              << " estimated_cost_inr=" << candidate.total_cost.rupees()
-              << "\n";
-    std::cout
-        << "entry is conditional on live opening-range confirmation; "
-           "no simulated fill recorded without a verified open session.\n";
-    if (report.market_status.find("OPEN") != std::string::npos) {
-      Json::Object payload;
-      payload["action"] = Json::String("PAPER_ENTRY_CONDITIONAL");
-      payload["symbol"] = Json::String(candidate.symbol);
-      payload["qty"] = Json::Number(candidate.quantity);
-      payload["price_paise"] = Json::Number(
-          static_cast<double>(Money::FromRupees(candidate.last).paise()));
-      Event event;
-      event.type = EventType::kPaperIntent;
-      event.payload = Json::ObjectValue(payload).Dump();
-      std::string error;
-      if (!app.journal.Append(&event, &error)) {
-        std::cout << "FAILED: paper intent journal append — " << error << "\n";
-        return 1;
-      }
-      std::cout << "journal: conditional paper intent recorded\n";
-    }
-  }
-  const Ledger ledger = portfolio.ledger();
-  std::cout << "equity_inr=" << portfolio.equity().rupees()
-            << " cash_inr=" << ledger.cash.rupees()
-            << " drawdown_inr=" << portfolio.drawdown().rupees() << "\n";
-  return 0;
-}
-
-int CommandPortfolio(App& app) {
-  Portfolio portfolio;
-  std::string replay_error;
-  if (!RebuildPortfolio(app, &portfolio, &replay_error)) {
-    std::cout << "FAILED: portfolio replay — " << replay_error << "\n";
-    return 1;
-  }
-  const Ledger ledger = portfolio.ledger();
-  std::cout << "== VERIFIED: event-sourced ledger (SIMULATED unless paper "
-               "fills) ==\n";
-  std::cout << "initial_capital_inr=" << ledger.initial_capital.rupees() << "\n"
-            << "cash_inr=" << ledger.cash.rupees() << "\n"
-            << "invested_inr=" << ledger.invested.rupees() << "\n"
-            << "realized_pnl_inr=" << ledger.realized_pnl.rupees() << "\n"
-            << "unrealized_pnl_inr=" << ledger.unrealized_pnl.rupees() << "\n"
-            << "brokerage_inr=" << ledger.brokerage.rupees() << "\n"
-            << "statutory_inr=" << ledger.statutory.rupees() << "\n"
-            << "operating_inr=" << ledger.operating.rupees() << "\n"
-            << "estimated_tax_inr=" << ledger.estimated_tax.rupees() << "\n"
-            << "equity_inr=" << portfolio.equity().rupees() << "\n"
-            << "peak_equity_inr=" << ledger.peak_equity.rupees() << "\n"
-            << "drawdown_inr=" << portfolio.drawdown().rupees() << "\n"
-            << "reinvestable_realized_profit_inr="
-            << std::max(0.0, ledger.realized_pnl.rupees()) << "\n"
-            << "external_flows_inr=" << ledger.external_flows.rupees()
-            << " (must be zero; non-zero is a reconciliation exception)\n"
-            << "open_positions=" << portfolio.open_position_count() << "\n";
   return 0;
 }
 
@@ -1461,6 +1251,26 @@ int CommandFsync(const std::string& path) {
   return 0;
 }
 
+int CommandExecutionStatus() {
+  const char* dsn = std::getenv("NIRNAY_EXECUTION_DSN");
+  if (dsn == nullptr || *dsn == '\0') {
+    std::cout << "NO_ROUTE: execution store is not configured; transmission "
+                 "disabled\n";
+    return 2;
+  }
+  try {
+    nirnay::PostgresExecutionStore store(dsn);
+    store.VerifyProjection();
+    std::cout << "execution_authority=POSTGRESQL projection=VERIFIED "
+                 "route_transmission=DISABLED\n";
+    return 0;
+  } catch (const std::exception& error) {
+    std::cout << "NO_ROUTE: execution authority verification failed: "
+              << error.what() << "\n";
+    return 2;
+  }
+}
+
 int RunCli(int argc, char** argv) {
   if (argc > 0)
     kQuantExecutablePath = CurrentExecutablePath(argv[0]);
@@ -1508,21 +1318,14 @@ int RunCli(int argc, char** argv) {
   if (command == "research" && argc >= 3 && std::string(argv[2]) == "verify") {
     return CommandVerify(app);
   }
-  if (command == "research")
-    return CommandResearch(app);
-  if (command == "backtest")
-    return CommandResearch(app);
   if (command == "verify")
     return CommandVerify(app);
   if (command == "replay")
     return CommandReplay(app);
-  if (command == "paper" && argc >= 3 && std::string(argv[2]) == "start") {
-    return CommandPaper(app);
-  }
-  if (command == "portfolio")
-    return CommandPortfolio(app);
   if (command == "report")
     return CommandReport(app);
+  if (command == "execution" && argc >= 3 && std::string(argv[2]) == "status")
+    return CommandExecutionStatus();
   PrintHelp();
   return 1;
 }

@@ -9,6 +9,16 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(CURL REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(Threads REQUIRED)
+find_program(PG_CONFIG_EXECUTABLE pg_config)
+if(PG_CONFIG_EXECUTABLE)
+  execute_process(COMMAND ${PG_CONFIG_EXECUTABLE} --libdir
+    OUTPUT_VARIABLE PG_LIBRARY_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
+  execute_process(COMMAND ${PG_CONFIG_EXECUTABLE} --includedir
+    OUTPUT_VARIABLE PG_INCLUDE_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
+  find_library(PostgreSQL_LIBRARY NAMES pq HINTS "${PG_LIBRARY_DIR}")
+  find_path(PostgreSQL_INCLUDE_DIR libpq-fe.h HINTS "${PG_INCLUDE_DIR}")
+endif()
+find_package(PostgreSQL REQUIRED)
 
 get_target_property(QUANT_CURL_LOCATION CURL::libcurl IMPORTED_LOCATION_RELEASE)
 if(NOT QUANT_CURL_LOCATION)
@@ -97,10 +107,11 @@ add_library(quant_core
   src/dataset.cpp
   src/zerodha.cpp
   src/kdbx.cpp
+  src/execution.cpp
 )
 target_include_directories(quant_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(quant_core PUBLIC CURL::libcurl ZLIB::ZLIB)
+target_link_libraries(quant_core PUBLIC CURL::libcurl ZLIB::ZLIB PostgreSQL::PostgreSQL)
 target_compile_options(quant_core PRIVATE -Wall -Wextra)
 if(KDBX_ENABLED)
   target_compile_definitions(quant_core PUBLIC QUANT_HAS_KDBX=1)
@@ -109,14 +120,35 @@ if(KDBX_ENABLED)
   target_compile_definitions(quant_core PUBLIC QUANT_PYKX_DIR="${PYKX_DIR}")
   target_include_directories(quant_core PRIVATE ${KDBX_INCLUDE_DIR})
   target_link_libraries(quant_core PUBLIC "${KDBX_LIBRARY}")
+  target_compile_definitions(quant_core_legacy PUBLIC QUANT_HAS_KDBX=1)
+  target_compile_definitions(quant_core_legacy PUBLIC
+    QUANT_PYKX_PYTHON="${QUANT_PYTHON_EXECUTABLE}")
+  target_compile_definitions(quant_core_legacy PUBLIC QUANT_PYKX_DIR="${PYKX_DIR}")
+  target_include_directories(quant_core_legacy PRIVATE ${KDBX_INCLUDE_DIR})
+  target_link_libraries(quant_core_legacy PUBLIC "${KDBX_LIBRARY}")
 endif()
+
+add_library(quant_core_legacy
+  src/market_data.cpp
+  src/instrument_identity.cpp
+  src/engine.cpp
+  src/dataset.cpp
+  src/zerodha.cpp
+  src/kdbx.cpp
+  src/execution.cpp
+)
+target_include_directories(quant_core_legacy PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(quant_core_legacy PUBLIC CURL::libcurl ZLIB::ZLIB PostgreSQL::PostgreSQL)
+target_compile_definitions(quant_core_legacy PUBLIC QUANT_LEGACY_MIGRATION_TEST=1)
+target_compile_options(quant_core_legacy PRIVATE -Wall -Wextra)
 
 add_executable(quant src/main.cpp)
 target_link_libraries(quant PRIVATE quant_core)
 target_compile_options(quant PRIVATE -Wall -Wextra)
 
 add_executable(quant_tests tests/tests.cpp)
-target_link_libraries(quant_tests PRIVATE quant_core)
+target_link_libraries(quant_tests PRIVATE quant_core_legacy)
 target_compile_options(quant_tests PRIVATE -Wall -Wextra -O0)
 
 add_executable(quant_contract src/contract_tool.cpp)
@@ -126,6 +158,10 @@ target_compile_options(quant_contract PRIVATE -Wall -Wextra)
 add_executable(quant_kdbx_safety_tests tests/kdbx_safety_tests.cpp)
 target_link_libraries(quant_kdbx_safety_tests PRIVATE quant_core)
 target_compile_options(quant_kdbx_safety_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_execution_tests tests/execution_tests.cpp)
+target_link_libraries(quant_execution_tests PRIVATE quant_core)
+target_compile_options(quant_execution_tests PRIVATE -Wall -Wextra)
 
 add_executable(quant_concurrency_tests tests/concurrency_tests.cpp)
 target_include_directories(quant_concurrency_tests PRIVATE
@@ -145,6 +181,9 @@ enable_testing()
 add_test(NAME quant_unit_tests COMMAND quant_tests
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME quant_concurrency_tests COMMAND quant_concurrency_tests)
+add_test(NAME quant_execution_authority COMMAND quant_execution_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(quant_execution_authority PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME quant_doctor COMMAND quant doctor
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME quant_validate COMMAND quant validate
@@ -162,8 +201,8 @@ set_tests_properties(quant_identity_cli_rejects_missing_fields PROPERTIES
 
 option(QUANT_SANITIZERS "Build with ASan/UBSan" OFF)
 if(QUANT_SANITIZERS)
-  foreach(target quant_core quant quant_tests quant_contract
-                 quant_kdbx_safety_tests quant_concurrency_tests)
+  foreach(target quant_core quant_core_legacy quant quant_tests quant_contract
+                 quant_kdbx_safety_tests quant_concurrency_tests quant_execution_tests)
     target_compile_options(${target} PRIVATE
       -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=address,undefined)
