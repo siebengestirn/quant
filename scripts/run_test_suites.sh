@@ -24,7 +24,7 @@ run_pytest() {
     2>&1 | tee "${RUN_DIR}/${name}.log"
 }
 
-run_pytest quantlab tests/quantlab
+run_pytest research tests/research
 run_pytest data-contracts \
   tests/test_corporate_actions.py \
   tests/test_data_provenance.py \

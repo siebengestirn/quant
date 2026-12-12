@@ -69,11 +69,11 @@ def test_generated_path_prefixes_are_enforced(monkeypatch) -> None:
             return (
                 "build-ci/quant\n"
                 "data/review-fixtures/dataset-adversarial/manifest.json\n"
-                "python/src/nirnay/research/quantlab/data/universe.py\n"
-                "python/src/nirnay/research/quantlab/data/__pycache__/"
+                "python/src/nirnay/research/data/universe.py\n"
+                "python/src/nirnay/research/data/__pycache__/"
                 "universe.cpython-312.pyc\n"
-                "python/src/nirnay/research/quantlab/data/build-ci/quant\n"
-                "python/src/nirnay/research/quantlab/data/evidence/result.json"
+                "python/src/nirnay/research/data/build-ci/quant\n"
+                "python/src/nirnay/research/data/evidence/result.json"
             )
         if args == ("remote",):
             return "origin"
@@ -103,7 +103,7 @@ def test_assurance_generated_path_gate_uses_the_same_exceptions(monkeypatch) -> 
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    legitimate = "python/src/nirnay/research/quantlab/data/universe.py"
+    legitimate = "python/src/nirnay/research/data/universe.py"
     review_fixture = "data/review-fixtures/dataset-adversarial/manifest.json"
     monkeypatch.setattr(module, "tracked", lambda: [legitimate, review_fixture])
     assert module.check_generated_paths()
@@ -112,8 +112,8 @@ def test_assurance_generated_path_gate_uses_the_same_exceptions(monkeypatch) -> 
         "tracked",
         lambda: [
             legitimate,
-            "python/src/nirnay/research/quantlab/data/generated.pyc",
-            "python/src/nirnay/research/quantlab/data/evidence/result.json",
+            "python/src/nirnay/research/data/generated.pyc",
+            "python/src/nirnay/research/data/evidence/result.json",
         ],
     )
     assert not module.check_generated_paths()

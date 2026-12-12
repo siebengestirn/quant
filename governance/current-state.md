@@ -16,6 +16,19 @@ production release attestation.
   source; Zerodha Kite is backup broker only; FYERS is historical data only and
   has no execution role.
 
+## Repository restructuring
+
+- Phase 1 flattened the canonical research package to `nirnay.research` and its
+  suite to `tests/research/`, with package version 0.6.0. The `nirnay-quantlab`
+  console entry point remains supported.
+- The full pinned Python 3.12 suite passed after the move: 1,939 tests, 12 skips,
+  129 deselections and 2 subtests. Logs are under
+  `logs/tests/layout-research-flatten/`.
+- Component contracts and migration rules are documented in
+  `docs/architecture/repository-layout.md` and
+  `docs/migrations/python-research-layout-v0.6.md`. Provider, identity, C++ and
+  operational layout work remains in progress; G1 is not complete.
+
 ## Recorded working-tree evidence
 
 These are working-tree records, not an exact-commit release attestation. The

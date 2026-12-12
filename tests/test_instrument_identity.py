@@ -28,7 +28,7 @@ from nirnay.instrument_identity import (
     verify_definition_document,
     verify_resolution_proof,
 )
-from nirnay.research.quantlab.providers import FyersV3Normalizer, UpstoxV3Normalizer
+from nirnay.research.providers import FyersV3Normalizer, UpstoxV3Normalizer
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "contracts" / "fixtures"

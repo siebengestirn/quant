@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nirnay-prime-research"
-version = "0.5.0"
+version = "0.6.0"
 description = "Research and quantitative analytics runtime for Nirnay Prime"
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
@@ -36,7 +36,7 @@ test = [
 security = ["cryptography>=44.0"]
 
 [project.scripts]
-nirnay-quantlab = "nirnay.research.quantlab.cli:main"
+nirnay-quantlab = "nirnay.research.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "python/src"}
@@ -46,7 +46,7 @@ include-package-data = true
 where = ["python/src"]
 
 [tool.setuptools.package-data]
-"nirnay.research.quantlab" = ["schemas/*.json"]
+"nirnay.research" = ["schemas/*.json"]
 "nirnay" = ["resources/schemas/research/*.json", "resources/schemas/instrument/*.json"]
 
 [tool.pytest.ini_options]
@@ -55,7 +55,7 @@ markers = [
   "market_shaped_fixture: retired synthetic market-shaped fixture; deselected from required CI and retained only so legacy consumers remain detectable",
 ]
 testpaths = ["tests"]
-pythonpath = ["python", "python/src", "tests", "tests/quantlab"]
+pythonpath = ["python", "python/src", "tests", "tests/research"]
 
 [tool.ruff]
 line-length = 88

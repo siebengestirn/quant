@@ -75,6 +75,11 @@
       "subtests_passed": 2
     },
     "remote_ci": "NOT RECORDED",
+    "repository_layout": {
+      "python_package_version": "0.6.0",
+      "research_namespace": "nirnay.research",
+      "status": "RESEARCH PACKAGE FLATTENED LOCALLY / G1 AND PRODUCTION QUALIFICATION OPEN"
+    },
     "signed_admission": {
       "checks": 32,
       "lanes": [

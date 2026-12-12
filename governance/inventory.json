@@ -610,6 +610,20 @@
       "retention": "current"
     },
     {
+      "class": "architecture",
+      "owner": "architecture lead",
+      "path": "docs/architecture/repository-layout.md",
+      "purpose": "Canonical repository ownership, dependency and generated-artifact boundaries",
+      "retention": "current"
+    },
+    {
+      "class": "migration-record",
+      "owner": "Python platform lead",
+      "path": "docs/migrations/python-research-layout-v0.6.md",
+      "purpose": "Research package 0.6 import and test-layout migration contract",
+      "retention": "current"
+    },
+    {
       "class": "canonical-doc",
       "owner": "maintainer",
       "path": "live.txt",
@@ -703,8 +717,8 @@
     {
       "class": "tooling-config",
       "owner": "maintainer",
-      "path": "python/src/nirnay/research/quantlab/schemas/research-intent-v1.schema.json",
-      "purpose": "Machine-readable project record at python/src/nirnay/research/quantlab/schemas/research-intent-v1.schema.json",
+      "path": "python/src/nirnay/research/schemas/research-intent-v1.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/research/schemas/research-intent-v1.schema.json",
       "retention": "current"
     },
     {
@@ -927,8 +941,8 @@
     {
       "class": "test-fixture",
       "owner": "QA",
-      "path": "tests/quantlab/fixtures/registry-replay-permitted.test.json",
-      "purpose": "Machine-readable project record at tests/quantlab/fixtures/registry-replay-permitted.test.json",
+      "path": "tests/research/fixtures/registry-replay-permitted.test.json",
+      "purpose": "Machine-readable project record at tests/research/fixtures/registry-replay-permitted.test.json",
       "retention": "current"
     },
     {
