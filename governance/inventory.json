@@ -610,6 +610,13 @@
       "retention": "current"
     },
     {
+      "class": "canonical-doc",
+      "owner": "maintainer",
+      "path": "live.txt",
+      "purpose": "Operational guide for read-only Analytics qualification and isolated dry-run-first Upstox Sandbox order testing",
+      "retention": "current"
+    },
+    {
       "class": "policy",
       "owner": "maintainer",
       "path": "git-policy.json",
@@ -620,7 +627,7 @@
       "class": "evidence-record",
       "owner": "release coordinator",
       "path": "governance/branch-protection-capture.json",
-      "purpose": "HISTORICAL point-in-time captures of branch-protection settings, including the PR #70 refresh",
+      "purpose": "HISTORICAL point-in-time captures of branch-protection settings through the PR #104 source capture",
       "retention": "current"
     },
     {
@@ -655,7 +662,7 @@
       "class": "policy",
       "owner": "maintainer",
       "path": "governance/release-state.json",
-      "purpose": "Canonical product release baseline R8.4.3 / PR #67, latest source revision PR #70 and governance evidence state",
+      "purpose": "Canonical imported product release baseline R8.4.3 / PR #67, later source capture PR #104 and unqualified current-development evidence",
       "retention": "current"
     },
     {
@@ -915,6 +922,391 @@
       "owner": "QA",
       "path": "tests/quantlab/fixtures/registry-replay-permitted.test.json",
       "purpose": "Machine-readable project record at tests/quantlab/fixtures/registry-replay-permitted.test.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "python/upstox_live_qualification.py",
+      "purpose": "GET-only Upstox live REST qualification runner with explicit live opt-in, Keychain credential lookup and bounded evidence capture",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/test_upstox_live_qualification.py",
+      "purpose": "Offline tests for live opt-in, provider contracts, open-interest sentinel handling, candles and qualification reports",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "configs/providers/upstox-qualification-watchlist.txt",
+      "purpose": "58-key NSE starter universe for bounded read-only qualification; not a current production registry",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "maintainer",
+      "path": "configs/providers/upstox-qualification-README.txt",
+      "purpose": "Scope and instrument-master verification contract for the Upstox read-only watchlist",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "contracts/instrument-capability-v2.schema.json",
+      "purpose": "Capability lifecycle and evidence schema for the additive instrument taxonomy v2",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "contracts/instrument-identity-v2.schema.json",
+      "purpose": "Broker-independent instrument identity schema for the additive taxonomy v2",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "contracts/instrument-venue-registry-v1.schema.json",
+      "purpose": "Immutable venue, segment, jurisdiction and MIC registry schema",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "maintainer",
+      "path": "governance/instrument-taxonomy-v2.md",
+      "purpose": "Universal instrument taxonomy v2 contract and lifecycle/evidence rules",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "QA",
+      "path": "governance/mic-source-snapshot.json",
+      "purpose": "MIC source snapshot and deterministic entry digest for venue identity validation",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/instruments.py",
+      "purpose": "Additive broker-independent instrument identity, alias, venue and capability lifecycle implementation",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/capability_test_support.py",
+      "purpose": "Test-only isolated capability registry and fake evidence verifier; not a production authority",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/test_instrument_taxonomy_v2.py",
+      "purpose": "Taxonomy v2 schema, identity, lifecycle, evidence and adversarial tests",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/fixtures/instruments/test-instruments-v2.json",
+      "purpose": "Fixtures for taxonomy v2 identity and capability tests",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "maintainer",
+      "path": "governance/upstox-qualification-master.json",
+      "purpose": "Separate 2026-12-09 complete Upstox master pin used for bounded live qualification; does not replace historical pins",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "include/signed_artifacts.hpp",
+      "purpose": "COSE_Sign1 deterministic-CBOR Ed25519 signed-artefact contract and verification policy",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "src/signed_artifacts.cpp",
+      "purpose": "OpenSSL Ed25519 verification, deterministic CBOR and COSE signing/object encoding",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/signed_artifacts_tests.cpp",
+      "purpose": "C++ conformance tests for exact COSE bytes, signature, trust, expiry, revocation and replay policy",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/test_signed_artifact_vectors.py",
+      "purpose": "Independent Python verification of the same signed-artefact vectors",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "scripts/generate_signed_artifact_vectors.py",
+      "purpose": "Independent test-only COSE/Ed25519 vector generator; no production key material",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "QA",
+      "path": "tests/fixtures/signed-artifacts/vectors-v1.json",
+      "purpose": "Independent COSE_Sign1 golden vectors with non-production test keys",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "include/trust_root.hpp",
+      "purpose": "Versioned trust snapshot schema and verification-context construction",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "src/trust_root.cpp",
+      "purpose": "Trust snapshot schema/digest validation, issuer/key scoping, audiences and revocation",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/trust_root_tests.cpp",
+      "purpose": "C++ trust-root rotation, revocation, rollback and adversarial tests",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/test_trust_root.py",
+      "purpose": "Independent Python trust snapshot digest and structure checks",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "scripts/generate_trust_root_fixture.py",
+      "purpose": "Test-only trust snapshot fixture generator; not production trust roots",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "QA",
+      "path": "tests/fixtures/trust-root/snapshot-v5.json",
+      "purpose": "Baseline structural trust snapshot fixture",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "QA",
+      "path": "tests/fixtures/trust-root/snapshot-v6.json",
+      "purpose": "Rotated trust snapshot fixture",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "QA",
+      "path": "tests/fixtures/trust-root/snapshot-v7-revoked.json",
+      "purpose": "Revoked-key trust snapshot fixture",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "include/authenticated_registry.hpp",
+      "purpose": "Authenticated registry release and order-proof binding API",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "src/authenticated_registry.cpp",
+      "purpose": "Signed registry verification and deterministic execution-proof binding",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "include/route_authority.hpp",
+      "purpose": "Signed route permission and proposal-aware verifier API",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "src/route_authority.cpp",
+      "purpose": "Strict signed route payload, trust epoch and order constraints",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "include/exposure.hpp",
+      "purpose": "Cumulative account snapshot, policy and exposure decision API",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "src/exposure.cpp",
+      "purpose": "Checked integer cumulative exposure and exact reservation arithmetic",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "include/admission.hpp",
+      "purpose": "Mandatory signed order and account admission composition API",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "src/admission.cpp",
+      "purpose": "Route, registry, risk and active-account-census admission composition",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "include/risk_authority.hpp",
+      "purpose": "Signed cumulative risk verification API",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "src/risk_authority.cpp",
+      "purpose": "Signed risk payload and exposure-decision verification",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/authenticated_registry_tests.cpp",
+      "purpose": "Authenticated registry and execution-proof tests",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/route_authority_tests.cpp",
+      "purpose": "Signed route semantic and proposal-binding tests",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/exposure_tests.cpp",
+      "purpose": "Cumulative exposure boundary and overflow tests",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/admission_tests.cpp",
+      "purpose": "Signed PostgreSQL admission, account transition and recovery tests",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/test_authenticated_registry.py",
+      "purpose": "Independent registry digest and structure checks",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/test_route_authority.py",
+      "purpose": "Independent route digest and semantic checks",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/test_exposure_vector.py",
+      "purpose": "Independent exposure arithmetic and digest checks",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/test_risk_authority.py",
+      "purpose": "Independent cumulative signed-risk vector checks",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/cumulative-exposure-v1.json",
+      "purpose": "Independent integer exposure golden vector",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "scripts/generate_exposure_fixture.py",
+      "purpose": "Deterministic test-only exposure fixture generator",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "scripts/archive_completed_governance.py",
+      "purpose": "Scoped governance archival with residual dependency preservation",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "maintainer",
+      "path": "governance/done.csv",
+      "purpose": "Segmented scoped closure archive; no live qualification claim",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "maintainer",
+      "path": "governance/production-architecture.md",
+      "purpose": "Production component composition, authority boundaries and reusable lifecycle ownership",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/fixtures/trust-root/snapshot-duplicate-key.json",
+      "purpose": "Negative trust-root fixture proving duplicate key-selector rejection",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/fixtures/trust-root/snapshot-unknown-field.json",
+      "purpose": "Negative trust-root fixture proving unknown-field rejection",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-code",
+      "owner": "maintainer",
+      "path": "python/upstox_sandbox_orders.py",
+      "purpose": "Isolated dry-run-first Upstox Sandbox V3 place/modify/cancel client with pinned host and Keychain authentication",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/test_upstox_sandbox_orders.py",
+      "purpose": "Mocked Sandbox credential, transport, payload, response, timeout and safety-boundary tests",
       "retention": "current"
     }
   ],

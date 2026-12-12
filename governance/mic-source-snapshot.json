@@ -1,0 +1,68 @@
+{
+  "dataset_sha256": "437fc0ee9739cf32001f6f6217a7fd5df6bd70a9094a1e296809db10b048931f",
+  "dataset_url": "https://www.iso20022.org/sites/default/files/ISO10383_MIC/ISO10383_MIC.xlsx",
+  "entries": {
+    "ARCX": {
+      "country": "US",
+      "name": "NYSE ARCA",
+      "operating_mic": "XNYS",
+      "status": "ACTIVE"
+    },
+    "XASE": {
+      "country": "US",
+      "name": "NYSE AMERICAN LLC",
+      "operating_mic": "XNYS",
+      "status": "ACTIVE"
+    },
+    "XBOM": {
+      "country": "IN",
+      "name": "BSE LTD",
+      "operating_mic": "XBOM",
+      "status": "ACTIVE"
+    },
+    "XCME": {
+      "country": "US",
+      "name": "CHICAGO MERCANTILE EXCHANGE",
+      "operating_mic": "XCME",
+      "status": "ACTIVE"
+    },
+    "XIMC": {
+      "country": "IN",
+      "name": "MULTI COMMODITY EXCHANGE OF INDIA LTD.",
+      "operating_mic": "XIMC",
+      "status": "ACTIVE"
+    },
+    "XNAS": {
+      "country": "US",
+      "name": "NASDAQ - ALL MARKETS",
+      "operating_mic": "XNAS",
+      "status": "ACTIVE"
+    },
+    "XNCD": {
+      "country": "IN",
+      "name": "NATIONAL COMMODITY AND DERIVATIVES EXCHANGE LTD",
+      "operating_mic": "XNCD",
+      "status": "ACTIVE"
+    },
+    "XNSE": {
+      "country": "IN",
+      "name": "NATIONAL STOCK EXCHANGE OF INDIA",
+      "operating_mic": "XNSE",
+      "status": "ACTIVE"
+    },
+    "XNYS": {
+      "country": "US",
+      "name": "NEW YORK STOCK EXCHANGE, INC.",
+      "operating_mic": "XNYS",
+      "status": "ACTIVE"
+    }
+  },
+  "entries_digest": "87b44b52127781853f25f6a68a71887b967d151a6e3d683cfeda27e909eda7f1",
+  "implementation_date": "2026-11-23",
+  "notes": "XMCE in the ISO list is an expired Spanish market (Mercado Continuo Espanol) and must not be used for MCX India; MCX India is XIMC. ARCX is NYSE Arca (operating MIC XNYS); XASE is NYSE American LLC (operating MIC XNYS), a distinct venue.",
+  "publication_date": "2026-11-09",
+  "retrieved_date": "2026-12-09",
+  "schema_version": 1,
+  "secondary_source": "Nasdaq 2026-3 technical specification (NFNDS/NCDS) US MIC table as cited in owner decision",
+  "source_url": "https://www.iso20022.org/market-identifier-codes"
+}

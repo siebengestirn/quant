@@ -11,7 +11,7 @@ services:
       timeout: 2s
       retries: 30
     tmpfs:
-      - /var/lib/postgresql/data:rw,noexec,nosuid,size=512m
+      - /var/lib/postgresql:rw,noexec,nosuid,size=512m
   development:
     build:
       context: .

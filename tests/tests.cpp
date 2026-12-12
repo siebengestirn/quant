@@ -1789,7 +1789,7 @@ void TestHistoryRequestAndRawBoundaries() {
   std::filesystem::remove_all(directory);
   const std::string raw_directory = directory + "/raw";
   std::filesystem::create_directories(raw_directory);
-  for (const std::string& symbol :
+  for (const std::string symbol :
        {"../../escape", "/tmp/absolute", "A/B", "A\\B", "..", "NIFTY 50"}) {
     const std::string raw =
         HistoryRawResponsePath(raw_directory, symbol, "payload");

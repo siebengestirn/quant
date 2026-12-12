@@ -72,35 +72,27 @@ constexpr bool CheckedMultiply(int64_t left, int64_t right, int64_t* out) {
     *out = 0;
     return true;
   }
-#if defined(__SIZEOF_INT128__)
-  const __int128 product = static_cast<__int128>(left) * right;
-  if (product > std::numeric_limits<int64_t>::max() ||
-      product < std::numeric_limits<int64_t>::min()) {
+  const auto magnitude = [](int64_t value) {
+    return value < 0 ? uint64_t{0} - static_cast<uint64_t>(value)
+                     : static_cast<uint64_t>(value);
+  };
+  const uint64_t left_magnitude = magnitude(left);
+  const uint64_t right_magnitude = magnitude(right);
+  const bool negative = (left < 0) != (right < 0);
+  const uint64_t signed_max =
+      static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+  const uint64_t limit = signed_max + (negative ? uint64_t{1} : uint64_t{0});
+  if (left_magnitude > limit / right_magnitude)
     return false;
-  }
-  *out = static_cast<int64_t>(product);
-  return true;
-#else
-  if (left == -1 || right == -1) {
-    if (left == std::numeric_limits<int64_t>::min() ||
-        right == std::numeric_limits<int64_t>::min()) {
-      return false;
-    }
-  }
-  if (left > 0) {
-    if (right > 0 && left > std::numeric_limits<int64_t>::max() / right)
-      return false;
-    if (right < 0 && right < std::numeric_limits<int64_t>::min() / left)
-      return false;
+  const uint64_t product = left_magnitude * right_magnitude;
+  if (!negative) {
+    *out = static_cast<int64_t>(product);
+  } else if (product == signed_max + uint64_t{1}) {
+    *out = std::numeric_limits<int64_t>::min();
   } else {
-    if (right > 0 && left < std::numeric_limits<int64_t>::min() / right)
-      return false;
-    if (right < 0 && left < std::numeric_limits<int64_t>::max() / right)
-      return false;
+    *out = -static_cast<int64_t>(product);
   }
-  *out = left * right;
   return true;
-#endif
 }
 
 }  // namespace money_detail

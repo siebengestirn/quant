@@ -63,14 +63,19 @@ def _summary(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def compare_experiments(
-    left: dict[str, Any],
-    right: dict[str, Any],
+    left: dict[str, Any] | str,
+    right: dict[str, Any] | str,
     *,
     registry: ExperimentRegistry | None = None,
     trusted_public_keys: dict[str, str] | None = None,
     dataset_dir: str | None = None,
 ) -> dict[str, Any]:
-    """Compare two frozen terminal records, rejecting unsafe comparisons."""
+    """Compare two frozen terminal records, rejecting unsafe comparisons.
+
+    With ``registry``, inputs are experiment IDs (as passed by the CLI) or
+    records carrying ``experiment_id``; terminal bodies are resolved from the
+    registry. Without a registry, inputs must be frozen record dicts.
+    """
     integrity: dict[str, Any] = {"status": "record_digests_verified", "signature_verified": False}
     if registry is not None:
         verified = registry.verify_integrity(
@@ -82,7 +87,14 @@ def compare_experiments(
         }
         resolved: list[dict[str, Any]] = []
         for record in (left, right):
-            identifier = str(record["experiment_id"])
+            if isinstance(record, str):
+                identifier = record
+            elif isinstance(record, dict) and isinstance(record.get("experiment_id"), str):
+                identifier = record["experiment_id"]
+            else:
+                raise ComparisonError(
+                    "registry comparison inputs must be experiment_id strings or records"
+                )
             stored = registry.record(identifier, terminal_only=True)
             if stored is None:
                 raise ComparisonError(f"experiment {identifier} has no terminal record")

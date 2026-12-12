@@ -297,8 +297,8 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 
 .quant.state:{[]
   k:`schemaVersion`generation`maxSeq`duplicates`sequenceConflicts`outOfOrder;
-  k:k,`sourceRejections`identityRejections`valueRejections`barRejections`maxSeqBySource;
-  k:k,`journalIdentity;
+  k:k,`sourceRejections`identityRejections`valueRejections`barRejections;
+  k:k,`maxSeqBySource`journalIdentity;
   v:(.quant.schemaVersion;.quant.generation;.quant.maxSeq;
     .quant.duplicates;.quant.sequenceConflicts;.quant.outOfOrder;
     .quant.sourceRejections;.quant.identityRejections;
@@ -779,9 +779,11 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 .quant.quoteColumnsJson:{[] .j.j cols quotes}
 .quant.barColumnsJson:{[] .j.j cols bars}
 .quant.firstQuoteCanonicalIdJson:{[]
-  .j.j $[0=count quotes; ""; string first exec canonicalInstrumentId from quotes]}
+  .j.j $[0=count quotes; "";
+    string first exec canonicalInstrumentId from quotes]}
 .quant.firstBarCanonicalIdJson:{[]
-  .j.j $[0=count bars; ""; string first exec canonicalInstrumentId from bars]}
+  .j.j $[0=count bars; "";
+    string first exec canonicalInstrumentId from bars]}
 
 / ---------------------------------------------------------------------------
 / Isolated self-check. Run only in a dedicated q process started with a
@@ -866,11 +868,13 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   `.quant.quoteColumnsJson`.quant.barColumnsJson;
   `.quant.firstQuoteCanonicalIdJson`.quant.firstBarCanonicalIdJson;
   `.quant.counts`.quant.state`.quant.testSetOwner`.quant.testMakeLock)
-.quant.pykxContextFn:"k){x:. x;$[99h<@x;:`$\"_pykx_fn_marker\";99h~@x;if[` in!x;if[(::)~x`;:`$\"_pykx_ctx_marker\"]]]x}"
+.quant.pykxContextFn:raze(
+  "k){x:. x;$[99h<@x;:`$\"_pykx_fn_marker\";99h~@x;";
+  "if[` in!x;if[(::)~x`;:`$\"_pykx_ctx_marker\"]]]x}")
 .quant.safeContextFqn:{[v]
   text:$[10h=type v; v; string v];
   if[text in ("";".q";".z";".quant";".quant.instanceId";
-           ".quant.schemaVersion";".quant.loaded";".quant.testMode"); :1b];
+    ".quant.schemaVersion";".quant.loaded";".quant.testMode"); :1b];
   :0b}
 .quant.inlineLiteralSafe:{[text]
   if["[]"~(-2)#text; :1b];

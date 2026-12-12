@@ -273,13 +273,24 @@ ingest(1, "e1", 100.0)
 ingest(3, "e3", 102.0)
 ingest(2, "e2", 101.0)
 ingest(3, "e3", 102.0)
+def jsonable(value):
+    # Explicit PyKX->JSON boundary q character data arrives as bytes;
+    # decode strictly instead of masking with default=str.
+    if isinstance(value, bytes):
+        return value.decode("utf-8")
+    if isinstance(value, dict):
+        return {jsonable(k): jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [jsonable(v) for v in value]
+    return value
+
 with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     identity = q(".quant.instanceJson[]").py()
     if isinstance(identity, bytes):
         identity = identity.decode()
     print(json.dumps({"instance": identity,
-                      "state": q(".quant.state[]").py(),
-                      "counts": q(".quant.counts[]").py()}))
+                      "state": jsonable(q(".quant.state[]").py()),
+                      "counts": jsonable(q(".quant.counts[]").py())}))
 """.replace("PORT", str(isolated_q.port))
     code, out = run([str(PYKX_PYTHON), "-c", script])
     assert code == 0, out
@@ -502,9 +513,19 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=
 import json
 import pykx as kx
 
+def jsonable(value):
+    # Explicit PyKX->JSON boundary Decode q bytes strictly.
+    if isinstance(value, bytes):
+        return value.decode("utf-8")
+    if isinstance(value, dict):
+        return {jsonable(k): jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [jsonable(v) for v in value]
+    return value
+
 with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
-    print(json.dumps({"counts": q(".quant.counts[]").py(),
-                      "state": q(".quant.state[]").py(),
+    print(json.dumps({"counts": jsonable(q(".quant.counts[]").py()),
+                      "state": jsonable(q(".quant.state[]").py()),
                       "testMode": bool(q(".quant.testMode").py())}))
 """.replace("PORT", str(isolated_q.port))
     code, out = run([str(PYKX_PYTHON), "-c", probe])

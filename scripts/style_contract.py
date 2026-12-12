@@ -28,6 +28,7 @@ ENTRY_CLASSES = {
     "canonical-doc",
     "policy",
     "tooling-config",
+    "tooling-code",
     "evidence-record",
     "historical-evidence",
     "test-fixture",

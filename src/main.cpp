@@ -1281,7 +1281,18 @@ int CommandExecutionStatus() {
   try {
     nirnay::PostgresExecutionStore store(dsn);
     store.VerifyProjection();
-    std::cout << "execution_authority=POSTGRESQL projection=VERIFIED "
+    std::cout << "execution_authority=POSTGRESQL "
+                 "outbox_status_projection=VERIFIED "
+                 "orders_outbox_consistency=VERIFIED "
+                 "reservation_consistency=VERIFIED "
+                 "journal_lifecycle=VERIFIED journal_sequence=VERIFIED "
+                 "journal_chain=VERIFIED global_head=VERIFIED "
+                 "aggregate_heads=VERIFIED legacy_v1=VERIFIED_IF_PRESENT "
+                 "external_signed_checkpoint=NOT_IMPLEMENTED "
+                 "ledger_projection=REPLAY_VERIFIED "
+                 "execution_ingestion=EVIDENCE_SCHEMA_IMPLEMENTED "
+                 "broker_execution_authentication=NOT_QUALIFIED "
+                 "settlement_reconciliation=NOT_IMPLEMENTED "
                  "route_transmission=DISABLED\n";
     return 0;
   } catch (const std::exception& error) {

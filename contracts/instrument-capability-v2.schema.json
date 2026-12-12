@@ -1,0 +1,170 @@
+{
+  "$defs": {
+    "sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "token": {
+      "pattern": "^[!-~]+$",
+      "type": "string"
+    }
+  },
+  "$id": "urn:nirnay:instrument-capability:2",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "records": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "effective_from_ns": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "effective_to_ns": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence_digest": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/sha256"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "instrument_class": {
+            "type": "string"
+          },
+          "jurisdiction": {
+            "pattern": "^([A-Z]{2}|MULTI)$",
+            "type": "string"
+          },
+          "operation": {
+            "enum": [
+              "DISCOVER",
+              "HISTORY_RETRIEVAL",
+              "CAPTURE",
+              "STORE",
+              "REPLAY",
+              "RESEARCH",
+              "BACKTEST",
+              "PAPER",
+              "ORDER_ENTRY",
+              "MODIFY",
+              "CANCEL",
+              "RECONCILE"
+            ]
+          },
+          "provider": {
+            "pattern": "^[a-z][a-z0-9_]{1,31}$",
+            "type": "string"
+          },
+          "provider_kind": {
+            "enum": [
+              "BROKER",
+              "DATA_VENDOR",
+              "EXCHANGE",
+              "DISTRIBUTOR",
+              "CLEARING",
+              "OTHER"
+            ]
+          },
+          "record_version": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "recorded_at_ns": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "rights_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "schema_version": {
+            "const": 2
+          },
+          "segment": {
+            "$ref": "#/$defs/token"
+          },
+          "state": {
+            "enum": [
+              "DISCOVERED",
+              "SPECIFIED",
+              "RIGHTS_APPROVED",
+              "ENTITLED",
+              "NORMALIZED",
+              "RESEARCH_QUALIFIED",
+              "BACKTEST_QUALIFIED",
+              "PAPER_QUALIFIED",
+              "LIVE_QUALIFIED",
+              "BLOCKED",
+              "DEGRADED",
+              "EXPIRED",
+              "REVOKED",
+              "RETIRED"
+            ]
+          },
+          "supersedes_digest": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/sha256"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "test_only": {
+            "type": "boolean"
+          },
+          "venue": {
+            "$ref": "#/$defs/token"
+          }
+        },
+        "required": [
+          "effective_from_ns",
+          "effective_to_ns",
+          "evidence_digest",
+          "instrument_class",
+          "jurisdiction",
+          "operation",
+          "provider",
+          "provider_kind",
+          "record_version",
+          "recorded_at_ns",
+          "rights_ref",
+          "schema_version",
+          "segment",
+          "state",
+          "supersedes_digest",
+          "test_only",
+          "venue"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 2
+    }
+  },
+  "required": [
+    "schema_version",
+    "records"
+  ],
+  "title": "Nirnay capability registry v2 (declarative only; default DENY; empty registry ships)",
+  "type": "object"
+}

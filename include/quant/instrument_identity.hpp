@@ -96,6 +96,9 @@ bool ResolveProviderInstrument(const RegistryRevision& revision,
 bool VerifyResolutionProof(const ResolutionProof& proof,
                            const RegistryRevision& revision,
                            std::string* error);
+bool ParseResolutionProof(const Json& document,
+                          ResolutionProof* out,
+                          std::string* error);
 Json::Object RegistryRecordJson(const RegistryRecord& record);
 Json::Object RegistryRevisionJson(const RegistryRevision& revision,
                                   bool include_revision_digest = true);

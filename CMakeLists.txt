@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(CURL REQUIRED)
+find_package(OpenSSL REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(Threads REQUIRED)
 find_program(PG_CONFIG_EXECUTABLE pg_config)
@@ -109,10 +110,19 @@ add_library(quant_core
   src/kdbx.cpp
   src/upstox_readonly.cpp
   src/execution.cpp
+  src/signed_artifacts.cpp
+  src/trust_root.cpp
+  src/authenticated_registry.cpp
+  src/route_authority.cpp
+  src/exposure.cpp
+  src/admission.cpp
+  src/risk_authority.cpp
+  src/accounting.cpp
+  src/financial_lifecycle.cpp
 )
 target_include_directories(quant_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(quant_core PUBLIC CURL::libcurl ZLIB::ZLIB PostgreSQL::PostgreSQL)
+target_link_libraries(quant_core PUBLIC CURL::libcurl ZLIB::ZLIB PostgreSQL::PostgreSQL OpenSSL::Crypto)
 target_compile_options(quant_core PRIVATE -Wall -Wextra)
 
 add_library(quant_core_legacy
@@ -124,10 +134,19 @@ add_library(quant_core_legacy
   src/kdbx.cpp
   src/upstox_readonly.cpp
   src/execution.cpp
+  src/signed_artifacts.cpp
+  src/trust_root.cpp
+  src/authenticated_registry.cpp
+  src/route_authority.cpp
+  src/exposure.cpp
+  src/admission.cpp
+  src/risk_authority.cpp
+  src/accounting.cpp
+  src/financial_lifecycle.cpp
 )
 target_include_directories(quant_core_legacy PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(quant_core_legacy PUBLIC CURL::libcurl ZLIB::ZLIB PostgreSQL::PostgreSQL)
+target_link_libraries(quant_core_legacy PUBLIC CURL::libcurl ZLIB::ZLIB PostgreSQL::PostgreSQL OpenSSL::Crypto)
 target_compile_definitions(quant_core_legacy PUBLIC QUANT_LEGACY_MIGRATION_TEST=1)
 target_compile_options(quant_core_legacy PRIVATE -Wall -Wextra)
 
@@ -166,6 +185,38 @@ add_executable(quant_execution_tests tests/execution_tests.cpp)
 target_link_libraries(quant_execution_tests PRIVATE quant_core)
 target_compile_options(quant_execution_tests PRIVATE -Wall -Wextra)
 
+add_executable(quant_signed_artifact_tests tests/signed_artifacts_tests.cpp)
+target_link_libraries(quant_signed_artifact_tests PRIVATE quant_core)
+target_compile_options(quant_signed_artifact_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_trust_root_tests tests/trust_root_tests.cpp)
+target_link_libraries(quant_trust_root_tests PRIVATE quant_core)
+target_compile_options(quant_trust_root_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_authenticated_registry_tests tests/authenticated_registry_tests.cpp)
+target_link_libraries(quant_authenticated_registry_tests PRIVATE quant_core)
+target_compile_options(quant_authenticated_registry_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_route_authority_tests tests/route_authority_tests.cpp)
+target_link_libraries(quant_route_authority_tests PRIVATE quant_core)
+target_compile_options(quant_route_authority_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_exposure_tests tests/exposure_tests.cpp)
+target_link_libraries(quant_exposure_tests PRIVATE quant_core)
+target_compile_options(quant_exposure_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_admission_tests tests/admission_tests.cpp)
+target_link_libraries(quant_admission_tests PRIVATE quant_core)
+target_compile_options(quant_admission_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_accounting_tests tests/accounting_tests.cpp)
+target_link_libraries(quant_accounting_tests PRIVATE quant_core)
+target_compile_options(quant_accounting_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_financial_lifecycle_tests tests/financial_lifecycle_tests.cpp)
+target_link_libraries(quant_financial_lifecycle_tests PRIVATE quant_core)
+target_compile_options(quant_financial_lifecycle_tests PRIVATE -Wall -Wextra)
+
 add_executable(quant_concurrency_tests tests/concurrency_tests.cpp)
 target_include_directories(quant_concurrency_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -182,6 +233,22 @@ endif()
 
 enable_testing()
 add_test(NAME quant_unit_tests COMMAND quant_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_signed_artifacts COMMAND quant_signed_artifact_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_trust_root COMMAND quant_trust_root_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_authenticated_registry COMMAND quant_authenticated_registry_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_route_authority COMMAND quant_route_authority_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_cumulative_exposure COMMAND quant_exposure_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_signed_admission COMMAND quant_admission_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_accounting COMMAND quant_accounting_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_financial_lifecycle COMMAND quant_financial_lifecycle_tests
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME quant_concurrency_tests COMMAND quant_concurrency_tests)
 add_test(NAME quant_execution_authority COMMAND quant_execution_tests
@@ -205,7 +272,11 @@ set_tests_properties(quant_identity_cli_rejects_missing_fields PROPERTIES
 option(QUANT_SANITIZERS "Build with ASan/UBSan" OFF)
 if(QUANT_SANITIZERS)
   foreach(target quant_core quant_core_legacy quant quant_tests quant_contract
-                 quant_kdbx_safety_tests quant_concurrency_tests quant_execution_tests)
+                 quant_kdbx_safety_tests quant_concurrency_tests quant_execution_tests
+                 quant_signed_artifact_tests quant_trust_root_tests
+                 quant_authenticated_registry_tests quant_route_authority_tests
+                 quant_exposure_tests quant_admission_tests quant_accounting_tests
+                 quant_financial_lifecycle_tests)
     target_compile_options(${target} PRIVATE
       -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=address,undefined)

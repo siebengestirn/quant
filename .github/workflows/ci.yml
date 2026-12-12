@@ -14,6 +14,23 @@ jobs:
   core:
     name: core build and tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: nirnay_test
+          POSTGRES_PASSWORD: nirnay_test_password
+          POSTGRES_DB: nirnay_test
+        ports:
+          - 55439:5432
+        options: >-
+          --health-cmd="pg_isready -U nirnay_test -d nirnay_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      NIRNAY_TEST_POSTGRESQL_DSN: host=127.0.0.1 port=55439 user=nirnay_test password=nirnay_test_password dbname=nirnay_test
+      NIRNAY_TEST_POSTGRESQL_ALLOW_RESET: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -22,15 +39,35 @@ jobs:
       - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build libcurl4-openssl-dev zlib1g-dev
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libcurl4-openssl-dev zlib1g-dev libpq-dev libssl-dev postgresql-client
       - name: Install Python dependencies
         run: python -m pip install --constraint python/constraints/python-research.txt -e '.[test,research]'
       - name: Configure native engine
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQUANT_WITH_KDBX=OFF
       - name: Build native engine
         run: cmake --build build --parallel 2
+      - name: Require disposable PostgreSQL integration
+        run: test -n "$NIRNAY_TEST_POSTGRESQL_DSN" && test "$NIRNAY_TEST_POSTGRESQL_ALLOW_RESET" = '1'
       - name: Native test suite
         run: ctest --test-dir build --output-on-failure
+      - name: PostgreSQL execution authority tests
+        run: ./build/quant_execution_tests
+      - name: Signed artefact conformance tests
+        run: ./build/quant_signed_artifact_tests
+      - name: Trust-root lifecycle tests
+        run: ./build/quant_trust_root_tests
+      - name: Authenticated registry and execution-binding tests
+        run: ./build/quant_authenticated_registry_tests
+      - name: Signed route authority tests
+        run: ./build/quant_route_authority_tests
+      - name: Cumulative account exposure tests
+        run: ./build/quant_exposure_tests
+      - name: Signed order admission and PostgreSQL proof tests
+        run: ./build/quant_admission_tests
+      - name: Double-entry accounting tests
+        run: ./build/quant_accounting_tests
+      - name: Financial reservation lifecycle tests
+        run: ./build/quant_financial_lifecycle_tests
       - name: Native integration tests
         run: ./build/quant_tests
       - name: Configuration validation
@@ -43,17 +80,72 @@ jobs:
   sanitizers:
     name: ASan and UBSan
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: nirnay_test
+          POSTGRES_PASSWORD: nirnay_test_password
+          POSTGRES_DB: nirnay_test
+        ports:
+          - 55439:5432
+        options: >-
+          --health-cmd="pg_isready -U nirnay_test -d nirnay_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      NIRNAY_TEST_POSTGRESQL_DSN: host=127.0.0.1 port=55439 user=nirnay_test password=nirnay_test_password dbname=nirnay_test
+      NIRNAY_TEST_POSTGRESQL_ALLOW_RESET: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build libcurl4-openssl-dev zlib1g-dev
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libcurl4-openssl-dev zlib1g-dev libpq-dev libssl-dev postgresql-client
       - name: Configure sanitizer build
         run: cmake -S . -B build-san -G Ninja -DCMAKE_BUILD_TYPE=Debug -DQUANT_WITH_KDBX=OFF -DQUANT_SANITIZERS=ON
       - name: Build sanitizer targets
         run: cmake --build build-san --parallel 2
+      - name: Require disposable PostgreSQL integration
+        run: test -n "$NIRNAY_TEST_POSTGRESQL_DSN" && test "$NIRNAY_TEST_POSTGRESQL_ALLOW_RESET" = '1'
       - name: Run sanitizer tests
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: ./build-san/quant_tests
+      - name: Run sanitizer PostgreSQL tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: ./build-san/quant_execution_tests
+      - name: Run sanitizer signed artefact tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: ./build-san/quant_signed_artifact_tests
+      - name: Run sanitizer trust-root tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: ./build-san/quant_trust_root_tests
+      - name: Run sanitizer authenticated registry tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: ./build-san/quant_authenticated_registry_tests
+      - name: Run sanitizer route authority tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: ./build-san/quant_route_authority_tests
+      - name: Run sanitizer cumulative exposure tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: ./build-san/quant_exposure_tests
+      - name: Run sanitizer signed admission tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: ./build-san/quant_admission_tests
+      - name: Run sanitizer accounting tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: ./build-san/quant_accounting_tests
+      - name: Run sanitizer financial lifecycle tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: ./build-san/quant_financial_lifecycle_tests

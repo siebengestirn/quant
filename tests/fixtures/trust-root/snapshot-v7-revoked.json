@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "epoch": 7,
+  "keys": [
+    {
+      "public_key_hex": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "issuer": "nirnay-test-operations-authority",
+      "purpose": "ROUTE_PERMISSION",
+      "audiences": [
+        "nirnay-execution-test"
+      ],
+      "revoked_at_epoch": 6,
+      "key_id": "route-test-key-1"
+    },
+    {
+      "public_key_hex": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "issuer": "nirnay-test-operations-authority",
+      "purpose": "INSTRUMENT_REGISTRY_RELEASE",
+      "audiences": [
+        "nirnay-execution-test"
+      ],
+      "revoked_at_epoch": 0,
+      "key_id": "registry-test-key-1"
+    },
+    {
+      "public_key_hex": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "issuer": "nirnay-test-operations-authority",
+      "purpose": "RISK_AUTHORIZATION",
+      "audiences": [
+        "nirnay-execution-test"
+      ],
+      "revoked_at_epoch": 0,
+      "key_id": "risk-test-key-1"
+    }
+  ],
+  "snapshot_digest": "1e3cc0ffd9c02e3f597d44d5fa083aeae2f8b96ef25a8cf3f268e74b44df7c5e"
+}

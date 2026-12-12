@@ -1,0 +1,25 @@
+{
+  "snapshots": [
+    {
+      "captured_at_utc": "2026-12-09T05:24:00Z",
+      "decoded_bytes": 65056845,
+      "decoded_sha256": "81f1eaf5f23c95de38f0334763b9cae56371f345a0b7a2c8f8dc8dc96aaca6d2",
+      "market_date": "2026-12-09",
+      "original_bytes": 3853636,
+      "original_filename": "upstox-complete.json.gz",
+      "original_sha256": "9422ffb9b1aa2f8a5d07f8adddc3f7daee36c038e0e63a4c6fd8a2bc11fc1558",
+      "provider": "upstox",
+      "provider_update_timestamp": "NOT RECORDED",
+      "reference_decoded_bytes": 3439191,
+      "reference_decoded_path": "reference-data/instrument-master/upstox/2026-12-09/complete.decoded.json.gz",
+      "reference_decoded_sha256": "a641162355db8c2888ca4d429fbffd36c2678da929973549db51648c06dff82d",
+      "reference_original_bytes": 3853636,
+      "reference_original_path": "reference-data/instrument-master/upstox/2026-12-09/complete.json.gz",
+      "reference_original_sha256": "9422ffb9b1aa2f8a5d07f8adddc3f7daee36c038e0e63a4c6fd8a2bc11fc1558",
+      "schema_version": "instrument-master-v1",
+      "source_class": "immutable-reference-data",
+      "status": "AVAILABLE",
+      "url": "https://assets.upstox.com/market-quote/instruments/exchange/complete.json.gz"
+    }
+  ]
+}

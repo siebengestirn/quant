@@ -9,12 +9,142 @@
       "core build and tests"
     ]
   },
-  "capture_context": "HISTORICAL point-in-time capture at PR #70; product release baseline R8.4.3 / PR #67 remains the authoritative product state; volatile pins are verified against git HEAD and the assurance report when available; not a claim about later live state",
-  "captured_state_basis": "Captured at PR #67; product release baseline verified against the assurance report and the current release manifest",
+  "capture_context": "HISTORICAL point-in-time source capture at PR #104; product release baseline R8.4.3 / PR #67 remains the authoritative imported product state; volatile pins are checked against the historical branch capture and the assurance report when available; not a claim about the current dirty tree or later live state",
+  "capture_mode": "HISTORICAL",
+  "captured_state_basis": "Product baseline captured at PR #67; later source inventory captured at PR #104; the two evidence coordinates are distinct",
+  "current_development": {
+    "baseline": "48ef6c5a1989b1719e86d7c43414620f58316d40 plus current working tree",
+    "cumulative_exposure": {
+      "checks": 53,
+      "status": "ATOMIC DELIVERY-LIMIT IMPLEMENTED / BROKER SNAPSHOTS OPEN"
+    },
+    "dispatch_recovery": {
+      "status": "LEASE/FENCING/HEARTBEAT IMPLEMENTED / TRUSTED TIME AND BROKER RECONCILIATION OPEN"
+    },
+    "disposition": "NO_ROUTE",
+    "execution_integration": {
+      "asan_ubsan": 334,
+      "release": 334,
+      "thread_sanitizer": "NOT_RUN"
+    },
+    "financial_lifecycle": {
+      "accounting_checks": 129,
+      "execution_checks": 334,
+      "lanes": [
+        "release",
+        "asan_ubsan"
+      ],
+      "remaining_production_blockers": [
+        "production broker-execution verifier and transport",
+        "charges, settlement and contract-note reconciliation",
+        "authenticated account snapshots and production trust custody"
+      ],
+      "reservation_reducer_checks": 167,
+      "status": "LOCAL EVIDENCE AND REPLAY IMPLEMENTED / AUTHENTICATED BROKER EVIDENCE OPEN"
+    },
+    "governance_done": {
+      "note": "Closures are scoped engineering evidence; live authorization remains NO_ROUTE",
+      "production_qualified": false,
+      "scoped_closures": 58
+    },
+    "independent_acceptance": "PENDING",
+    "local_ci": {
+      "exact_current_full_rerun": "PENDING",
+      "previous_core_and_asan_jobs": "PASS",
+      "remote_repository": "NOT USED",
+      "runner": "Colima act Ubuntu 24.04"
+    },
+    "migration": {
+      "legacy_authority_backfill": "REFUSED_REQUIRES_REAUTHORIZATION",
+      "migration_lock": "SESSION_ADVISORY_LOCK",
+      "runtime_role_separation": "OPEN",
+      "status": "CONSOLIDATED LOCALLY / DEPLOYMENT QUALIFICATION OPEN"
+    },
+    "native_checks": 14795,
+    "native_checks_lane": "ASAN_UBSAN",
+    "provider_policy": "Upstox=primary broker and primary historical/analytics source; Zerodha Kite=backup broker only; FYERS=historical data only, no execution role",
+    "python_regression": {
+      "deselected": 129,
+      "passed": 1938,
+      "selected_ci_runner": "PASS",
+      "skipped_runtime_dependent": 12,
+      "status": "PASS",
+      "subtests_passed": 2
+    },
+    "remote_ci": "NOT RECORDED",
+    "signed_admission": {
+      "checks": 32,
+      "lanes": [
+        "release",
+        "asan_ubsan"
+      ],
+      "postgresql_checks": 21,
+      "status": "IMPLEMENTED IN EXECUTION PATH / NOT LIVE QUALIFIED",
+      "thread_sanitizer": "NOT_RUN"
+    },
+    "signed_artifact_contract": {
+      "cose_sign1": true,
+      "cpp_checks": 80,
+      "deterministic_cbor": true,
+      "ed25519": true,
+      "production_keys": false,
+      "python_vectors": 20,
+      "status": "HISTORICAL EARLIER MILESTONE / SUPERSEDED BY signed_artifacts",
+      "superseded_by": "current_development.signed_artifacts"
+    },
+    "signed_artifacts": {
+      "checks": 136,
+      "independent_vectors": 34,
+      "status": "CONFORMANCE PASS / PRODUCTION KEYS OPEN"
+    },
+    "taxonomy_v2": {
+      "status": "IMPLEMENTED OFFLINE / NOT PRODUCTION QUALIFIED",
+      "tests": 85
+    },
+    "trust_root": {
+      "checks": 8,
+      "python_checks": 3,
+      "status": "STRUCTURAL TRUST SNAPSHOTS IMPLEMENTED OFFLINE / AUTHENTICATION AND CUSTODY OPEN"
+    },
+    "upstox_live_read_only": {
+      "history": {
+        "feature_entries": 348,
+        "observations": 560961,
+        "quality_failures": 0,
+        "report_sha256": "abfe75789a1cd82ee1b87869ae07cbecae69119ad5f486d2131cd88c3ef5282b",
+        "requests": 355,
+        "successful": 355
+      },
+      "instrument_records": 138251,
+      "master_sha256": "9422ffb9b1aa2f8a5d07f8adddc3f7daee36c038e0e63a4c6fd8a2bc11fc1558",
+      "qualification_scope": "bounded REST sample only; not production qualification",
+      "smoke": {
+        "report_sha256": "29adbb65c7370191acc8a76cf639492faf15ee9ba2d14f5a23f370b76071877e",
+        "requests": 8,
+        "successful": 8
+      }
+    },
+    "upstox_sandbox": {
+      "ambiguous_timeout": "UNKNOWN_NO_RETRY",
+      "analytics_token_modified": false,
+      "authenticated_orders_sent": 0,
+      "dry_run_default": true,
+      "host": "https://api-sandbox.upstox.com",
+      "keychain_validation": "PRESENT_NO_NETWORK",
+      "offline_tests": 112,
+      "operations": [
+        "place",
+        "modify",
+        "cancel"
+      ],
+      "related_upstox_tests": 243,
+      "status": "IMPLEMENTED OFFLINE / NOT PRODUCTION QUALIFIED"
+    }
+  },
   "current_workstreams": {
     "W1": "PARTIAL",
-    "W1-D": "PENDING",
-    "W10": "IMPLEMENTED (LOCAL) / NOT QUALIFIED",
+    "W1-D": "IMPLEMENTED OFFLINE / NOT QUALIFIED",
+    "W10": "IMPLEMENTED LOCALLY / NOT QUALIFIED",
     "W11": "LOCAL PASS / HOSTED GATED",
     "W12": "PARTIAL / POWER-LOSS NOT PROVEN",
     "W13": "FUTURE",
@@ -26,10 +156,17 @@
     "W19": "PROPOSED",
     "W2": "PARTIAL",
     "W20": "PROPOSED",
-    "W3": "NOT IMPLEMENTED",
+    "W21": "PARTIAL / NOT PRODUCTION ALIGNED",
+    "W22": "NOT IMPLEMENTED",
+    "W23": "NOT IMPLEMENTED",
+    "W25": "BOUNDED SAMPLE VERIFIED / NOT FULLY QUALIFIED",
+    "W26": "DECLARED / NOT QUALIFIED",
+    "W27": "OPEN / CURRENT WORKING TREE",
+    "W3": "HISTORICAL DATA ONLY / NOT QUALIFIED",
+    "W34": "IMPLEMENTED OFFLINE / NOT QUALIFIED",
     "W4": "NOT PROVEN",
     "W5": "PARTIAL",
-    "W6": "NOT IMPLEMENTED",
+    "W6": "IMPLEMENTED OFFLINE / NOT ACCEPTED",
     "W7": "INCONCLUSIVE",
     "W8": "PARTIAL",
     "W9": "NOT QUALIFIED"
@@ -103,7 +240,7 @@
   "release_scope": "PORTABLE_RESEARCH",
   "release_status": "COMPLETE",
   "release_version": "R8.4.3",
-  "report_basis": "captured from data/assurance/verification-report.json at PR #70; verified byte for byte",
+  "report_basis": "historical import from data/assurance/verification-report.json at PR #104; the report is absent from this checkout and is not independently reverified here",
   "required_gate_set": [
     "audit_disposition_evidence",
     "audit_disposition_tests",
@@ -124,7 +261,7 @@
   ],
   "runner_attestation_mechanism": "CHECKED",
   "source_commit": "7669dbe1a961514f0b4fa9dd7d1ab9b25a92ad94",
-  "source_commit_basis": "captured at PR #70; verified against git HEAD and the generated assurance report by scripts/check_release_state.py",
+  "source_commit_basis": "historical source capture at PR #104; matches the imported branch-protection capture, not the current development HEAD",
   "test_inventory": {
     "audit_disposition_tests": 38,
     "ci_security_tests": 18,
@@ -141,6 +278,6 @@
     "decision": "NO_TRADE",
     "live_execution": "DISABLED"
   },
-  "verification_captured_basis": "captured from data/assurance/verification-report.json at PR #70; verified byte for byte",
+  "verification_captured_basis": "historical digest import from data/assurance/verification-report.json at PR #104; the report is absent from this checkout and is not independently reverified here",
   "verification_report_sha256": "b9190295da56df8f2a0378d1c5b9b6ba4dc34a46f416a81b912eb418fc3dc79b"
 }
