@@ -9,7 +9,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from .schema import ExperimentError, HoldoutClaim, HoldoutReuseError, holdout_key
+from nirnay.research.experiments.schema import (
+    ExperimentError,
+    HoldoutClaim,
+    HoldoutReuseError,
+    holdout_key,
+)
 
 
 def holdout_key_for(record: dict[str, Any]) -> str:

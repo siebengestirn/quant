@@ -13,9 +13,16 @@ import math
 from collections.abc import Sequence
 from statistics import NormalDist
 
-from .leakage_detection import assert_no_holdout_leakage, detect_holdout_leakage
-from .multiple_testing import holm_adjust
-from .robustness import parameter_sensitivity, robustness_digest, segment_stability
+from nirnay.research.validation.leakage_detection import (
+    assert_no_holdout_leakage,
+    detect_holdout_leakage,
+)
+from nirnay.research.validation.multiple_testing import holm_adjust
+from nirnay.research.validation.robustness import (
+    parameter_sensitivity,
+    robustness_digest,
+    segment_stability,
+)
 
 _EULER_GAMMA = 0.5772156649015329
 _NORMAL = NormalDist()

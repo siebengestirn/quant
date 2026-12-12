@@ -21,15 +21,13 @@ this process can qualify data here: analysis emits only SYNTHETIC_OR_UNVERIFIED
 records. NO TRADE.
 
 Usage:
-    python3 python/research.py [--data data/cache/history] [--out data/reports]
-    python3 python/research.py --self-test
+    python3 -m nirnay.research.legacy [--data data/cache/history] [--out data/reports]
+    python3 -m nirnay.research.legacy --self-test
 """
 
 from __future__ import annotations
 
 import argparse
-import importlib
-import importlib.util
 import itertools
 import json
 import math
@@ -41,13 +39,13 @@ import tempfile
 from collections.abc import Callable
 from numbers import Real
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-_registry_service = importlib.import_module("instrument_registry_service")
-_provenance = importlib.import_module("data_provenance")
-_provenance_research = importlib.import_module("research_provenance")
+from nirnay.data import data_provenance as _provenance
+from nirnay.identity import registry_service as _registry_service
+from nirnay.research import legacy_dataset as _dataset
+from nirnay.research import legacy_experiments as _experiments
+from nirnay.research import provenance as _provenance_research
 
 DataClassification = _provenance.DataClassification
 ExperimentAuthorization = _provenance.ExperimentAuthorization
@@ -68,23 +66,6 @@ bind_dataset_evidence = _provenance_research.bind_dataset_evidence
 is_production_trust_root = _provenance_research.is_production_trust_root
 PRODUCTION_TRUST_ROOT = _provenance_research.PRODUCTION_TRUST_ROOT
 
-
-def _register_sibling(name: str, filename: str) -> None:
-    """Register one research sibling by path before importing it by name."""
-    if name in sys.modules:
-        return
-    sibling = Path(__file__).resolve().with_name(filename)
-    spec = importlib.util.spec_from_file_location(name, sibling)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-
-
-_register_sibling("quant_research_dataset", "research_dataset.py")
-_register_sibling("quant_research_experiments", "research_experiments.py")
-_dataset: ModuleType = importlib.import_module("quant_research_dataset")
-_experiments: ModuleType = importlib.import_module("quant_research_experiments")
 
 ValidatedDataset = _dataset.ValidatedDataset
 DatasetProvenance = _dataset.DatasetProvenance

@@ -20,7 +20,7 @@ and out of Git. Reports and raw responses can contain market data but no token.
 
 3. Eight-request smoke test (quotes, one daily history, timings and status):
 
-python3 python/upstox_live_qualification.py \
+python3 scripts/upstox_live_qualification.py \
   --live \
   --keychain-service 'NIRNAY_UPSTOX_ANALYTICS_TOKEN' \
   --keys-file data/upstox-qualification-inputs/one-key.txt \
@@ -41,7 +41,7 @@ requests.jsonl and raw/*.json, including permissions and recorded digests.
 4. After a clean smoke result, run the 58-key historical basket separately from
 intraday and option tests:
 
-python3 python/upstox_live_qualification.py \
+python3 scripts/upstox_live_qualification.py \
   --live \
   --keychain-service 'NIRNAY_UPSTOX_ANALYTICS_TOKEN' \
   --keys-file configs/providers/upstox-qualification-watchlist.txt \
@@ -63,7 +63,7 @@ comparisons require separate bounded runs and fresh instrument-master digests.
 
 UPSTOX SANDBOX V3 ORDER TESTING (ISOLATED FROM ANALYTICS AND LIVE EXECUTION)
 
-The Sandbox client is python/upstox_sandbox_orders.py. It uses only the Sandbox
+The Sandbox client is scripts/upstox_sandbox_orders.py. It uses only the Sandbox
 Access Token in macOS Keychain (service NIRNAY_UPSTOX_SANDBOX_TOKEN, account
 nirnay-prime). It does not use the Analytics Token, API Key or API Secret.
 The official host is https://api-sandbox.upstox.com. Production/HFT hosts,
@@ -79,19 +79,19 @@ retried automatically. There is no broad cancellation operation.
 1. Validate local configuration and dedicated Keychain credential presence.
    This performs no network request and does not test server connectivity:
 
-python3 python/upstox_sandbox_orders.py validate
+python3 scripts/upstox_sandbox_orders.py validate
 
 2. Preview a place-order payload without reading Keychain or making a request.
    Replace every order parameter with your explicitly selected Sandbox values:
 
-python3 python/upstox_sandbox_orders.py place \
+python3 scripts/upstox_sandbox_orders.py place \
   --params '{"quantity":1,"product":"D","validity":"DAY","price":100.5,"instrument_token":"NSE_EQ|INE669E01016","order_type":"LIMIT","transaction_type":"BUY","disclosed_quantity":0,"trigger_price":0,"is_amo":false,"slice":false}'
 
 3. ONLY AFTER explicitly authorizing the first authenticated Sandbox test, run
    the same payload with the separate confirmation flag. This sends one request
    to the Sandbox host, never to production:
 
-python3 python/upstox_sandbox_orders.py place \
+python3 scripts/upstox_sandbox_orders.py place \
   --params '{"quantity":1,"product":"D","validity":"DAY","price":100.5,"instrument_token":"NSE_EQ|INE669E01016","order_type":"LIMIT","transaction_type":"BUY","disclosed_quantity":0,"trigger_price":0,"is_amo":false,"slice":false}' \
   --confirm-sandbox-order
 
@@ -101,7 +101,7 @@ order history, fill or account-state claim follows from a Sandbox response.
 
 4. Preview modification with your actual returned order ID and new values:
 
-python3 python/upstox_sandbox_orders.py modify \
+python3 scripts/upstox_sandbox_orders.py modify \
   --params '{"order_id":"REPLACE-WITH-RETURNED-ORDER-ID","quantity":2,"validity":"DAY","price":101,"order_type":"LIMIT","disclosed_quantity":0,"trigger_price":0}'
 
 Add --confirm-sandbox-order only when authorizing that modification. The modify
@@ -109,7 +109,7 @@ request is PUT /v3/order/modify.
 
 5. Preview cancellation of exactly that order ID (never broad cancellation):
 
-python3 python/upstox_sandbox_orders.py cancel \
+python3 scripts/upstox_sandbox_orders.py cancel \
   --order-id REPLACE-WITH-RETURNED-ORDER-ID
 
 Add --confirm-sandbox-order only when authorizing that cancellation. The cancel

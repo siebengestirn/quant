@@ -37,10 +37,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-try:
-    from json_support import reject_duplicate_keys
-except ImportError:  # pragma: no cover - package import fallback
-    from .json_support import reject_duplicate_keys
+from nirnay.contracts.json_support import reject_duplicate_keys
 
 SANDBOX_BASE_URL = "https://api-sandbox.upstox.com"
 PLACE_ORDER_PATH = "/v3/order/place"

@@ -19,20 +19,17 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import importlib
 import json
 import os
-import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote_plus, urlsplit
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-_provenance = importlib.import_module("data_provenance")
+from nirnay.data import data_provenance as _provenance
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[4]
 PRODUCTION_TRUST_ROOT = ROOT / "reference-data" / "capture-trust"
 ATTESTATION_KEY_ENV = "QUANT_RESEARCH_ATTESTATION_KEY"
 _ATTESTATION_DECISION = "ADMIT_REAL_DATA_RESEARCH"

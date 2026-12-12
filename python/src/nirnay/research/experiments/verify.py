@@ -13,15 +13,15 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ...contracts.canonical_json import strict_json_loads
-from ...errors import ValidationError
-from ..data import (
+from nirnay.contracts.canonical_json import strict_json_loads
+from nirnay.errors import ValidationError
+from nirnay.research.data import (
     dataset_identity_from_manifest,
     dataset_lineage_from_manifest,
     dataset_origin_from_manifest,
 )
-from .cadence import assert_dataset_origin
-from .schema import ExperimentError, content_hash
+from nirnay.research.experiments.cadence import assert_dataset_origin
+from nirnay.research.experiments.schema import ExperimentError, content_hash
 
 EXPERIMENT_HEAD_SIGNATURE_DOMAIN = b"NIRNAY-EXPERIMENT-REGISTRY-HEAD-V1\x00"
 
@@ -65,7 +65,9 @@ def verify_head_signature(
     if key_id not in trusted_public_keys:
         raise ExperimentError("registry signing key is not present in trusted_public_keys")
     try:
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+            Ed25519PublicKey,
+        )
 
         public = base64.b64decode(trusted_public_keys[key_id], validate=True)
         signature = base64.b64decode(signature_b64, validate=True)
@@ -85,7 +87,7 @@ def verify_head_signature(
 
 def verify_dataset_binding(body: Mapping[str, Any], dataset_dir: str | Path) -> dict[str, Any]:
     """Bind a frozen record to a published immutable dataset directory."""
-    from ..point_in_time import verify_published_dataset
+    from nirnay.research.point_in_time import verify_published_dataset
 
     root = Path(dataset_dir)
     manifest_path = root / "manifest.json"

@@ -10,20 +10,17 @@ no public low-level registry writer.
 
 from __future__ import annotations
 
-import importlib
 import json
 import os
-import sys
 import uuid
 from datetime import UTC, datetime
 from enum import EnumType
 from pathlib import Path
 from typing import Any, Protocol
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-_provenance = importlib.import_module("data_provenance")
-_provenance_research = importlib.import_module("research_provenance")
-_git = importlib.import_module("research_git")
+from nirnay.data import data_provenance as _provenance
+from nirnay.research import git as _git
+from nirnay.research import provenance as _provenance_research
 
 ExperimentAuthorization = _provenance.ExperimentAuthorization
 REAL_SOURCE_CLASSES = _provenance.REAL_SOURCE_CLASSES

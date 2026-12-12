@@ -10,7 +10,7 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from ..experiments.schema import content_hash
+from nirnay.research.experiments.schema import content_hash
 
 
 def _finite_returns(returns: Sequence[float]) -> list[float]:

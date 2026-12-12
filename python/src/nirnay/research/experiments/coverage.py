@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .schema import ExperimentError
+from nirnay.research.experiments.schema import ExperimentError
 
 OBSERVATION_STATUSES: tuple[str, ...] = (
     "no_trade",

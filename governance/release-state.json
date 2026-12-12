@@ -13,7 +13,7 @@
   "capture_mode": "HISTORICAL",
   "captured_state_basis": "Product baseline captured at PR #67; later source inventory captured at PR #104; the two evidence coordinates are distinct",
   "current_development": {
-    "baseline": "7cb246cc06cc8640b290f494cccc70d84346b997",
+    "baseline": "7cb246cc06cc8640b290f494cccc70d84346b997 plus current working tree",
     "cumulative_exposure": {
       "checks": 53,
       "status": "ATOMIC DELIVERY-LIMIT IMPLEMENTED / BROKER SNAPSHOTS OPEN"
@@ -66,7 +66,7 @@
     "python_regression": {
       "constraints_sha256": "7106420f52a117520fe5de756594a441b4788af698358c6a2e842ad72461e29b",
       "deselected": 129,
-      "passed": 1939,
+      "passed": 1944,
       "python_version": "3.12.13",
       "runner": "worktree-local data/venv",
       "selected_ci_runner": "PASS",
@@ -78,7 +78,7 @@
     "repository_layout": {
       "python_package_version": "0.6.0",
       "research_namespace": "nirnay.research",
-      "status": "RESEARCH PACKAGE FLATTENED LOCALLY / G1 AND PRODUCTION QUALIFICATION OPEN"
+      "status": "PYTHON PACKAGES CONSOLIDATED LOCALLY / G1 AND PRODUCTION QUALIFICATION OPEN"
     },
     "signed_admission": {
       "checks": 32,

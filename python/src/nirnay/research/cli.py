@@ -13,15 +13,22 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from ..contracts.canonical_json import strict_json_loads
-from ..errors import ValidationError
-from .alpha_search import AlphaCosts, Bar
-from .dataset_admission import DatasetAdmissionError, admit_published_dataset
-from .experiments.registry import ExperimentRegistry
-from .experiments.schema import load_experiment
-from .experiments.search_adapter import run_registered_search
-from .market import MarketEvent, canonical_bytes, market_event_from_dict
-from .point_in_time import (
+from nirnay.contracts.canonical_json import strict_json_loads
+from nirnay.errors import ValidationError
+from nirnay.research.alpha_search import AlphaCosts, Bar
+from nirnay.research.dataset_admission import (
+    DatasetAdmissionError,
+    admit_published_dataset,
+)
+from nirnay.research.experiments.registry import ExperimentRegistry
+from nirnay.research.experiments.schema import load_experiment
+from nirnay.research.experiments.search_adapter import run_registered_search
+from nirnay.research.market import (
+    MarketEvent,
+    canonical_bytes,
+    market_event_from_dict,
+)
+from nirnay.research.point_in_time import (
     CorporateAction,
     DatasetSigner,
     PITDatasetBuilder,
@@ -31,10 +38,10 @@ from .point_in_time import (
     verify_published_dataset,
     write_dataset,
 )
-from .providers import FyersV3Normalizer, UpstoxV3Normalizer
-from .reconcile import reconcile_latest
-from .reporting import research_report_bytes
-from .reporting.comparison import compare_experiments
+from nirnay.research.providers import FyersV3Normalizer, UpstoxV3Normalizer
+from nirnay.research.reconcile import reconcile_latest
+from nirnay.research.reporting import research_report_bytes
+from nirnay.research.reporting.comparison import compare_experiments
 
 
 def _iter_jsonl(path: Path) -> Any:
@@ -567,7 +574,7 @@ def _cmd_build_dataset(args: argparse.Namespace) -> int:
         raise ValueError("no eligible rows remain after point-in-time mapping and time filters")
     signer: DatasetSigner | None = None
     if args.kms_key_id:
-        from .kms_signing import AwsKmsEd25519Signer
+        from nirnay.research.kms_signing import AwsKmsEd25519Signer
 
         signer = AwsKmsEd25519Signer.from_default_aws_credentials(
             args.kms_key_id, region_name=args.kms_region
@@ -684,7 +691,7 @@ def _cmd_register_experiment(args: argparse.Namespace) -> int:
         "previous_hash": receipt.previous_hash,
     }
     if args.kms_key_id:
-        from .kms_signing import AwsKmsEd25519Signer
+        from nirnay.research.kms_signing import AwsKmsEd25519Signer
 
         signer = AwsKmsEd25519Signer.from_default_aws_credentials(
             args.kms_key_id, region_name=args.kms_region
@@ -739,7 +746,7 @@ def _cmd_compare_experiments(args: argparse.Namespace) -> int:
 
 
 def _cmd_validation_report(args: argparse.Namespace) -> int:
-    from .validation_report import (
+    from nirnay.research.validation_report import (
         build_validation_report,
         load_frozen_record,
         validation_report_bytes,
@@ -765,7 +772,7 @@ def _cmd_validation_report(args: argparse.Namespace) -> int:
 
 
 def _cmd_run_research_job(args: argparse.Namespace) -> int:
-    from .research_jobs import run_job
+    from nirnay.research.research_jobs import run_job
 
     if args.dataset is None or args.admission is None:
         raise DatasetAdmissionError(

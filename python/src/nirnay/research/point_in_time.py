@@ -19,15 +19,15 @@ from pathlib import Path
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-from ..contracts.canonical_json import strict_json_loads
-from ..errors import ValidationError
-from .features.lineage import (
+from nirnay.contracts.canonical_json import strict_json_loads
+from nirnay.errors import ValidationError
+from nirnay.research.features.lineage import (
     FeatureLineage,
     assert_feature_lineage,
     feature_lineage_digest,
     validate_feature_lineage,
 )
-from .market import MarketEvent, canonical_bytes
+from nirnay.research.market import MarketEvent, canonical_bytes
 
 IST = ZoneInfo("Asia/Kolkata")
 DATASET_SIGNATURE_DOMAIN = b"NIRNAY-PIT-DATASET-MANIFEST-SHA256-V1\x00"

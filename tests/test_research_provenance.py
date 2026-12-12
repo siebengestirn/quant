@@ -8,17 +8,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from test_loader_support import load_test_module
+
+from nirnay.data import data_provenance as provenance
+from nirnay.research import provenance as research_provenance
 
 ROOT = Path(__file__).resolve().parent.parent
-provenance = load_test_module(
-    "quant_data_provenance_for_research_test",
-    ROOT / "python" / "data_provenance.py",
-)
-research_provenance = load_test_module(
-    "quant_research_provenance_test",
-    ROOT / "python" / "research_provenance.py",
-)
 
 
 def _digest(value: object) -> str:

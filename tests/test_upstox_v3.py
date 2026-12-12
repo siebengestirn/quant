@@ -12,10 +12,8 @@ feed.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import stat
-import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,17 +21,12 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+import nirnay.providers.upstox.rest as upstox
+from nirnay.data import verified_calendar as vc
+
 ROOT = Path(__file__).resolve().parent.parent
-SPEC = importlib.util.spec_from_file_location(
-    "quant_upstox_v3", ROOT / "python" / "upstox_v3.py"
-)
-assert SPEC is not None and SPEC.loader is not None
-upstox = importlib.util.module_from_spec(SPEC)
-sys.modules["quant_upstox_v3"] = upstox
-SPEC.loader.exec_module(upstox)
 # Same module identity as the adapter's sibling import, so calendar objects
 # built here pass the adapter's isinstance checks.
-vc = importlib.import_module("verified_calendar")
 
 CANONICAL_ID = "INE002A01018"
 OFFICIAL_ISIN = "INE585B01010"  # MARUTI, present in the pinned master.
@@ -939,7 +932,7 @@ def test_rate_limit_retries_are_bounded_and_classified() -> None:
 
 def test_module_never_imports_network_primitives() -> None:
     """Importing the adapter cannot open a socket or an HTTP connection."""
-    source = (ROOT / "python" / "upstox_v3.py").read_text(encoding="utf-8")
+    source = (ROOT / "python" / "src" / "nirnay" / "providers" / "upstox" / "rest.py").read_text(encoding="utf-8")
     assert "import socket" not in source
     assert "urlopen" not in source
     assert "requests.get" not in source

@@ -1,4 +1,4 @@
-"""Offline public-contract tests for ``python/upstox_sandbox_orders.py``.
+"""Offline public-contract tests for ``scripts/upstox_sandbox_orders.py``.
 
 Assumptions made by these tests (rather than by an implementation detail):
 
@@ -41,7 +41,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
-    "quant_upstox_sandbox_orders", ROOT / "python" / "upstox_sandbox_orders.py"
+    "quant_upstox_sandbox_orders", ROOT / "scripts" / "upstox_sandbox_orders.py"
 )
 assert SPEC is not None and SPEC.loader is not None
 module = importlib.util.module_from_spec(SPEC)
@@ -918,7 +918,7 @@ def test_module_import_constructs_no_http_client(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(module.httpx, "Client", unexpected_client)
     spec = importlib.util.spec_from_file_location(
-        "sandbox_import_guard", ROOT / "python" / "upstox_sandbox_orders.py"
+        "sandbox_import_guard", ROOT / "scripts" / "upstox_sandbox_orders.py"
     )
     assert spec is not None and spec.loader is not None
     fresh = importlib.util.module_from_spec(spec)

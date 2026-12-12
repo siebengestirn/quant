@@ -15,7 +15,7 @@ from importlib import resources
 from types import MappingProxyType
 from typing import Any
 
-from ._identity_rules import CLASS_RULES, CONTRACT_DIGEST, REFERENCE_RULES
+from nirnay.identity._rules import CLASS_RULES, CONTRACT_DIGEST, REFERENCE_RULES
 
 CONTRACT_VERSION = "v1"
 # v1 cash IDs identify the exchange-listed tradable instrument. A future

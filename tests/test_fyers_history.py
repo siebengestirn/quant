@@ -8,10 +8,8 @@ remain PENDING. The documented GET query contract and the
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import stat
-import sys
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,17 +18,12 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
+import nirnay.providers.fyers.history as fyers
+from nirnay.data import verified_calendar as vc
+
 ROOT = Path(__file__).resolve().parent.parent
-SPEC = importlib.util.spec_from_file_location(
-    "quant_fyers_history", ROOT / "python" / "fyers_history.py"
-)
-assert SPEC is not None and SPEC.loader is not None
-fyers = importlib.util.module_from_spec(SPEC)
-sys.modules["quant_fyers_history"] = fyers
-SPEC.loader.exec_module(fyers)
 # Same module identity as the adapter's sibling import, so calendar objects
 # built here pass the adapter's isinstance checks.
-vc = importlib.import_module("verified_calendar")
 
 CANONICAL_ID = "INE002A01018"
 SYMBOL = "NSE:SBIN-EQ"
@@ -242,7 +235,7 @@ def test_module_declares_offline_scope_and_no_trading() -> None:
 
 def test_no_network_primitives_or_feed_or_trading_interfaces() -> None:
     """Import cannot open a socket, use the feed endpoint or place orders."""
-    source = (ROOT / "python" / "fyers_history.py").read_text(encoding="utf-8")
+    source = (ROOT / "python" / "src" / "nirnay" / "providers" / "fyers" / "history.py").read_text(encoding="utf-8")
     for forbidden in (
         "import socket",
         "urlopen",
@@ -348,7 +341,7 @@ def test_bearer_and_json_body_contract_is_gone() -> None:
     assert "Content-Type" not in client.headers[0]
     assert not hasattr(fyers.FetchConfig(), "auth_scheme")
     assert not hasattr(fyers.FetchConfig(), "auth_header_name")
-    source = (ROOT / "python" / "fyers_history.py").read_text(encoding="utf-8")
+    source = (ROOT / "python" / "src" / "nirnay" / "providers" / "fyers" / "history.py").read_text(encoding="utf-8")
     assert "Bearer" not in source
     assert "body_b64" not in source
     assert "json.dumps(payload" not in source

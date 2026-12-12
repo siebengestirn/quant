@@ -30,32 +30,17 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
-try:
-    from exchange_calendar import (
-        CalendarDocument,
-        CalendarQuery,
-        SessionProvenance,
-        document_from_mapping,
-        load_calendar,
-        parse_calendar,
-        parse_instant,
-        query_session,
-        validate_calendar,
-    )
-except ModuleNotFoundError:  # pragma: no cover - standalone spec loading
-    import sys
-
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    _calendar_module = importlib.import_module("exchange_calendar")
-    CalendarDocument = _calendar_module.CalendarDocument
-    CalendarQuery = _calendar_module.CalendarQuery
-    SessionProvenance = _calendar_module.SessionProvenance
-    document_from_mapping = _calendar_module.document_from_mapping
-    load_calendar = _calendar_module.load_calendar
-    parse_calendar = _calendar_module.parse_calendar
-    parse_instant = _calendar_module.parse_instant
-    query_session = _calendar_module.query_session
-    validate_calendar = _calendar_module.validate_calendar
+from nirnay.data.exchange_calendar import (
+    CalendarDocument,
+    CalendarQuery,
+    SessionProvenance,
+    document_from_mapping,
+    load_calendar,
+    parse_calendar,
+    parse_instant,
+    query_session,
+    validate_calendar,
+)
 
 SCHEMA_VERSION = "pit-universe-v1"
 
@@ -480,7 +465,7 @@ def _w1_resolver(
 ) -> object:
     """Resolve lazily through the W1 bitemporal resolver contract."""
     try:
-        module = importlib.import_module("instrument_master")
+        module = importlib.import_module("nirnay.identity.master")
         return module.resolve(
             identifier, market_date=market_date, observed_at=observed_at
         )

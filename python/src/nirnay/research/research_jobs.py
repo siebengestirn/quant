@@ -1,6 +1,6 @@
 """Local, opt-in research job manifest and runner bound to an admitted release.
 
-A checked-in manifest declaresres a job id, its dataset identity and digest, the
+A checked-in manifest declares a job id, its dataset identity and digest, the
 pinned environment it was recorded against and a read-only command. The runner
 requires an explicit published dataset directory and a dataset-admission
 record, admits that release before any artifact write, checks the manifest
@@ -30,11 +30,17 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from ..contracts.canonical_json import strict_json_loads
-from ..errors import ValidationError
-from .consumer_use import PREFLIGHT_DECISION_KIND, PreflightDecision
-from .dataset_admission import DatasetAdmissionError, admit_published_dataset
-from .experiments import (
+from nirnay.contracts.canonical_json import strict_json_loads
+from nirnay.errors import ValidationError
+from nirnay.research.consumer_use import (
+    PREFLIGHT_DECISION_KIND,
+    PreflightDecision,
+)
+from nirnay.research.dataset_admission import (
+    DatasetAdmissionError,
+    admit_published_dataset,
+)
+from nirnay.research.experiments import (
     ExperimentError,
     ExperimentRegistry,
     build_search_space,
@@ -43,13 +49,16 @@ from .experiments import (
     holdout_key,
     make_attempt,
 )
-from .experiments.reproducibility import (
+from nirnay.research.experiments.reproducibility import (
     CODE_MANIFEST_SCHEMA_VERSION,
     bind_published_dataset,
     environment_digest,
     verify_code_manifest,
 )
-from .experiments.schema import NOT_APPLICABLE_INTERVAL, SYNTHETIC_ANNUALIZATION_BASIS
+from nirnay.research.experiments.schema import (
+    NOT_APPLICABLE_INTERVAL,
+    SYNTHETIC_ANNUALIZATION_BASIS,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = (
@@ -62,6 +71,13 @@ SCHEMA_PATH = (
 FEATURE_VERSION = "features.v1"
 COMMIT = "unspecified"
 COMMAND_PREFIX = ("python", "-m", "nirnay.research.cli", "verify-dataset")
+LEGACY_COMMAND_PREFIX = (
+    "python",
+    "-m",
+    "nirnay.research.quantlab.cli",
+    "verify-dataset",
+)
+COMMAND_PREFIXES = (COMMAND_PREFIX, LEGACY_COMMAND_PREFIX)
 DATASET_PLACEHOLDER = "{dataset}"
 SCHEMA_VERSION = 1
 
@@ -120,7 +136,7 @@ class JobRunResult:
 
 
 def package_code_paths() -> list[str]:
-    """List the quantlab source paths bound by the manifest code digest.
+    """List the research source paths bound by the manifest code digest.
 
     The package location is resolved from this module rather than assumed, so a
     relocated tree cannot silently produce an empty code manifest.
@@ -172,6 +188,14 @@ def load_schema() -> dict[str, Any]:
         raise ExperimentError(f"research job manifest schema is unreadable: {exc}") from exc
 
 
+def _matching_command_prefix(command: list[str]) -> tuple[str, ...]:
+    """Return the allowlisted current or legacy console prefix."""
+    for prefix in COMMAND_PREFIXES:
+        if tuple(command[: len(prefix)]) == prefix:
+            return prefix
+    raise ExperimentError("command is outside the read-only quantlab allowlist")
+
+
 def validate_manifest(payload: Any) -> dict[str, Any]:
     """Validate manifest shape and cross-field invariants; return the payload."""
     if not isinstance(payload, dict):
@@ -199,10 +223,16 @@ def validate_manifest(payload: Any) -> dict[str, Any]:
             raise ExperimentError(f"job {job_id} code_digest differs from the environment pin")
         if job["constraint_file"] != environment["python_constraint_file"]:
             raise ExperimentError(f"job {job_id} constraint_file differs from the environment pin")
-        if tuple(job["command"][: len(COMMAND_PREFIX)]) != COMMAND_PREFIX:
-            raise ExperimentError(f"job {job_id} command is not an allowlisted quantlab command")
-        if job["command"][len(COMMAND_PREFIX) :] != [DATASET_PLACEHOLDER]:
-            raise ExperimentError(f"job {job_id} command must take exactly one dataset placeholder")
+        try:
+            prefix = _matching_command_prefix(job["command"])
+        except ExperimentError as exc:
+            raise ExperimentError(
+                f"job {job_id} command is not an allowlisted quantlab command"
+            ) from exc
+        if job["command"][len(prefix) :] != [DATASET_PLACEHOLDER]:
+            raise ExperimentError(
+                f"job {job_id} command must take exactly one dataset placeholder"
+            )
     return payload
 
 
@@ -248,9 +278,8 @@ def assert_dataset_binding(job: dict[str, Any], binding: dict[str, Any]) -> None
 
 def _resolve_command(command: list[str], dataset_dir: Path) -> list[str]:
     """Substitute the dataset placeholder and confirm the command stays read-only."""
-    if tuple(command[: len(COMMAND_PREFIX)]) != COMMAND_PREFIX:
-        raise ExperimentError("refusing a command outside the read-only quantlab allowlist")
-    if command[len(COMMAND_PREFIX) :] != [DATASET_PLACEHOLDER]:
+    prefix = _matching_command_prefix(command)
+    if command[len(prefix) :] != [DATASET_PLACEHOLDER]:
         raise ExperimentError("refusing a command without exactly one dataset placeholder")
     return [sys.executable, *command[1:-1], str(dataset_dir)]
 

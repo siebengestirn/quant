@@ -6,7 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from decimal import Decimal
 
-from .market import MarketEvent
+from nirnay.research.market import MarketEvent
 
 
 @dataclass(frozen=True, slots=True)

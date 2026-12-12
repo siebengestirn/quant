@@ -13,19 +13,14 @@ against the provenance that accompanied it.
 from __future__ import annotations
 
 import hashlib
-import importlib
 import json
 import re
-import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-reject_duplicate_keys = importlib.import_module(
-    "json_support"
-).reject_duplicate_keys
+from nirnay.contracts.json_support import reject_duplicate_keys
 
 SCHEMA_VERSION = "exchange-calendar-v1"
 

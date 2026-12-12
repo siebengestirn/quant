@@ -24,14 +24,9 @@ from unittest.mock import patch
 
 import pytest
 
+import nirnay.providers.fyers.socket as fyers_socket
+
 ROOT = Path(__file__).resolve().parent.parent
-SPEC = importlib.util.spec_from_file_location(
-    "quant_fyers_socket", ROOT / "python" / "fyers_socket.py"
-)
-assert SPEC is not None and SPEC.loader is not None
-fyers_socket = importlib.util.module_from_spec(SPEC)
-sys.modules["quant_fyers_socket"] = fyers_socket
-SPEC.loader.exec_module(fyers_socket)
 
 SYMBOL = "NSE:SBIN-EQ"
 INDEX = "NSE:NIFTY50-INDEX"
@@ -951,7 +946,8 @@ def test_import_performs_no_network_io():
     """Importing the adapter never touches a socket."""
     probe_name = "quant_fyers_socket_probe"
     probe_spec = importlib.util.spec_from_file_location(
-        probe_name, ROOT / "python" / "fyers_socket.py"
+        probe_name,
+        ROOT / "python" / "src" / "nirnay" / "providers" / "fyers" / "socket.py",
     )
     assert probe_spec is not None and probe_spec.loader is not None
     probe = importlib.util.module_from_spec(probe_spec)

@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..experiments.schema import (
+from nirnay.research.experiments.schema import (
     ExperimentError,
     content_hash,
     validate_complete_trial_accounting,
     validate_registered_experiment,
 )
-from ..experiments.store import ExperimentRegistry
-from ..validation.leakage_detection import assert_no_holdout_leakage
+from nirnay.research.experiments.store import ExperimentRegistry
+from nirnay.research.validation.leakage_detection import (
+    assert_no_holdout_leakage,
+)
 
 
 class ComparisonError(ExperimentError):

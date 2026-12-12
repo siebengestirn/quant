@@ -8,11 +8,17 @@ already admitted, externally published dataset and is not exercised here.
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
 
 import pytest
 
 from nirnay.research.experiments import ExperimentError
 from nirnay.research.research_jobs import (
+    COMMAND_PREFIX,
+    DATASET_PLACEHOLDER,
+    LEGACY_COMMAND_PREFIX,
+    _resolve_command,
     default_job,
     environment_block,
     validate_manifest,
@@ -95,3 +101,18 @@ def test_pure_manifest_cross_field_invariants(environment: dict) -> None:
     duplicate["jobs"].append(dict(duplicate["jobs"][0]))
     with pytest.raises(ExperimentError, match="duplicate"):
         validate_manifest(duplicate)
+
+
+@pytest.mark.parametrize("prefix", [COMMAND_PREFIX, LEGACY_COMMAND_PREFIX])
+def test_current_and_legacy_console_prefixes_are_accepted(
+    environment: dict, prefix: tuple[str, ...]
+) -> None:
+    command = [*prefix, DATASET_PLACEHOLDER]
+    manifest = _manifest(environment)
+    manifest["jobs"][0]["command"] = command
+
+    assert validate_manifest(manifest)["jobs"][0]["command"] == command
+    resolved = _resolve_command(command, Path("/admitted/dataset"))
+
+    assert resolved[0] == sys.executable
+    assert resolved[1:] == ["-m", prefix[2], "verify-dataset", "/admitted/dataset"]

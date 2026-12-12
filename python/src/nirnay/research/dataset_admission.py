@@ -28,8 +28,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from ..contracts.canonical_json import strict_json_loads
-from ..errors import ValidationError
+from nirnay.contracts.canonical_json import strict_json_loads
+from nirnay.errors import ValidationError
 
 ADMISSION_CONTRACT_VERSION = 1
 # The exact consumer-operation set of the historical v1 contract at
@@ -710,8 +710,10 @@ def load_admission(path: str | Path) -> object:
 
 def admit_published_dataset(dataset_dir: str | Path, admission_path: str | Path) -> dict[str, Any]:
     """Bind a validated admission record to the exact published release."""
-    from .experiments.reproducibility import bind_published_dataset
-    from .point_in_time import verify_published_dataset
+    from nirnay.research.experiments.reproducibility import (
+        bind_published_dataset,
+    )
+    from nirnay.research.point_in_time import verify_published_dataset
 
     receipt = validate_dataset_admission(load_admission(admission_path))
     root = Path(dataset_dir)

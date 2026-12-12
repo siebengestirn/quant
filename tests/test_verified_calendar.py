@@ -7,22 +7,15 @@ fixture. No official NSE calendar value is asserted and no network is used.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+from nirnay.data import verified_calendar as vc
+
 ROOT = Path(__file__).resolve().parent.parent
-SPEC = importlib.util.spec_from_file_location(
-    "quant_verified_calendar", ROOT / "python" / "verified_calendar.py"
-)
-assert SPEC is not None and SPEC.loader is not None
-vc = importlib.util.module_from_spec(SPEC)
-sys.modules["quant_verified_calendar"] = vc
-SPEC.loader.exec_module(vc)
 
 SYNTHETIC_SESSIONS: tuple[str, ...] = (
     "2024-01-02",

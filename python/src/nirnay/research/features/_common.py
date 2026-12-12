@@ -15,8 +15,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from .._canonical import content_hash
-from .lineage import FeatureLineage
+from nirnay.research._canonical import content_hash
+from nirnay.research.features.lineage import FeatureLineage
 
 DEFINITION_DOMAIN = b"NIRNAY-FEATURE-DEFINITION-V1\x00"
 

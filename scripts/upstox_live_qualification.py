@@ -31,10 +31,7 @@ from urllib.parse import quote
 
 import httpx
 
-try:
-    from json_support import reject_duplicate_keys
-except ImportError:  # pragma: no cover - package import fallback
-    from .json_support import reject_duplicate_keys
+from nirnay.contracts.json_support import reject_duplicate_keys
 
 BASE_URL = "https://api.upstox.com"
 ALLOWED_HOST = "api.upstox.com"

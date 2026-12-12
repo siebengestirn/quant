@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import gzip
 import hashlib
-import importlib.util
 import io
 import itertools
 import json
 import os
-import sys
 import zipfile
 from email.message import Message
 from pathlib import Path
@@ -17,26 +15,10 @@ from pathlib import Path
 import pytest
 from fetcher_test_support import stub_retrieval
 
+from nirnay.identity import master as im
+from nirnay.identity import snapshot_fetcher as fetcher
+
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def _load_module(name: str, path: Path):
-    """Load a standalone module from an absolute repository path."""
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-im = _load_module(
-    "quant_instrument_master", ROOT / "python" / "instrument_master.py"
-)
-fetcher = _load_module(
-    "quant_fetch_instrument_snapshots",
-    ROOT / "scripts" / "fetch_instrument_snapshots.py",
-)
 REAL_DOWNLOAD = fetcher.download
 
 PROVENANCE = ROOT / "governance" / "instrument-master-snapshots.json"
@@ -1773,7 +1755,7 @@ def test_converter_preserves_unknown_effective_dates(
     upstox_data, fyers_data
 ) -> None:
     """Pinned snapshots give observation evidence, never validity bounds."""
-    rows = im.observations_from_snapshots()
+    rows = fetcher.observations_from_snapshots()
     assert rows
     assert all(row.valid_from is None and row.valid_to is None for row in rows)
     digests = {meta.decoded_sha256 for meta in METAS.values()}

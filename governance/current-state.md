@@ -21,13 +21,20 @@ production release attestation.
 - Phase 1 flattened the canonical research package to `nirnay.research` and its
   suite to `tests/research/`, with package version 0.6.0. The `nirnay-quantlab`
   console entry point remains supported.
-- The full pinned Python 3.12 suite passed after the move: 1,939 tests, 12 skips,
-  129 deselections and 2 subtests. Logs are under
+- The full pinned Python 3.12 suite passed after the move: 1,939 tests, 12
+  skips, 129 deselections and 2 subtests. Logs are under
   `logs/tests/layout-research-flatten/`.
+- Phase 2 consolidated data, identity, provider, legacy research, and
+  operational modules behind the canonical package boundaries. The full pinned
+  suite then passed 1,944 tests with 12 skips, 129 deselections, and 2 subtests.
+  Logs are under `logs/tests/layout-consolidation-final-3/`.
+- Fresh Release and ASan/UBSan builds each passed all 14 runnable CTest targets.
+  The destructive PostgreSQL execution target skipped because no disposable
+  database reset was authorized for these runs.
 - Component contracts and migration rules are documented in
   `docs/architecture/repository-layout.md` and
-  `docs/migrations/python-research-layout-v0.6.md`. Provider, identity, C++ and
-  operational layout work remains in progress; G1 is not complete.
+  `docs/migrations/python-research-layout-v0.6.md`. Native dependency-boundary
+  and production qualification work remains open; G1 is not complete.
 
 ## Recorded working-tree evidence
 
@@ -45,10 +52,11 @@ below; production and independent acceptance remain absent.
 - ASan/UBSan component checks: signed artifacts 136, trust root 8,
   authenticated registry 27, route authority 24, exposure 53, accounting 129,
   and financial reservation lifecycle 167, all with zero failures.
-- Complete Python regression: **1,939 passed, 12 runtime-dependent skips, 129
-  deselected, and 2 subtests passed**. The selected CI runner also passed every
-  group, including the dataset-identity and instrument-identity suites.
-- Scoped governance closures: **58 scoped closures**; `production_qualified=false`.
+- Complete Python regression: **1,944 passed, 12 runtime-dependent skips, 129
+  deselected, and 2 subtests passed**. Every local runner group passed,
+  including the migrated dataset-identity and instrument-identity suites.
+- Scoped governance closures: **58 scoped closures**;
+  `production_qualified=false`.
   These are scoped local engineering records, not independent acceptance.
 - No current ThreadSanitizer or hosted native-q result is claimed. Native-q
   runtime cases skipped in this environment. No current remote CI run or clean
@@ -62,14 +70,15 @@ the baseline commit, not copied from the imported completion summary:
 - Release build completed all 64 build steps with KDB-X disabled.
 - The full offline Python runner passed 1,939 tests under worktree-local Python
   3.12.13 with pinned constraints, with 12 runtime-dependent skips, 129
-  deselected cases and 2 subtests. Logs are under `logs/tests/`. This includes 119 focused
-  governance tests and 112 offline Sandbox tests.
+  deselected cases and 2 subtests. Logs are under `logs/tests/`. This includes
+  119 focused governance tests and 112 offline Sandbox tests.
 - Native unit checks passed 14,795/14,795; the SPSC concurrency check and
   configuration validation passed.
 - Offline component checks passed with zero failures: signed artifacts 136,
   trust root 8, authenticated registry 27, route authority 24, exposure 53,
   accounting 129 and financial reservation lifecycle 167.
-- Signed admission passed 11 local checks with `admission_postgresql=NOT_OBSERVED`.
+- Signed admission passed 11 local checks with
+  `admission_postgresql=NOT_OBSERVED`.
   The 21 PostgreSQL admission checks and destructive execution integration were
   not run in this review. No networked doctor, credential, broker-order or
   shared-database operation was invoked.
@@ -121,8 +130,8 @@ before commit as well as through the public read-only verifier.
 
 ## Isolated Upstox Sandbox integration
 
-`python/upstox_sandbox_orders.py` implements only V3 place, modify and cancel on
-`https://api-sandbox.upstox.com`. The dedicated Sandbox Keychain item is
+`scripts/upstox_sandbox_orders.py` implements only V3 place, modify and cancel
+on `https://api-sandbox.upstox.com`. The dedicated Sandbox Keychain item is
 `NIRNAY_UPSTOX_SANDBOX_TOKEN` / `nirnay-prime`; the Analytics token and API
 Key/Secret are not used. Production/HFT hosts, localhost, arbitrary hosts and
 redirects are rejected. Streaming response limits, strict JSON, payload schemas,

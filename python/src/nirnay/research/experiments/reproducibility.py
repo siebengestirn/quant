@@ -19,15 +19,15 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from ...contracts.canonical_json import strict_json_loads
-from ...errors import ValidationError
-from ..data import (
+from nirnay.contracts.canonical_json import strict_json_loads
+from nirnay.errors import ValidationError
+from nirnay.research.data import (
     dataset_identity_from_manifest,
     dataset_lineage_from_manifest,
     dataset_origin_from_manifest,
 )
-from ..market import canonical_bytes
-from .schema import ExperimentError, content_hash
+from nirnay.research.experiments.schema import ExperimentError, content_hash
+from nirnay.research.market import canonical_bytes
 
 CODE_MANIFEST_SCHEMA_VERSION = 1
 _CODE_MANIFEST_DOMAIN = b"NIRNAY-RESEARCH-CODE-MANIFEST-V1\x00"

@@ -1,4 +1,4 @@
-from .black_scholes import (
+from nirnay.research.options.black_scholes import (
     Greeks,
     OptionRight,
     black_scholes_greeks,

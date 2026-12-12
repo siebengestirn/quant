@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, is_dataclass
 from decimal import Decimal
 from typing import Protocol
 
-from .market import MarketEvent, canonical_bytes
+from nirnay.research.market import MarketEvent, canonical_bytes
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,21 +6,14 @@ synthetic record constructed by this test module and labelled as such.
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
+from nirnay.data import exchange_calendar as cal
+
 ROOT = Path(__file__).resolve().parent.parent
-SPEC = importlib.util.spec_from_file_location(
-    "quant_exchange_calendar", ROOT / "python" / "exchange_calendar.py"
-)
-assert SPEC is not None and SPEC.loader is not None
-cal = importlib.util.module_from_spec(SPEC)
-sys.modules["quant_exchange_calendar"] = cal
-SPEC.loader.exec_module(cal)
 
 SOURCE = "SYNTHETIC-CALENDAR-FIXTURE-NOT-NSE"
 CAPTURED = "2024-01-01T00:00:00Z"

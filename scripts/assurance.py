@@ -42,8 +42,8 @@ CPP_FILES = (
     + [ROOT / "tests" / "tests.cpp"]
 )
 PY_FILES = [
-    ROOT / "python" / "dataset_contract.py",
-    ROOT / "python" / "research.py",
+    ROOT / "python" / "src" / "nirnay" / "data" / "dataset_contract.py",
+    ROOT / "python" / "src" / "nirnay" / "research" / "legacy.py",
     ROOT / "tests" / "test_dataset_contract.py",
     ROOT / "tests" / "test_research.py",
     ROOT / "tests" / "test_kdbx.py",
@@ -621,7 +621,7 @@ def run_checks(gate: Gate, allow_dirty: bool) -> None:
     gate.run(
         "Python research self-test",
         lambda: command(
-            ["python3", str(ROOT / "python" / "research.py"), "--self-test"]
+            ["python3", "-m", "nirnay.research.legacy", "--self-test"]
         ).returncode
         == 0,
     )

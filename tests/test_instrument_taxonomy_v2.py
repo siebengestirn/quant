@@ -15,8 +15,8 @@ import pytest
 from capability_test_support import IsolatedCapabilityRegistry
 from jsonschema import Draft202012Validator
 
-from nirnay.instrument_identity import derive_instrument_id as derive_v1
-from nirnay.instruments import (
+from nirnay.identity.identity import derive_instrument_id as derive_v1
+from nirnay.identity.models import (
     VENUES,
     AliasCollisionError,
     AliasRegistry,
@@ -646,7 +646,7 @@ def test_capability_revocation_and_expiry_deny() -> None:
     with pytest.raises(CapabilityConflictError):
         registry.register(_successor(revoked, "LIVE_QUALIFIED", 8))
     # Expiry via verified migration import (verified migration path).
-    from nirnay.instruments import MigrationAttestation
+    from nirnay.identity.models import MigrationAttestation
 
     expiring = IsolatedCapabilityRegistry()
     record = _capability(
@@ -670,7 +670,7 @@ def test_capability_revocation_and_expiry_deny() -> None:
 
 
 def test_test_only_registry_cannot_authorize_production() -> None:
-    import nirnay.instruments as instruments
+    import nirnay.identity.models as instruments
 
     assert not hasattr(instruments, "IsolatedCapabilityRegistry")
     test_registry = IsolatedCapabilityRegistry()
@@ -768,7 +768,7 @@ def test_identity_record_required_fields_match_schema() -> None:
 
 
 def test_identity_rules_immutable() -> None:
-    import nirnay.instruments as instruments
+    import nirnay.identity.models as instruments
 
     with pytest.raises(TypeError):
         instruments.V2_IDENTITY_FIELDS["REIT"] = ("isin",)  # type: ignore[index]
@@ -874,7 +874,7 @@ def test_provider_unknown_and_kind_mismatch() -> None:
 
 
 def test_hk_jurisdiction_valid_but_unseeded_denies() -> None:
-    from nirnay.instruments import JURISDICTIONS
+    from nirnay.identity.models import JURISDICTIONS
 
     assert "HK" in JURISDICTIONS
     registry = CapabilityRegistry()
@@ -933,7 +933,7 @@ def test_repeated_degraded_cycles_recover_to_immediate_previous_state() -> None:
 
 
 def test_migration_requires_authenticated_attestation() -> None:
-    from nirnay.instruments import MigrationAttestation
+    from nirnay.identity.models import MigrationAttestation
 
     record = _capability("LIVE_QUALIFIED", effective_from_ns=1, recorded_at_ns=1)
     registry = IsolatedCapabilityRegistry()

@@ -15,8 +15,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ..errors import IntegrityError, ValidationError
-from .canonical_json import strict_json_loads as _strict_json_loads
+from nirnay.contracts.canonical_json import (
+    strict_json_loads as _strict_json_loads,
+)
+from nirnay.errors import IntegrityError, ValidationError
 
 
 def strict_json_loads(

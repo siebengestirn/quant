@@ -850,8 +850,13 @@ class PointInTimeTests(unittest.TestCase):
     def test_signed_dataset_requires_trusted_key_and_verifies_detached_signature(self):
         import base64
 
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+            Ed25519PrivateKey,
+        )
+        from cryptography.hazmat.primitives.serialization import (
+            Encoding,
+            PublicFormat,
+        )
 
         event = self._event()
         listing = PITListing(

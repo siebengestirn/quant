@@ -13,12 +13,15 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..contracts.canonical_json import strict_json_loads
-from ..errors import ValidationError
-from .experiments.schema import ExperimentError, content_hash
-from .experiments.store import ExperimentRegistry
-from .experiments.verify import verify_chain, verify_dataset_binding
-from .reporting.comparison import (
+from nirnay.contracts.canonical_json import strict_json_loads
+from nirnay.errors import ValidationError
+from nirnay.research.experiments.schema import ExperimentError, content_hash
+from nirnay.research.experiments.store import ExperimentRegistry
+from nirnay.research.experiments.verify import (
+    verify_chain,
+    verify_dataset_binding,
+)
+from nirnay.research.reporting.comparison import (
     RESEARCH_WARNING,
     ComparisonError,
     _assert_frozen,

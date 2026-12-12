@@ -5,12 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from test_loader_support import load_test_module
+
+from nirnay.data import data_provenance as provenance
 
 ROOT = Path(__file__).resolve().parent.parent
-provenance = load_test_module(
-    "quant_data_provenance_test", ROOT / "python" / "data_provenance.py"
-)
 
 
 def test_enum_vocabulary_is_exact():

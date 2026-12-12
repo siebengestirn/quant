@@ -12,7 +12,7 @@ import hashlib
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from ..market import canonical_bytes
+from nirnay.research.market import canonical_bytes
 
 
 def _is_sha256(value: Any) -> bool:

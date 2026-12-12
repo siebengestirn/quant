@@ -12,25 +12,19 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_loader_support import load_test_module
+
+from nirnay.data import data_provenance as provenance
+from nirnay.data import dataset_contract as DATASET_CONTRACT
+from nirnay.identity import master as im
+from nirnay.identity import registry_service as svc
+from nirnay.research import legacy as research
+from nirnay.research import legacy_experiments as experiments
+from nirnay.research import provenance as research_provenance
 
 ROOT = Path(__file__).resolve().parent.parent
-research = load_test_module("quant_research", ROOT / "python" / "research.py")
-provenance = load_test_module(
-    "quant_data_provenance_for_research",
-    ROOT / "python" / "data_provenance.py",
-)
-research_provenance = load_test_module(
-    "quant_research_provenance_for_research",
-    ROOT / "python" / "research_provenance.py",
-)
 PRODUCTION_ADMISSION_ERROR = (
     "production admission requires an external verifier service and is not "
     "available in this process"
-)
-experiments = load_test_module(
-    "quant_research_experiments_bypass_test",
-    ROOT / "python" / "research_experiments.py",
 )
 
 
@@ -275,11 +269,6 @@ def _write_pit_fixtures(tmp_path: Path, dates: list[str]) -> tuple[Path, Path]:
     calendar = tmp_path / "sessions.txt"
     calendar.write_text("\n".join(dates) + "\n")
     return status, calendar
-
-
-DATASET_CONTRACT = load_test_module(
-    "quant_dataset_contract_test", ROOT / "python" / "dataset_contract.py"
-)
 
 
 def _write_manifest(directory: Path) -> None:
@@ -535,7 +524,8 @@ def _run_cli(data: Path, out: Path, *extra: str) -> tuple[int, dict]:
     completed = subprocess.run(
         [
             sys.executable,
-            str(ROOT / "python" / "research.py"),
+            "-m",
+            "nirnay.research.legacy",
             "--data",
             str(data),
             "--out",
@@ -1247,14 +1237,6 @@ def test_feature_path_accepts_attribute_results_and_rejects_missing():
 
 def test_service_bound_resolver_integrates_with_dataset_path(tmp_path):
     """The optional resolver accepts a provider-bound registry service."""
-    im = load_test_module(
-        "quant_instrument_master_research_test",
-        ROOT / "python" / "instrument_master.py",
-    )
-    svc = load_test_module(
-        "quant_registry_service_research_test",
-        ROOT / "python" / "instrument_registry_service.py",
-    )
     identity = "NSE-CASH-RESEARCH-TEST"
     observed_at = "2025-12-31T09:00:00Z"
 
@@ -1922,10 +1904,6 @@ def test_unauthorized_approval_identity_never_real(tmp_path):
 def test_low_level_registry_writer_is_private(tmp_path):
     """12/12: no public low-level writer can bypass sink admission."""
     assert not hasattr(research, "register_experiment")
-    experiments = load_test_module(
-        "quant_research_experiments_privacy_check",
-        ROOT / "python" / "research_experiments.py",
-    )
     assert not hasattr(experiments, "register_experiment")
     assert callable(experiments._append_registry_entry)
     missing = "register_experiment"

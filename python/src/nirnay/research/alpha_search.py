@@ -14,8 +14,8 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from statistics import NormalDist
 
-from .multiple_testing import holm_adjust
-from .validation import cscv_pbo, deflated_sharpe_ratio
+from nirnay.research.multiple_testing import holm_adjust
+from nirnay.research.validation import cscv_pbo, deflated_sharpe_ratio
 
 
 @dataclass(frozen=True, slots=True)

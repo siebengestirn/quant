@@ -6,7 +6,7 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from ..errors import ValidationError
+from nirnay.errors import ValidationError
 
 
 def _check_json_value(value: Any, path: str = "$", *, allow_floats: bool = False) -> None:

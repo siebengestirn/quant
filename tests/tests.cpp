@@ -4818,7 +4818,7 @@ void TestRiskPersistenceFailurePoisonsAuthority() {
 }
 
 void TestFeatureCrossLanguage() {
-  // Independent reference values produced by python/research.py on this exact
+  // Independent reference values produced by python/src/nirnay/research/legacy.py on this exact
   // unequal-volume fixture. Tolerance-based equivalence is required.
   std::vector<Candle> candles;
   for (int i = 0; i < 25; ++i) {

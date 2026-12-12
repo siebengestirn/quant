@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-from ._common import (
+from nirnay.research.features._common import (
     FeatureBatch,
     FeatureRow,
     OhlcvBar,

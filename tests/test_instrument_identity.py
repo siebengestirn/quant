@@ -7,8 +7,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-from instrument_master import observation
-from nirnay.instrument_identity import (
+from nirnay.identity.identity import (
     IdentityError,
     RegistryRecord,
     RegistryRevision,
@@ -28,6 +27,7 @@ from nirnay.instrument_identity import (
     verify_definition_document,
     verify_resolution_proof,
 )
+from nirnay.identity.master import observation
 from nirnay.research.providers import FyersV3Normalizer, UpstoxV3Normalizer
 
 ROOT = Path(__file__).resolve().parents[1]

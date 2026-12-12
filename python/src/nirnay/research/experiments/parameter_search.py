@@ -12,8 +12,12 @@ import itertools
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from .schema import ExperimentError, content_hash, make_attempt
-from .store import ExperimentRegistry
+from nirnay.research.experiments.schema import (
+    ExperimentError,
+    content_hash,
+    make_attempt,
+)
+from nirnay.research.experiments.store import ExperimentRegistry
 
 CLAIM_BOUNDARY = "research_screening_only_not_alpha_certification"
 
@@ -96,7 +100,9 @@ def grid_search(
     The returned receipt comes from an append_result call, so the registry
     enforces holdout disclosure, accounting and immutability.
     """
-    from .search_adapter import assert_registered_for_search
+    from nirnay.research.experiments.search_adapter import (
+        assert_registered_for_search,
+    )
 
     row = assert_registered_for_search(registry, experiment_id)
     registered = row.body

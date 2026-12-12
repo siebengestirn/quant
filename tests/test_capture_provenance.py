@@ -3,27 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
-import sys
 from pathlib import Path
 
+from nirnay.data import capture_provenance as capture
+
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def _load_module(name: str, path: Path):
-    """Load a standalone module from an absolute repository path."""
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-capture = _load_module(
-    "quant_capture_provenance_test",
-    ROOT / "python" / "capture_provenance.py",
-)
 UNKNOWN = capture.UNKNOWN
 DIGEST = hashlib.sha256(b"captured bytes").hexdigest()
 

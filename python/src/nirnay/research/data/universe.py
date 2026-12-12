@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from .._canonical import content_hash
+from nirnay.research._canonical import content_hash
 
 
 @dataclass(frozen=True, slots=True)

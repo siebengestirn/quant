@@ -2,20 +2,13 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
-from test_loader_support import load_test_module
+from nirnay.identity import master as im
+from nirnay.identity import registry_service as service
+from nirnay.identity import snapshot_fetcher as fetcher
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "python"))
-im = load_test_module(
-    "instrument_master", ROOT / "python" / "instrument_master.py"
-)
-service = load_test_module(
-    "instrument_registry_service",
-    ROOT / "python" / "instrument_registry_service.py",
-)
 
 CID = "NSE-CASH-SERVICE-TEST"
 OLD_KEY = "TOKEN_OLD"
@@ -329,7 +322,7 @@ def test_pinned_snapshots_do_not_claim_live_validity() -> None:
     """Default loading is offline and never asserts live effective dates."""
     provenance = ROOT / "governance" / "instrument-master-snapshots.json"
     meta = im.load_provenance(provenance)[im.PROVIDER_FYERS]
-    rows = im.observations_from_snapshots()
+    rows = fetcher.observations_from_snapshots()
     alias_row = next(
         row
         for row in rows

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .instrument_identity import (
+from nirnay.identity.identity import (
     ResolutionProof,
     canonical_json,
     contract_digest,
@@ -35,7 +35,7 @@ def write_identity_sidecar(
     output_path: Path | None = None,
 ) -> Path:
     """Validate a proof and write its dataset sidecar atomically enough for review."""
-    from .instrument_identity import verify_resolution_proof
+    from nirnay.identity.identity import verify_resolution_proof
 
     verify_resolution_proof(proof, revision)
     payload = sidecar_payload(manifest_path.read_bytes(), proof)
@@ -52,7 +52,7 @@ def read_identity_sidecar(
     sidecar_path: Path | None = None,
 ) -> dict:
     """Verify manifest, revision and proof binding before returning the sidecar."""
-    from .instrument_identity import verify_resolution_proof
+    from nirnay.identity.identity import verify_resolution_proof
 
     source = sidecar_path or manifest_path.with_name(SIDECAR_NAME)
     payload = json.loads(source.read_text(encoding="utf-8"))

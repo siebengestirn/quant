@@ -6,7 +6,7 @@ Only tests import this module. Production defaults deny every qualified decision
 
 from __future__ import annotations
 
-from nirnay.instruments import CapabilityRecord, CapabilityRegistry
+from nirnay.identity.models import CapabilityRecord, CapabilityRegistry
 
 
 class FakeEvidenceVerifier:

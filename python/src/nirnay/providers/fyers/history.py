@@ -1,34 +1,44 @@
 #!/usr/bin/env python3
-"""Read-only Upstox V3 historical daily candle adapter.
+"""OFFLINE FYERS historical daily-candle adapter only.
 
-Live provider qualification remains PENDING: no credentials are bundled and
-no test in this module contacts the provider.
-No authenticated or live request is made by default. HTTP transport is
-injected and ``fetch_daily`` refuses to run unless the caller explicitly sets
-``enable_network=True``. Tokens are supplied per call, are never stored,
-logged or written to the raw-response manifest. Historical REST qualification
-does NOT qualify the live WebSocket feed; that is a separate authenticated
-transport.
+Verification is offline only: no live qualification is claimed. No credential
+is bundled, no test in this module contacts a provider, and importing the
+module performs no network I/O.
+HTTP transport is injected, the token is supplied per call, and network use
+requires an explicit ``enable_network=True`` opt-in. Tokens are never stored,
+rendered, logged or written to a raw-response manifest.
 
-The official V3 REST route implemented here is
-``GET /v3/historical-candle/{instrument_key}/days/1/{to_date}/{from_date}``.
-The candle UNIT (``days``) is a separate path segment from the INTERVAL
-(``1``): ``UNIT = "days"`` and ``INTERVAL = "1"``, with ``DEFAULT_UNIT`` and
-``DEFAULT_INTERVAL`` as their defaults. ``FetchConfig(unit="days",
-interval="1")`` is the only accepted configuration. The instrument key is
-percent-encoded with ``quote(key, safe="")``, so ``NSE_EQ|INE585B01010``
-becomes ``NSE_EQ%7CINE585B01010``. No query parameters are appended. Requests
-carry ``Authorization: Bearer <token>`` and return a JSON body of
-``{"status":"success","data":{"candles":[[ts,o,h,l,c,v,oi], ...]}}``.
-Timestamps are exchange-local ISO-8601 values with an explicit UTC offset.
-Open interest follows the canonical sentinel contract: -1 is unavailable,
->= 0 is available, < -1 is invalid and values must be below 2**63.
+Scope and separation
+--------------------
+This module implements the read-only FYERS Historical Data REST contract:
+``GET https://api-t1.fyers.in/data/history`` with URL query parameters for
+symbol, resolution, date format, date range and continuation/open-interest
+flags. There is NO request body. Historical REST is SEPARATE from the live
+FYERS Data Socket (the WebSocket market feed in ``fyers_socket.py``). Feed
+transport uses a different policy and must NOT reuse this one. This module
+has NO order, trade or account capability. Decision: NO TRADE.
 
-CLI/help contract (documentation only; this module ships no command line):
-``--unit days --interval 1 --to-date 2026-11-27 --from-date 2026-11-13`` with
-instrument key ``NSE_EQ|INE585B01010`` selects the route above. ``--unit``
-names the candle unit and ``--interval`` the interval within that unit; they
-are distinct concepts and neither is a query parameter. See ``CLI_HELP``.
+Documented request and response contract
+----------------------------------------
+The FYERS API Standards page documents ``Authorization: app_id:access_token``
+and the historical-data page documents GET on ``/data/history``. Query
+parameters: ``symbol``, ``resolution="D"``, ``date_format="1"``
+(yyyy-mm-dd), ``range_from``, ``range_to``, ``cont_flag="0"`` and
+``oi_flag`` (``"0"`` or ``"1"``). Daily requests are limited to 366 days,
+Market Data permission is required, and standard/intraday plan entitlements
+apply. The response is ``{"s":"ok","code":200,"message":"",
+"candles":[[epoch,open,high,low,close,volume], ...]}``; with ``oi_flag=1``
+a seventh open-interest value is present. Epochs are Unix seconds and are
+normalized to Asia/Kolkata to derive ``market_date``.
+
+Qualification caveats
+---------------------
+The data host ``api-t1.fyers.in`` is the host stated on the FYERS API page;
+it MUST be confirmed against the account entitlement before any live use.
+The ``app_id:access_token`` header convention and all entitlement details
+are likewise not live-verified here: all evidence is offline against
+injected, official-shape responses. Neither the app id nor the token is
+stored, logged or echoed.
 
 Outcome status is explicit and only a verified calendar artifact can produce
 ``PARTIAL`` or ``COMPLETE``. A plain list, a callable or a caller assertion is
@@ -39,55 +49,36 @@ Weekdays are never inferred. A successful HTTP response is not complete
 history: no official NSE calendar artifact is shipped with this adapter, and
 any calendar used for a completeness claim must be independently verified.
 
-Transport hardening (PR #78) is fail-closed and entirely offline: requests
-are limited to two explicit host allowlists (production api.upstox.com and
-the separate sandbox api-sandbox.upstox.com), HTTPS only, with no credentials,
-query, fragment, traversal, unexpected port or unexpected path prefix.
-Redirects must stay on the same allowlisted host over HTTPS and are bounded.
-Client calls carry a bounded timeout when the injected client accepts one,
-responses are size-limited (including streamed reads), and client exception
-text (which may contain a token) is never propagated, logged or stored.
-
-Transport policy (PR #84) is checked in code before the first request: an
-injected client is accepted only when automatic redirects are disabled at the
-client or call level. A client that signals auto-following and cannot be
-pinned to manual handling is rejected without sending a token. Every redirect
-hop is inspected separately and credentials are rebuilt for each approved
-destination. The enforced policy is recorded in the raw manifest.
-
-Live WebSocket Market Feed V3 is a separate authenticated transport with its
-own endpoint and redirect policy. It must NOT reuse this historical HTTP
-redirect policy; a dedicated Market Feed V3 adapter is future work and is not
-implemented in this module.
+Transport hardening is fail-closed: HTTPS only, the single allowlisted host
+``api-t1.fyers.in``, no URL credentials, fragment, traversal or extra port,
+no automatic redirect following, per-hop redirect validation, bounded
+redirects, timeouts and response sizes, rate-limit handling, and sanitised
+transport exceptions that never include the app id, token or headers. Raw
+response bytes are preserved exactly and hashed with SHA-256; no SDK object
+is ever re-serialized and called raw.
 """
 
 from __future__ import annotations
 
 import hashlib
-import importlib
 import inspect
 import json
 import math
 import os
 import re
 import stat
-import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from urllib.parse import quote, unquote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urlencode, urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-reject_duplicate_keys = importlib.import_module(
-    "json_support"
-).reject_duplicate_keys
-# Loaded through the same sibling-module path as json_support: no plain-name
-# import at module import time that would break importlib path loading.
-_verified_calendar = importlib.import_module("verified_calendar")
+from nirnay.contracts.json_support import reject_duplicate_keys
+from nirnay.data import verified_calendar as _verified_calendar
+
 VerifiedSessionCalendar = _verified_calendar.VerifiedSessionCalendar
 is_verified_calendar = _verified_calendar.is_verified_calendar
 calendar_disposition = _verified_calendar.calendar_disposition
@@ -97,44 +88,36 @@ ABSENT_STATUS = _verified_calendar.ABSENT
 # verifier module's capability can stamp the reconstructed object.
 VERIFIER_TOKEN = _verified_calendar._stamp_verifier()
 
-# Official V3 hosts: the V3 candle example in the Upstox developer
-# documentation uses https://api.upstox.com/v3; the official Python SDK maps
-# Configuration(sandbox=True) to https://api-sandbox.upstox.com. Both lists
-# are explicit: no wildcard, subdomain, IP or look-alike host is permitted.
-PRODUCTION_HOSTS = frozenset({"api.upstox.com"})
-SANDBOX_HOSTS = frozenset({"api-sandbox.upstox.com"})
-ALLOWED_HOSTS = PRODUCTION_HOSTS | SANDBOX_HOSTS
-ENVIRONMENTS = frozenset({"production", "sandbox"})
-API_PATH_PREFIX = "/v3"
-PRODUCTION_BASE_URL = "https://api.upstox.com/v3"
-SANDBOX_BASE_URL = "https://api-sandbox.upstox.com/v3"
-DEFAULT_BASE_URL = PRODUCTION_BASE_URL
-
-HISTORICAL_PATH = "/historical-candle"
-# The official route separates the candle UNIT from the INTERVAL within it:
-# /historical-candle/{instrument_key}/days/1/{to_date}/{from_date}.
-UNIT = "days"
-INTERVAL = "1"
-DEFAULT_UNIT = UNIT
-DEFAULT_INTERVAL = INTERVAL
-DEFAULT_MAX_DAYS = 365
+# The single host stated by the FYERS API page. Confirm it against the
+# account entitlement before live use. No wildcard, subdomain, look-alike or
+# alternative host is permitted for historical REST.
+ALLOWED_HOST = "api-t1.fyers.in"
+ALLOWED_HOSTS = frozenset({ALLOWED_HOST})
+DEFAULT_BASE_URL = "https://api-t1.fyers.in"
+HISTORICAL_PATH = "/data/history"
+AUTH_HEADER_NAME = "Authorization"
+DEFAULT_RESOLUTION = "D"
+VALID_RESOLUTIONS = frozenset({"D"})
+DEFAULT_DATE_FORMAT = "1"
+DEFAULT_CONT_FLAG = "0"
+DEFAULT_OI_FLAG = 0
+VALID_OI_FLAGS = frozenset({0, 1})
+DEFAULT_MAX_DAYS = 366
 DEFAULT_TIMEZONE = "Asia/Kolkata"
 DEFAULT_MAX_REQUESTS = 1000
-DEFAULT_ENVIRONMENT = "production"
-# Bounds are conservative and caller-inspectable.
 DEFAULT_TIMEOUT_SECONDS = 10.0
 MAX_TIMEOUT_SECONDS = 30.0
-MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+DEFAULT_MAX_BYTES = 8 * 1024 * 1024
+MAX_RESPONSE_BYTES = DEFAULT_MAX_BYTES
 READ_CHUNK_SIZE = 64 * 1024
 MAX_REDIRECTS = 3
-MAX_RATE_LIMIT_RETRIES = 3
 DEFAULT_RATE_LIMIT_RETRIES = 0
+MAX_RATE_LIMIT_RETRIES = 3
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 TRANSPORT_STATUS = 0
 TRANSPORT_REASON_HEADER = "X-Quant-Transport-Reason"
 TRANSPORT_POLICY_REASON = "automatic redirects cannot be disabled"
 REDIRECT_POLICY_KEY = "redirect_policy_enforced"
-SESSION_OMISSION_KEY = "historical_sessions_omitted"
 MANUAL_REDIRECT_CONTROL = "manual"
 REDIRECT_CONTROL_ATTRIBUTES = ("follow_redirects", "allow_redirects")
 REDIRECT_CONTROL_PARAMETERS = ("follow_redirects", "allow_redirects")
@@ -150,31 +133,16 @@ TRANSPORT_REASONS = frozenset(
         "invalid response stream",
     }
 )
-MAX_VOLUME = 2**53
 MAX_EXACT_DOUBLE_INTEGER = 2**53
+MAX_VOLUME = 2**53
 MAX_OPEN_INTEREST = 2**63
+MIN_EPOCH = 0
+MAX_EPOCH = 4102444800  # 2100-01-01T00:00:00Z
 DIGEST_ALGORITHM = "sha256"
 MANIFEST_VERSION = 1
 
-# Help text for callers documenting the official route and the separate
-# unit/interval concepts. No command line interface is implemented here.
-CLI_HELP = (
-    "usage: --unit days --interval 1 --to-date YYYY-MM-DD "
-    "--from-date YYYY-MM-DD --key INSTRUMENT_KEY\n"
-    "  --unit       candle unit path segment; only 'days' is accepted\n"
-    "  --interval   interval within the unit; only '1' is accepted\n"
-    "route: GET /v3/historical-candle/{instrument_key}/days/1/"
-    "{to_date}/{from_date}\n"
-    "No authenticated or live request is made by default.\n"
-    "Historical REST qualification does NOT qualify the live WebSocket feed."
-)
-
-VALID_UNITS = frozenset({"days"})
-VALID_INTERVALS = frozenset({"1"})
-RATE_LIMIT_CODES = frozenset(
-    {"UDAPI100026", "UDAPI100027", "TOO_MANY_REQUESTS", "RATE_LIMIT_EXCEEDED"}
-)
-# Client failures are sanitised by type; exception text is never retained.
+# Client exception text may contain the token or header values; classify by
+# type only and never retain the original message or its cause.
 _CLIENT_ERRORS = (
     OSError,
     ValueError,
@@ -188,7 +156,7 @@ _CLIENT_ERRORS = (
     ZeroDivisionError,
 )
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*\|[A-Za-z0-9][A-Za-z0-9 .&/_-]*$")
+_SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,15}:[A-Z0-9][A-Z0-9._:-]*$")
 _RAW_NAME_RE = re.compile(r"^[A-Za-z0-9._:-]+_[0-9]{4}_[0-9a-f]{64}\.json$")
 _SIZE_REASON_RE = re.compile(r"^response exceeds \d+ bytes$")
 _MISSING = object()
@@ -227,7 +195,14 @@ class VolumeValidity(StrEnum):
     VALID = "VALID"
     MISSING = "MISSING"
     INVALID = "INVALID"
-    UNKNOWN = "UNKNOWN"
+
+
+class OpenInterestValidity(StrEnum):
+    """OI validity: absent values are never replaced with a fabricated value."""
+
+    VALID = "VALID"
+    UNAVAILABLE = "UNAVAILABLE"
+    INVALID = "INVALID"
 
 
 class ConfigError(ValueError):
@@ -235,7 +210,7 @@ class ConfigError(ValueError):
 
 
 class InstrumentResolutionError(ConfigError):
-    """A canonical identity could not be mapped to a valid provider key."""
+    """A canonical identity could not be mapped to a valid provider symbol."""
 
 
 class NetworkDisabledError(RuntimeError):
@@ -289,29 +264,29 @@ class DateRange:
 
 @dataclass(frozen=True)
 class FetchConfig:
-    """Non-secret configuration for a fetch or replay.
-
-    Official daily-candle example::
-
-        FetchConfig(unit="days", interval="1")
-        # GET /v3/historical-candle/{key}/days/1/{to_date}/{from_date}
-
-    ``unit`` and ``interval`` are distinct path segments: the first is the
-    candle unit, the second the interval within that unit.
-    """
+    """Non-secret configuration for a fetch or a deterministic replay."""
 
     base_url: str = DEFAULT_BASE_URL
-    unit: str = DEFAULT_UNIT
-    interval: str = DEFAULT_INTERVAL
+    endpoint_path: str = HISTORICAL_PATH
+    resolution: str = DEFAULT_RESOLUTION
+    oi_flag: int = DEFAULT_OI_FLAG
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
+    max_bytes: int = DEFAULT_MAX_BYTES
+    max_rate_limit_retries: int = DEFAULT_RATE_LIMIT_RETRIES
     max_days_per_request: int = DEFAULT_MAX_DAYS
     exchange_timezone: str = DEFAULT_TIMEZONE
-    require_midnight: bool = True
     expected_sessions: CalendarSource = None
     raw_dir: Path | None = None
     max_requests: int = DEFAULT_MAX_REQUESTS
-    environment: str = DEFAULT_ENVIRONMENT
-    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
-    max_rate_limit_retries: int = DEFAULT_RATE_LIMIT_RETRIES
+
+
+@dataclass(frozen=True)
+class RequestRecord:
+    """Non-secret metadata for the request that produced one raw response."""
+
+    url: str
+    query: str
+    header_names: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -324,21 +299,24 @@ class BatchRecord:
     status: int
     digest: str
     file_name: str
+    request: RequestRecord
     retry_after: int | None = None
 
 
 @dataclass(frozen=True)
 class DailyCandle:
-    """One validated daily observation with exact volume and OI."""
+    """One validated daily observation with exact volume and explicit OI."""
 
-    session: str
+    market_date: str
+    epoch: int
     open: float
     high: float
     low: float
     close: float
     volume: int
-    open_interest: int
     volume_validity: VolumeValidity
+    open_interest: int | None
+    open_interest_validity: OpenInterestValidity
 
 
 @dataclass(frozen=True)
@@ -354,7 +332,7 @@ class Rejection:
 
 @dataclass(frozen=True)
 class FetchOutcome:
-    """Structured result of a fetch or deterministic replay.
+    """Structured result of a fetch or a deterministic replay.
 
     ``status`` is one of :class:`OutcomeStatus`. ``COMPLETE`` and ``PARTIAL``
     require a caller-supplied verified session calendar; a parsed response
@@ -364,7 +342,7 @@ class FetchOutcome:
 
     status: str
     canonical_id: str
-    instrument_key: str
+    provider_instrument_id: str
     requested_start: str
     requested_end: str
     batches: tuple[BatchRecord, ...]
@@ -372,10 +350,20 @@ class FetchOutcome:
     rejections: tuple[Rejection, ...]
     missing_dates: tuple[str, ...]
     raw_digests: tuple[str, ...]
+    raw_bodies: tuple[bytes, ...]
 
     def __post_init__(self) -> None:
         if self.status not in tuple(item.value for item in OutcomeStatus):
             raise ValueError("invalid outcome status")
+
+
+@dataclass(frozen=True)
+class _BatchResult:
+    """One batch's request metadata and exact response."""
+
+    batch: DateRange
+    request: RequestRecord
+    response: HttpResponse
 
 
 def sha256_hex(content: bytes) -> str:
@@ -400,18 +388,9 @@ def _validate_date(value: object, name: str) -> str:
     return value
 
 
-def _allowed_hosts(environment: object) -> frozenset[str]:
-    """Return the one explicit host allowlist for an environment."""
-    if environment == "production":
-        return PRODUCTION_HOSTS
-    if environment == "sandbox":
-        return SANDBOX_HOSTS
-    raise ConfigError("invalid environment")
-
-
 def _parse_secure_url(
-    value: object, hosts: frozenset[str], label: str
-) -> tuple[str, str]:
+    value: object, label: str, *, allow_query: bool = False
+) -> tuple[str, str, str]:
     """Validate HTTPS, host, credentials, port and URL extras; return parts."""
     if (
         not isinstance(value, str)
@@ -429,7 +408,7 @@ def _parse_secure_url(
     if parts.scheme != "https":
         raise ConfigError(f"non-HTTPS {label}")
     host = parts.hostname
-    if host is None or host.lower() not in hosts:
+    if host is None or host.lower() not in ALLOWED_HOSTS:
         raise ConfigError(f"host not allowlisted in {label}")
     if (
         parts.username is not None
@@ -443,29 +422,40 @@ def _parse_secure_url(
         raise ConfigError(f"unexpected {label} port") from None
     if port not in (None, 443):
         raise ConfigError(f"unexpected {label} port")
-    if parts.query or parts.fragment or "?" in value or "#" in value:
+    if parts.fragment or "#" in value:
+        raise ConfigError(f"unexpected {label} form")
+    if not allow_query and (parts.query or "?" in value):
         raise ConfigError(f"unexpected {label} form")
     path = unquote(parts.path)
     if "\\" in path or ".." in path.split("/"):
         raise ConfigError(f"unsafe {label} path")
-    return host.lower(), parts.path
+    return host.lower(), parts.path, parts.query
 
 
-def _validate_base_url(
-    base_url: object, environment: object | None = None
-) -> str:
-    """Validate an HTTPS V3 base URL against the selected host allowlist.
+def _validate_base_url(base_url: object) -> str:
+    """Validate the one documented HTTPS base URL; no extra path allowed."""
+    host, path, _query = _parse_secure_url(base_url, "base_url")
+    if path.rstrip("/") not in ("",):
+        raise ConfigError("unexpected base_url path")
+    return f"https://{host}"
 
-    With no environment argument both documented allowlists are accepted;
-    callers that pin an environment get only that environment's hosts.
-    """
-    hosts = (
-        ALLOWED_HOSTS if environment is None else _allowed_hosts(environment)
-    )
-    host, path = _parse_secure_url(base_url, hosts, "base_url")
-    if path.rstrip("/") != API_PATH_PREFIX:
-        raise ConfigError("unexpected base_url path prefix")
-    return f"https://{host}{API_PATH_PREFIX}"
+
+def _validate_redirect(location: object, current_url: str) -> str:
+    """Permit only a return to the exact already-approved GET target."""
+    if not isinstance(location, str) or not location:
+        raise TransportError("disallowed redirect target")
+    try:
+        target = urljoin(current_url, location)
+        host, path, _query = _parse_secure_url(
+            target, "redirect target", allow_query=True
+        )
+    except ConfigError:
+        raise TransportError("disallowed redirect target") from None
+    if host != ALLOWED_HOST or path != HISTORICAL_PATH:
+        raise TransportError("disallowed redirect target")
+    if target != current_url:
+        raise TransportError("disallowed redirect target")
+    return target
 
 
 def _header(headers: object, name: str) -> str | None:
@@ -481,30 +471,6 @@ def _header(headers: object, name: str) -> str | None:
         ):
             return value
     return None
-
-
-def _validate_redirect(
-    location: object,
-    current_url: str,
-    hosts: frozenset[str],
-    original_host: str | None = None,
-) -> str:
-    """Require the same allowlisted HTTPS host and an in-scope API path."""
-    if not isinstance(location, str) or not location:
-        raise TransportError("disallowed redirect target")
-    try:
-        target = urljoin(current_url, location)
-        host, path = _parse_secure_url(target, hosts, "redirect target")
-    except ConfigError:
-        raise TransportError("disallowed redirect target") from None
-    current_host = urlsplit(current_url).hostname
-    if host != (current_host.lower() if current_host else None):
-        raise TransportError("disallowed redirect target")
-    if original_host is not None and host != original_host.lower():
-        raise TransportError("disallowed redirect target")
-    if path != API_PATH_PREFIX and not path.startswith(API_PATH_PREFIX + "/"):
-        raise TransportError("disallowed redirect target")
-    return target
 
 
 def _transport_reason(exc: object) -> str:
@@ -562,9 +528,9 @@ def _max_redirects_disabled(client: object) -> bool:
         return False
 
 
-def _redirect_parameter(get: object) -> str | None:
+def _redirect_parameter(post: object) -> str | None:
     """Name the keyword that disables redirect following in a client call."""
-    parameters = _signature_parameters(get)
+    parameters = _signature_parameters(post)
     for name in REDIRECT_CONTROL_PARAMETERS:
         parameter = parameters.get(name)
         if parameter is not None and parameter.kind in (
@@ -587,7 +553,8 @@ def enforce_transport_policy(http_client: object) -> str:
     or ``MANUAL_REDIRECT_CONTROL`` when the client declares manual handling.
     A client that advertises auto-following but cannot be configured, and a
     client that exposes no redirect control at all, are rejected before a
-    token is sent.
+    token is sent. This policy is for historical REST only: the live Data
+    Socket must use its own WebSocket policy.
     """
     get = getattr(http_client, "get", None)
     if not callable(get):
@@ -630,24 +597,24 @@ def _check_no_auto_follow(requested_url: str, result: object) -> None:
         raise TransportError(TRANSPORT_POLICY_REASON)
 
 
-def _check_declared_size(headers: object) -> None:
+def _check_declared_size(headers: object, max_bytes: int) -> None:
     """Fail early when a response declares an oversized body."""
     declared = _header(headers, "content-length")
     if declared is not None and declared.strip().isdigit():
-        if int(declared.strip()) > MAX_RESPONSE_BYTES:
-            raise TransportError(f"response exceeds {MAX_RESPONSE_BYTES} bytes")
+        if int(declared.strip()) > max_bytes:
+            raise TransportError(f"response exceeds {max_bytes} bytes")
 
 
-def _check_body_size(body: object) -> None:
+def _check_body_size(body: object, max_bytes: int) -> None:
     """Reject an already-materialised body that exceeds the byte limit."""
     if not isinstance(body, (bytes, bytearray)):
         raise TransportError("invalid response body")
-    if len(body) > MAX_RESPONSE_BYTES:
-        raise TransportError(f"response exceeds {MAX_RESPONSE_BYTES} bytes")
+    if len(body) > max_bytes:
+        raise TransportError(f"response exceeds {max_bytes} bytes")
 
 
-def _read_limited(handle: object) -> bytes:
-    """Stream at most MAX_RESPONSE_BYTES from an injected response handle."""
+def _read_limited(handle: object, max_bytes: int) -> bytes:
+    """Stream at most max_bytes from an injected response handle."""
     read = getattr(handle, "read", None)
     if not callable(read):
         raise TransportError("invalid response stream")
@@ -655,23 +622,23 @@ def _read_limited(handle: object) -> bytes:
     while chunk := read(READ_CHUNK_SIZE):
         if not isinstance(chunk, (bytes, bytearray)):
             raise TransportError("invalid response stream")
-        if len(payload) + len(chunk) > MAX_RESPONSE_BYTES:
-            raise TransportError(f"response exceeds {MAX_RESPONSE_BYTES} bytes")
+        if len(payload) + len(chunk) > max_bytes:
+            raise TransportError(f"response exceeds {max_bytes} bytes")
         payload.extend(chunk)
     return bytes(payload)
 
 
-def _coerce_response(result: object) -> HttpResponse:
+def _coerce_response(result: object, max_bytes: int) -> HttpResponse:
     """Convert an injected result to a bounded HttpResponse."""
     if isinstance(result, HttpResponse):
-        _check_declared_size(result.headers)
-        _check_body_size(result.body)
+        _check_declared_size(result.headers, max_bytes)
+        _check_body_size(result.body, max_bytes)
         return result
     headers = getattr(result, "headers", {})
     if not callable(getattr(headers, "items", None)):
         raise ConfigError("http_client.get must return HttpResponse")
-    _check_declared_size(headers)
-    body = _read_limited(result)
+    _check_declared_size(headers, max_bytes)
+    body = _read_limited(result, max_bytes)
     status = getattr(result, "status", 200)
     if isinstance(status, bool) or not isinstance(status, int):
         raise ConfigError("http_client.get must return HttpResponse")
@@ -706,43 +673,80 @@ def _call_get(
     return get(url, headers, **options)
 
 
-def _auth_headers(secret: str) -> dict[str, str]:
-    """Build a fresh credential header set for one approved destination."""
+def _build_query(config: FetchConfig, symbol: str, batch: DateRange) -> str:
+    """Build the documented query string with exact percent-encoding."""
+    params = (
+        ("symbol", symbol),
+        ("resolution", config.resolution),
+        ("date_format", DEFAULT_DATE_FORMAT),
+        ("range_from", batch.start),
+        ("range_to", batch.end),
+        ("cont_flag", DEFAULT_CONT_FLAG),
+        ("oi_flag", str(config.oi_flag)),
+    )
+    return urlencode(params, quote_via=quote, safe="")
+
+
+def _build_url(config: FetchConfig) -> str:
+    """Build the one documented historical REST endpoint, without query."""
+    return f"{config.base_url}{config.endpoint_path}"
+
+
+def _build_request_url(
+    config: FetchConfig, symbol: str, batch: DateRange
+) -> str:
+    """Build the exact GET target for one inclusive window."""
+    return f"{_build_url(config)}?{_build_query(config, symbol, batch)}"
+
+
+def _auth_headers(app_id: str, token: str) -> dict[str, str]:
+    """Build a fresh ``app_id:access_token`` header, never stored or logged."""
     return {
         "Accept": "application/json",
-        "Authorization": f"Bearer {secret}",
+        AUTH_HEADER_NAME: f"{app_id}:{token}",
     }
 
 
-def _validate_candle_shape(config: FetchConfig) -> None:
-    """Validate the separate candle unit and interval path segments."""
-    for name, value, allowed in (
-        ("unit", config.unit, VALID_UNITS),
-        ("interval", config.interval, VALID_INTERVALS),
+def _validate_app_id(app_id: object) -> str:
+    """Validate the caller-supplied FYERS app id without echoing it."""
+    if not isinstance(app_id, str) or not app_id or app_id != app_id.strip():
+        raise ConfigError("app_id must be a non-empty string")
+    if any(
+        ord(char) < 0x20 or ord(char) == 0x7F or char.isspace() or char == ":"
+        for char in app_id
     ):
-        if not isinstance(value, str) or value not in allowed:
-            raise ConfigError(f"invalid {name}")
+        raise ConfigError("app_id contains invalid characters")
+    return app_id
 
 
-def _validate_config(config: FetchConfig) -> FetchConfig:
-    """Validate configuration and return its normalised copy."""
-    if not isinstance(config, FetchConfig):
-        raise ConfigError("config must be a FetchConfig")
-    if config.environment not in ENVIRONMENTS:
-        raise ConfigError("invalid environment")
-    base_url = _validate_base_url(config.base_url, config.environment)
-    _validate_candle_shape(config)
+def _validate_token(token: object) -> str:
+    """Validate the caller-supplied access token without echoing it."""
+    if not isinstance(token, str) or not token or token != token.strip():
+        raise ConfigError("token must be a non-empty string")
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in token):
+        raise ConfigError("token contains control characters")
+    return token
+
+
+def _validate_bounds(config: FetchConfig) -> None:
+    """Validate request-count, byte, retry and timeout bounds."""
     for name in ("max_days_per_request", "max_requests"):
         value = getattr(config, name)
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise ConfigError(f"invalid {name}")
-    if config.max_days_per_request > 366:
+    if config.max_days_per_request > DEFAULT_MAX_DAYS:
         raise ConfigError("max_days_per_request is too large")
+    if isinstance(config.max_bytes, bool) or not isinstance(
+        config.max_bytes, int
+    ):
+        raise ConfigError("invalid max_bytes")
+    if not 1 <= config.max_bytes <= MAX_RESPONSE_BYTES:
+        raise ConfigError("invalid max_bytes")
     retries = config.max_rate_limit_retries
     if (
         isinstance(retries, bool)
         or not isinstance(retries, int)
-        or not (0 <= retries <= MAX_RATE_LIMIT_RETRIES)
+        or not 0 <= retries <= MAX_RATE_LIMIT_RETRIES
     ):
         raise ConfigError("invalid max_rate_limit_retries")
     if (
@@ -752,35 +756,44 @@ def _validate_config(config: FetchConfig) -> FetchConfig:
         or not 0 < config.timeout_seconds <= MAX_TIMEOUT_SECONDS
     ):
         raise ConfigError("invalid timeout_seconds")
-    if not isinstance(config.exchange_timezone, str):
+
+
+def _validate_config(config: FetchConfig) -> FetchConfig:
+    """Validate configuration and return its normalised copy."""
+    if not isinstance(config, FetchConfig):
+        raise ConfigError("config must be a FetchConfig")
+    base_url = _validate_base_url(config.base_url)
+    if config.endpoint_path != HISTORICAL_PATH:
+        raise ConfigError("invalid endpoint_path")
+    if config.resolution not in VALID_RESOLUTIONS:
+        raise ConfigError("invalid resolution")
+    if isinstance(config.oi_flag, bool) or config.oi_flag not in VALID_OI_FLAGS:
+        raise ConfigError("invalid oi_flag")
+    _validate_bounds(config)
+    if config.exchange_timezone != DEFAULT_TIMEZONE:
         raise ConfigError("invalid exchange_timezone")
-    try:
-        ZoneInfo(config.exchange_timezone)
-    except (ValueError, KeyError) as exc:
-        raise ConfigError("invalid exchange_timezone") from exc
-    if not isinstance(config.require_midnight, bool):
-        raise ConfigError("invalid require_midnight")
-    if config.raw_dir is not None and not isinstance(config.raw_dir, Path):
-        raise ConfigError("raw_dir must be a Path")
     source = config.expected_sessions
     if source is not None and not callable(source):
         if not is_verified_calendar(source) and (
             isinstance(source, (str, bytes)) or not isinstance(source, Sequence)
         ):
             raise ConfigError("invalid expected_sessions")
+    if config.raw_dir is not None and not isinstance(config.raw_dir, Path):
+        raise ConfigError("raw_dir must be a Path")
+    retries = config.max_rate_limit_retries
     return FetchConfig(
         base_url=base_url,
-        unit=config.unit,
-        interval=config.interval,
+        endpoint_path=config.endpoint_path,
+        resolution=config.resolution,
+        oi_flag=config.oi_flag,
+        timeout_seconds=float(config.timeout_seconds),
+        max_bytes=config.max_bytes,
+        max_rate_limit_retries=retries,
         max_days_per_request=config.max_days_per_request,
         exchange_timezone=config.exchange_timezone,
-        require_midnight=config.require_midnight,
         expected_sessions=config.expected_sessions,
         raw_dir=config.raw_dir,
         max_requests=config.max_requests,
-        environment=config.environment,
-        timeout_seconds=float(config.timeout_seconds),
-        max_rate_limit_retries=retries,
     )
 
 
@@ -805,86 +818,77 @@ def iter_batches(start: str, end: str, max_days: int) -> tuple[DateRange, ...]:
     return tuple(batches)
 
 
-def validate_instrument_key(key: object) -> str:
-    """Validate an Upstox EXCHANGE_SEGMENT|SYMBOL instrument key."""
-    if not isinstance(key, str) or _KEY_RE.fullmatch(key) is None:
-        raise InstrumentResolutionError("invalid instrument key")
-    return key
+def validate_instrument_id(value: object) -> str:
+    """Validate an EXCHANGE:SYMBOL provider symbol, syntactically only."""
+    if not isinstance(value, str) or _SYMBOL_RE.fullmatch(value) is None:
+        raise InstrumentResolutionError("invalid provider instrument id")
+    return value
 
 
-def _resolve_key(resolver: KeyResolver, canonical_id: str) -> str:
+def _resolve_instrument(resolver: KeyResolver, canonical_id: str) -> str:
     """Resolve a canonical identity through the caller-supplied callback."""
     if not callable(resolver):
-        raise ConfigError("instrument key resolver must be callable")
+        raise ConfigError("instrument resolver must be callable")
     if (
         not isinstance(canonical_id, str)
         or not canonical_id
         or canonical_id != canonical_id.strip()
     ):
         raise ConfigError("invalid canonical id")
-    return validate_instrument_key(resolver(canonical_id))
-
-
-def _validate_token(token: object) -> str:
-    """Validate a bearer token without ever echoing its value."""
-    if not isinstance(token, str) or not token or token != token.strip():
-        raise ConfigError("token must be a non-empty string")
-    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in token):
-        raise ConfigError("token contains control characters")
-    return token
-
-
-def _build_url(config: FetchConfig, key: str, batch: DateRange) -> str:
-    """Build the official V3 URL with separate unit and interval segments."""
-    _validate_candle_shape(config)
-    encoded = quote(key, safe="")
-    tail = (
-        f"{encoded}/{config.unit}/{config.interval}/{batch.end}/{batch.start}"
-    )
-    return f"{config.base_url}{HISTORICAL_PATH}/{tail}"
+    return validate_instrument_id(resolver(canonical_id))
 
 
 def _request(
     http_client: object,
     url: str,
+    config: FetchConfig,
+    symbol: str,
+    batch: DateRange,
+    app_id: str,
     token: str,
-    hosts: frozenset[str] | None = None,
-    timeout: float = DEFAULT_TIMEOUT_SECONDS,
     redirect_control: str | None = None,
-) -> HttpResponse:
+) -> tuple[HttpResponse, RequestRecord]:
     """Issue one authenticated GET with redirect and transport safeguards."""
     get = getattr(http_client, "get", None)
     if not callable(get):
         raise ConfigError("http_client.get(url, headers) is required")
-    allowed = ALLOWED_HOSTS if hosts is None else hosts
-    _parse_secure_url(url, allowed, "request url")
+    host, path, _query = _parse_secure_url(url, "request url", allow_query=True)
+    if host != ALLOWED_HOST or path != config.endpoint_path:
+        raise TransportError("disallowed redirect target")
+    expected_url = _build_request_url(config, symbol, batch)
+    if url != expected_url:
+        raise TransportError("disallowed redirect target")
+    requester = _validate_app_id(app_id)
     secret = _validate_token(token)
     control = (
         enforce_transport_policy(http_client)
         if redirect_control is None
         else redirect_control
     )
-    original_host = urlsplit(url).hostname or ""
+    query = _build_query(config, symbol, batch)
     current = url
     for _ in range(MAX_REDIRECTS + 1):
+        headers = _auth_headers(requester, secret)
         try:
             result = _call_get(
-                get, current, _auth_headers(secret), timeout, control
+                get, current, headers, config.timeout_seconds, control
             )
             _check_no_auto_follow(current, result)
-            response = _coerce_response(result)
+            response = _coerce_response(result, config.max_bytes)
         except TransportError:
             raise
         except _CLIENT_ERRORS as exc:
             # Suppress the original exception: its message may contain the
-            # token or the Authorization header supplied by the caller.
+            # app id, token or Authorization header supplied by the caller.
             raise TransportError(_transport_reason(exc)) from None
-        if not 300 <= response.status < 400:
-            return response
+        if response.status not in REDIRECT_STATUSES:
+            record = RequestRecord(current, query, tuple(sorted(headers)))
+            return response, record
         location = _header(response.headers, "location")
         if location is None:
-            return response
-        current = _validate_redirect(location, current, allowed, original_host)
+            record = RequestRecord(current, query, tuple(sorted(headers)))
+            return response, record
+        current = _validate_redirect(location, current)
     raise TransportError("too many redirects")
 
 
@@ -906,26 +910,37 @@ def _transport_response(reason: str) -> HttpResponse:
 def _fetch_batch(
     http_client: object,
     url: str,
+    config: FetchConfig,
+    symbol: str,
+    batch: DateRange,
+    app_id: str,
     token: str,
-    hosts: frozenset[str],
-    timeout: float,
-    retries: int,
     redirect_control: str,
-) -> HttpResponse:
+) -> tuple[HttpResponse, RequestRecord]:
     """Fetch one URL with bounded, rate-limit-only retries."""
     attempts = 0
     while True:
         try:
-            response = _request(
-                http_client, url, token, hosts, timeout, redirect_control
+            response, request = _request(
+                http_client,
+                url,
+                config,
+                symbol,
+                batch,
+                app_id,
+                token,
+                redirect_control,
             )
         except TransportError as exc:
-            return _transport_response(exc.reason)
+            request = RequestRecord(
+                url, _build_query(config, symbol, batch), ("Accept",)
+            )
+            return _transport_response(exc.reason), request
         failure = _classify_response(response)
         if failure is None or failure[0] is not FailureClass.RATE_LIMIT:
-            return response
-        if attempts >= retries:
-            return response
+            return response, request
+        if attempts >= config.max_rate_limit_retries:
+            return response, request
         attempts += 1
 
 
@@ -946,35 +961,35 @@ def _strict_json_loads(text: str) -> object:
     return json.loads(text, object_pairs_hook=reject_duplicate_keys)
 
 
-def _error_fields(body: bytes) -> tuple[str, str]:
-    """Extract a provider error code and message without leaking headers."""
+def _error_fields(body: bytes) -> tuple[int | None, str]:
+    """Extract a provider code and message without leaking headers."""
     try:
         payload = _strict_json_loads(body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        return "", ""
+        return None, ""
     if not isinstance(payload, dict):
-        return "", ""
-    errors = payload.get("errors")
-    if not isinstance(errors, dict):
-        return "", ""
-    code = errors.get("error_code")
-    message = errors.get("message")
+        return None, ""
+    code = payload.get("code")
+    message = payload.get("message")
     return (
-        code if isinstance(code, str) else "",
+        code if isinstance(code, int) and not isinstance(code, bool) else None,
         message.lower() if isinstance(message, str) else "",
     )
 
 
 def _is_rate_limit(
-    status: int, code: str, message: str, retry_after: int | None
+    status: int, code: int | None, message: str, retry_after: int | None
 ) -> bool:
     """Classify transport and provider signals as rate limiting."""
     words = ("rate limit", "too many requests", "throttl")
     return (
         status == 429
-        or code in RATE_LIMIT_CODES
+        or code == 429
         or any(word in message for word in words)
-        or (retry_after is not None and status >= 400)
+        or (
+            retry_after is not None
+            and (status >= 400 or code not in (None, 200))
+        )
     )
 
 
@@ -999,44 +1014,32 @@ def _classify_response(
 
 
 def _extract_candles(payload: object) -> tuple[list[object], str]:
-    """Extract the candle array from a successful V3 payload."""
+    """Extract the candle array from a successful FYERS payload."""
     if not isinstance(payload, dict):
         return [], "response is not an object"
-    if payload.get("status") != "success":
-        return [], "response status is not success"
-    data = payload.get("data")
-    if not isinstance(data, dict):
-        return [], "missing data object"
-    candles = data.get("candles")
+    if payload.get("s") != "ok":
+        return [], "response status is not ok"
+    code = payload.get("code")
+    if isinstance(code, bool) or not isinstance(code, int) or code != 200:
+        return [], "response code is not 200"
+    candles = payload.get("candles")
     if not isinstance(candles, list) or not candles:
         return [], "no candles"
     return candles, ""
 
 
-def _session_date(
-    raw: object, config: FetchConfig, tz: ZoneInfo
-) -> tuple[str | None, str]:
-    """Validate an exchange-local timestamp and return its session date."""
-    if not isinstance(raw, str) or not raw:
-        return None, "invalid timestamp"
-    text = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+def _market_date(raw: object, tz: ZoneInfo) -> tuple[int, str | None, str]:
+    """Validate a Unix epoch and normalise it to an Asia/Kolkata date."""
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return 0, None, "invalid epoch"
+    if not MIN_EPOCH <= raw <= MAX_EPOCH:
+        return 0, None, "invalid epoch"
     try:
-        stamp = datetime.fromisoformat(text)
-    except ValueError:
-        return None, "invalid timestamp"
-    if stamp.tzinfo is None or stamp.utcoffset() is None:
-        return None, "naive timestamp"
-    if config.require_midnight and (
-        stamp.hour,
-        stamp.minute,
-        stamp.second,
-        stamp.microsecond,
-    ) != (0, 0, 0, 0):
-        return None, "non-midnight timestamp"
-    local = stamp.astimezone(tz)
-    if stamp.date() != local.date() or stamp.utcoffset() != local.utcoffset():
-        return None, "timestamp offset mismatch"
-    return local.date().isoformat(), ""
+        datetime.fromtimestamp(raw, tz=UTC)
+        local = datetime.fromtimestamp(raw, tz=tz)
+    except (ValueError, OSError, OverflowError):
+        return 0, None, "invalid epoch"
+    return raw, local.date().isoformat(), ""
 
 
 def _valid_price(raw: object) -> float | None:
@@ -1067,49 +1070,61 @@ def classify_volume(raw: object) -> tuple[int | None, VolumeValidity]:
     return None, VolumeValidity.INVALID
 
 
-def classify_open_interest(raw: object) -> tuple[int | None, str]:
-    """Validate the OI sentinel contract and return an exact integer."""
-    if raw is None:
-        return None, "missing open interest"
+def classify_open_interest(
+    raw: object, oi_flag: int
+) -> tuple[int | None, OpenInterestValidity]:
+    """Classify OI without ever fabricating an unavailable observation.
+
+    With ``oi_flag=0`` no value is requested, so OI stays unavailable (None).
+    With ``oi_flag=1`` a -1 sentinel is unavailable; other negative values,
+    fractional values, booleans and values at or above 2**63 are invalid.
+    The sentinel convention is documented but not live-verified.
+    """
+    if oi_flag == 0:
+        validity = (
+            OpenInterestValidity.UNAVAILABLE
+            if raw is None
+            else OpenInterestValidity.INVALID
+        )
+        return None, validity
+    if raw is None or (
+        isinstance(raw, (int, float))
+        and not isinstance(raw, bool)
+        and math.isfinite(raw)
+        and raw == -1
+    ):
+        return None, OpenInterestValidity.UNAVAILABLE
     if isinstance(raw, bool):
-        return None, "invalid open interest"
-    if isinstance(raw, int):
-        if -1 <= raw < MAX_OPEN_INTEREST:
-            return raw, ""
-        return None, "invalid open interest"
-    if isinstance(raw, float):
-        if (
-            math.isfinite(raw)
-            and -1 <= raw < MAX_EXACT_DOUBLE_INTEGER
-            and raw.is_integer()
-        ):
-            return int(raw), ""
-    return None, "invalid open interest"
-
-
-def _parse_prices(
-    raw_prices: Sequence[object], session: str
-) -> tuple[float, float, float, float]:
-    """Validate the four price fields of one candle."""
-    prices: list[float] = []
-    for raw in raw_prices:
-        price = _valid_price(raw)
-        if price is None:
-            raise _RowError("invalid price", session)
-        prices.append(price)
-    return prices[0], prices[1], prices[2], prices[3]
+        return None, OpenInterestValidity.INVALID
+    if isinstance(raw, int) and 0 <= raw < MAX_OPEN_INTEREST:
+        return raw, OpenInterestValidity.VALID
+    if (
+        isinstance(raw, float)
+        and math.isfinite(raw)
+        and 0 <= raw < MAX_EXACT_DOUBLE_INTEGER
+        and raw.is_integer()
+    ):
+        return int(raw), OpenInterestValidity.VALID
+    return None, OpenInterestValidity.INVALID
 
 
 def _parse_row(
     row: object, config: FetchConfig, tz: ZoneInfo
 ) -> tuple[DailyCandle, str]:
-    """Validate one seven-field candle without dropping malformed rows."""
-    if not isinstance(row, (list, tuple)) or len(row) != 7:
+    """Validate one candle row without dropping malformed rows silently."""
+    width = 6 if config.oi_flag == 0 else 7
+    if not isinstance(row, (list, tuple)) or len(row) != width:
         raise _RowError("row width mismatch")
-    session, error = _session_date(row[0], config, tz)
+    epoch, market_date, error = _market_date(row[0], tz)
     if error:
         raise _RowError(error)
-    opening, high, low, close = _parse_prices(row[1:5], session)
+    prices: list[float] = []
+    for raw in row[1:5]:
+        price = _valid_price(raw)
+        if price is None:
+            raise _RowError("invalid price", market_date)
+        prices.append(price)
+    opening, high, low, close = (prices[0], prices[1], prices[2], prices[3])
     if (
         low <= 0
         or close <= 0
@@ -1117,29 +1132,33 @@ def _parse_row(
         or low > min(opening, close)
         or max(opening, close) > high
     ):
-        raise _RowError("invalid OHLC relationship", session)
-    volume, validity = classify_volume(row[5])
-    if validity is not VolumeValidity.VALID:
+        raise _RowError("invalid OHLC relationship", market_date)
+    volume, volume_validity = classify_volume(row[5])
+    if volume_validity is not VolumeValidity.VALID:
         reason = (
             "volume missing"
-            if validity is VolumeValidity.MISSING
+            if volume_validity is VolumeValidity.MISSING
             else "invalid volume"
         )
-        raise _RowError(reason, session, validity.value)
-    oi, error = classify_open_interest(row[6])
-    if error:
-        raise _RowError(error, session)
+        raise _RowError(reason, market_date, volume_validity.value)
+    oi, oi_validity = classify_open_interest(
+        row[6] if width == 7 else None, config.oi_flag
+    )
+    if oi_validity is OpenInterestValidity.INVALID:
+        raise _RowError("invalid open interest", market_date)
     candle = DailyCandle(
-        session,
+        market_date,  # type: ignore[arg-type]
+        epoch,
         opening,
         high,
         low,
         close,
         volume,  # type: ignore[arg-type]
-        oi,  # type: ignore[arg-type]
-        validity,
+        volume_validity,
+        oi,
+        oi_validity,
     )
-    return candle, session
+    return candle, market_date  # type: ignore[return-value]
 
 
 def _resolve_expected(
@@ -1183,7 +1202,7 @@ def _resolve_expected(
 
 
 def _collect_records(
-    responses: Sequence[tuple[DateRange, HttpResponse]],
+    results: Sequence[_BatchResult],
     config: FetchConfig,
     tz: ZoneInfo,
     *,
@@ -1200,8 +1219,9 @@ def _collect_records(
     records: list[DailyCandle] = []
     sessions: list[str] = []
     rejections: list[Rejection] = []
-    for batch_index, (batch, response) in enumerate(responses):
-        failure = _classify_response(response)
+    last_epoch: int | None = None
+    for batch_index, result in enumerate(results):
+        failure = _classify_response(result.response)
         if failure is not None:
             failure_class, detail = failure
             if failure_class is FailureClass.RATE_LIMIT:
@@ -1220,7 +1240,7 @@ def _collect_records(
             )
             continue
         try:
-            payload = _strict_json_loads(response.body.decode("utf-8"))
+            payload = _strict_json_loads(result.response.body.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
             rejections.append(
                 Rejection(
@@ -1234,7 +1254,7 @@ def _collect_records(
         if error:
             rejections.append(Rejection(error, batch_index=batch_index))
             continue
-        for index, row in enumerate(candles):
+        for row_index, row in enumerate(candles):
             try:
                 candle, session = _parse_row(row, config, tz)
             except _RowError as exc:
@@ -1242,21 +1262,33 @@ def _collect_records(
                     Rejection(
                         exc.reason,
                         batch_index=batch_index,
-                        row_index=index,
+                        row_index=row_index,
                         detail=exc.detail,
                     )
                 )
                 if exc.session is not None:
                     sessions.append(exc.session)
                 continue
+            if last_epoch is not None and candle.epoch <= last_epoch:
+                rejections.append(
+                    Rejection(
+                        "non-chronological candles",
+                        batch_index=batch_index,
+                        row_index=row_index,
+                        detail=str(candle.epoch),
+                    )
+                )
+                sessions.append(session)
+                continue
             if not (
-                batch.start <= session <= batch.end and start <= session <= end
+                result.batch.start <= session <= result.batch.end
+                and start <= session <= end
             ):
                 rejections.append(
                     Rejection(
                         "out-of-range candle",
                         batch_index=batch_index,
-                        row_index=index,
+                        row_index=row_index,
                         detail=session,
                     )
                 )
@@ -1269,11 +1301,12 @@ def _collect_records(
                     Rejection(
                         "unexpected session",
                         batch_index=batch_index,
-                        row_index=index,
+                        row_index=row_index,
                         detail=session,
                     )
                 )
                 continue
+            last_epoch = candle.epoch
             sessions.append(session)
             records.append(candle)
     return records, sessions, rejections
@@ -1307,11 +1340,11 @@ def _digest_name(file_name: str, canonical_id: str) -> str:
 def _assemble_outcome(
     *,
     canonical_id: str,
-    instrument_key: str,
+    provider_instrument_id: str,
     start: str,
     end: str,
     config: FetchConfig,
-    responses: Sequence[tuple[DateRange, HttpResponse]],
+    results: Sequence[_BatchResult],
     evidence: CalendarEvidence | None = None,
 ) -> FetchOutcome:
     """Assemble one deterministic outcome shared by fetch and replay."""
@@ -1320,7 +1353,7 @@ def _assemble_outcome(
         evidence = _resolve_expected(config.expected_sessions, start, end)
     expected, calendar_verified, errors = evidence
     records, sessions, rejections = _collect_records(
-        responses,
+        results,
         config,
         tz,
         start=start,
@@ -1333,8 +1366,8 @@ def _assemble_outcome(
             rejections.append(Rejection("duplicate date", detail=session))
     accepted = tuple(
         sorted(
-            (row for row in records if counts[row.session] == 1),
-            key=lambda row: row.session,
+            (row for row in records if counts[row.market_date] == 1),
+            key=lambda row: row.market_date,
         )
     )
     rejections.extend(Rejection(error) for error in errors)
@@ -1352,19 +1385,22 @@ def _assemble_outcome(
     batches = tuple(
         BatchRecord(
             index=index,
-            start=batch.start,
-            end=batch.end,
-            status=response.status,
-            digest=sha256_hex(response.body),
-            file_name=_raw_name(canonical_id, index, sha256_hex(response.body)),
-            retry_after=_retry_after(response.headers),
+            start=result.batch.start,
+            end=result.batch.end,
+            status=result.response.status,
+            digest=sha256_hex(result.response.body),
+            file_name=_raw_name(
+                canonical_id, index, sha256_hex(result.response.body)
+            ),
+            request=result.request,
+            retry_after=_retry_after(result.response.headers),
         )
-        for index, (batch, response) in enumerate(responses)
+        for index, result in enumerate(results)
     )
     return FetchOutcome(
         status=status,
         canonical_id=canonical_id,
-        instrument_key=instrument_key,
+        provider_instrument_id=provider_instrument_id,
         requested_start=start,
         requested_end=end,
         batches=batches,
@@ -1372,6 +1408,7 @@ def _assemble_outcome(
         rejections=tuple(rejections),
         missing_dates=missing,
         raw_digests=tuple(batch.digest for batch in batches),
+        raw_bodies=tuple(result.response.body for result in results),
     )
 
 
@@ -1459,7 +1496,7 @@ def _calendar_block(source: CalendarSource, expected: tuple[str, ...]) -> dict:
 
 def _manifest_payload(
     canonical_id: str,
-    instrument_key: str,
+    provider_instrument_id: str,
     config: FetchConfig,
     start: str,
     end: str,
@@ -1472,23 +1509,34 @@ def _manifest_payload(
         "version": MANIFEST_VERSION,
         "digest_algorithm": DIGEST_ALGORITHM,
         "canonical_id": canonical_id,
-        "instrument_key": instrument_key,
+        "provider_instrument_id": provider_instrument_id,
         "base_url": config.base_url,
-        "unit": config.unit,
-        "interval": config.interval,
+        "endpoint_path": config.endpoint_path,
+        "resolution": config.resolution,
+        "date_format": DEFAULT_DATE_FORMAT,
+        "cont_flag": DEFAULT_CONT_FLAG,
+        "oi_flag": config.oi_flag,
         "max_days_per_request": config.max_days_per_request,
         "exchange_timezone": config.exchange_timezone,
-        "require_midnight": config.require_midnight,
         "calendar": _calendar_block(config.expected_sessions, expected),
-        SESSION_OMISSION_KEY: config.expected_sessions is None,
         "max_requests": config.max_requests,
-        "environment": config.environment,
         REDIRECT_POLICY_KEY: True,
         "timeout_seconds": config.timeout_seconds,
+        "max_bytes": config.max_bytes,
         "max_rate_limit_retries": config.max_rate_limit_retries,
         "requested_start": start,
         "requested_end": end,
-        "batches": [asdict(batch) for batch in outcome.batches],
+        "batches": [
+            {
+                **asdict(batch),
+                "request": {
+                    "url": batch.request.url,
+                    "query": batch.request.query,
+                    "header_names": list(batch.request.header_names),
+                },
+            }
+            for batch in outcome.batches
+        ],
     }
 
 
@@ -1509,58 +1557,62 @@ def fetch_daily(
     start: str,
     end: str,
     *,
+    app_id: str,
     token: str,
     http_client: object,
-    resolve_instrument_key: KeyResolver,
+    resolve_instrument_id: KeyResolver,
     config: FetchConfig | None = None,
     enable_network: bool = False,
 ) -> FetchOutcome:
     """Fetch and validate daily candles through an injected HTTP client.
 
-    The default configuration documents the official route:
-    ``FetchConfig(unit="days", interval="1")`` produces
-    ``GET /v3/historical-candle/{key}/days/1/{to_date}/{from_date}``.
+    This is a read-only historical REST operation. ``app_id`` and ``token``
+    are caller-supplied, used only to build the ``app_id:access_token``
+    header, and never stored. There is no order, trade or account capability
+    and no live provider is qualified by this call.
     """
     if enable_network is not True:
         raise NetworkDisabledError(
             "network access is disabled; set enable_network=True"
         )
     cfg = _validate_config(config if config is not None else FetchConfig())
+    requester = _validate_app_id(app_id)
     secret = _validate_token(token)
     control = enforce_transport_policy(http_client)
     batches = iter_batches(start, end, cfg.max_days_per_request)
     if len(batches) > cfg.max_requests:
         raise ConfigError("too many batches requested")
-    key = _resolve_key(resolve_instrument_key, canonical_id)
-    hosts = _allowed_hosts(cfg.environment)
-    responses: list[tuple[DateRange, HttpResponse]] = []
+    provider_id = _resolve_instrument(resolve_instrument_id, canonical_id)
+    results: list[_BatchResult] = []
     for index, batch in enumerate(batches):
-        response = _fetch_batch(
+        url = _build_request_url(cfg, provider_id, batch)
+        response, request = _fetch_batch(
             http_client,
-            _build_url(cfg, key, batch),
+            url,
+            cfg,
+            provider_id,
+            batch,
+            requester,
             secret,
-            hosts,
-            cfg.timeout_seconds,
-            cfg.max_rate_limit_retries,
             control,
         )
         if cfg.raw_dir is not None:
             cfg.raw_dir.mkdir(parents=True, exist_ok=True)
             _persist_response(cfg.raw_dir, canonical_id, index, response.body)
-        responses.append((batch, response))
+        results.append(_BatchResult(batch, request, response))
     evidence = _resolve_expected(cfg.expected_sessions, start, end)
     outcome = _assemble_outcome(
         canonical_id=canonical_id,
-        instrument_key=key,
+        provider_instrument_id=provider_id,
         start=start,
         end=end,
         config=cfg,
-        responses=responses,
+        results=results,
         evidence=evidence,
     )
     if cfg.raw_dir is not None:
         manifest = _manifest_payload(
-            canonical_id, key, cfg, start, end, outcome, evidence
+            canonical_id, provider_id, cfg, start, end, outcome, evidence
         )
         content = (
             json.dumps(manifest, sort_keys=True, indent=2) + "\n"
@@ -1652,25 +1704,81 @@ def _config_from_manifest(
     try:
         config = FetchConfig(
             base_url=entry["base_url"],
-            unit=entry.get("unit", DEFAULT_UNIT),
-            interval=entry["interval"],
+            endpoint_path=entry["endpoint_path"],
+            resolution=entry["resolution"],
+            oi_flag=entry["oi_flag"],
             max_days_per_request=entry["max_days_per_request"],
             exchange_timezone=entry["exchange_timezone"],
-            require_midnight=entry["require_midnight"],
             expected_sessions=resolved,
             raw_dir=raw_dir,
             max_requests=entry["max_requests"],
-            environment=entry.get("environment", DEFAULT_ENVIRONMENT),
-            timeout_seconds=entry.get(
-                "timeout_seconds", DEFAULT_TIMEOUT_SECONDS
-            ),
-            max_rate_limit_retries=entry.get(
-                "max_rate_limit_retries", DEFAULT_RATE_LIMIT_RETRIES
-            ),
+            timeout_seconds=entry["timeout_seconds"],
+            max_bytes=entry["max_bytes"],
+            max_rate_limit_retries=entry["max_rate_limit_retries"],
         )
     except (KeyError, TypeError) as exc:
         raise ReplayError("incomplete manifest") from exc
     return _validate_config(config), evidence
+
+
+def _replay_batch(
+    root_fd: int,
+    canonical_id: str,
+    index: int,
+    entry: object,
+    config: FetchConfig,
+    symbol: str,
+) -> _BatchResult:
+    """Verify and reconstruct one persisted raw response."""
+    if not isinstance(entry, dict):
+        raise ReplayError("invalid batch entry")
+    name = entry.get("file_name")
+    if (
+        not isinstance(name, str)
+        or _RAW_NAME_RE.fullmatch(name) is None
+        or not name.startswith(f"{_safe_name(canonical_id)}_")
+    ):
+        raise ReplayError("invalid raw filename")
+    try:
+        body = _read_object(root_fd, name)
+    except OSError as exc:
+        raise ReplayError("raw response is unreadable") from exc
+    digest = sha256_hex(body)
+    if (
+        digest != entry.get("digest")
+        or _digest_name(name, canonical_id) != digest
+        or entry.get("index") != index
+    ):
+        raise ReplayError("raw digest mismatch")
+    try:
+        batch = DateRange(
+            _validate_date(entry["start"], "batch start"),
+            _validate_date(entry["end"], "batch end"),
+        )
+        status = int(entry["status"])
+    except (KeyError, TypeError, ValueError, ConfigError) as exc:
+        raise ReplayError("invalid batch metadata") from exc
+    request_entry = entry.get("request")
+    if not isinstance(request_entry, dict):
+        raise ReplayError("invalid request metadata")
+    query = request_entry.get("query")
+    if not isinstance(query, str):
+        raise ReplayError("invalid request metadata")
+    expected_query = _build_query(config, symbol, batch)
+    if query != expected_query:
+        raise ReplayError("request query mismatch")
+    header_names = request_entry.get("header_names")
+    if not isinstance(header_names, list) or not all(
+        isinstance(item, str) for item in header_names
+    ):
+        raise ReplayError("invalid request metadata")
+    url = request_entry.get("url")
+    if url != _build_request_url(config, symbol, batch):
+        raise ReplayError("request url mismatch")
+    retry = entry.get("retry_after")
+    headers = {"Retry-After": str(retry)} if retry is not None else {}
+    record = RequestRecord(url, query, tuple(sorted(header_names)))
+    return _BatchResult(batch, record, HttpResponse(status, body, headers))
 
 
 def replay_daily(
@@ -1700,6 +1808,7 @@ def replay_daily(
             manifest.get("version") != MANIFEST_VERSION
             or manifest.get("digest_algorithm") != DIGEST_ALGORITHM
             or manifest.get("canonical_id") != canonical_id
+            or manifest.get(REDIRECT_POLICY_KEY) is not True
         ):
             raise ReplayError("manifest identity mismatch")
         try:
@@ -1715,54 +1824,19 @@ def replay_daily(
         entries = manifest.get("batches")
         if not isinstance(entries, list):
             raise ReplayError("invalid manifest batches")
-        responses: list[tuple[DateRange, HttpResponse]] = []
-        for index, entry in enumerate(entries):
-            responses.append(_replay_batch(root_fd, canonical_id, index, entry))
+        symbol = validate_instrument_id(manifest.get("provider_instrument_id"))
+        results = [
+            _replay_batch(root_fd, canonical_id, index, entry, config, symbol)
+            for index, entry in enumerate(entries)
+        ]
     finally:
         os.close(root_fd)
     return _assemble_outcome(
         canonical_id=canonical_id,
-        instrument_key=str(manifest.get("instrument_key", "")),
+        provider_instrument_id=symbol,
         start=start,
         end=end,
         config=config,
-        responses=responses,
+        results=results,
         evidence=evidence,
     )
-
-
-def _replay_batch(
-    root_fd: int, canonical_id: str, index: int, entry: object
-) -> tuple[DateRange, HttpResponse]:
-    """Verify and reconstruct one persisted raw response."""
-    if not isinstance(entry, dict):
-        raise ReplayError("invalid batch entry")
-    name = entry.get("file_name")
-    if (
-        not isinstance(name, str)
-        or _RAW_NAME_RE.fullmatch(name) is None
-        or not name.startswith(f"{_safe_name(canonical_id)}_")
-    ):
-        raise ReplayError("invalid raw filename")
-    try:
-        body = _read_object(root_fd, name)
-    except OSError as exc:
-        raise ReplayError("raw response is unreadable") from exc
-    digest = sha256_hex(body)
-    if (
-        digest != entry.get("digest")
-        or _digest_name(name, canonical_id) != digest
-        or entry.get("index") != index
-    ):
-        raise ReplayError("raw digest mismatch")
-    retry = entry.get("retry_after")
-    headers = {"Retry-After": str(retry)} if retry is not None else {}
-    try:
-        batch = DateRange(
-            _validate_date(entry["start"], "batch start"),
-            _validate_date(entry["end"], "batch end"),
-        )
-        status = int(entry["status"])
-    except (KeyError, TypeError, ValueError, ConfigError) as exc:
-        raise ReplayError("invalid batch metadata") from exc
-    return batch, HttpResponse(status, body, headers)

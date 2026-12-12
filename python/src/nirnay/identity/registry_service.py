@@ -21,12 +21,12 @@ status source and no authoritative accounting, risk or execution role.
 
 from __future__ import annotations
 
-import importlib
 import re
-import sys
 from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path
 from typing import NamedTuple, Protocol
+
+from nirnay.identity import master as _master
+from nirnay.identity import snapshot_fetcher as _snapshot_fetcher
 
 RESOLVED = "RESOLVED"
 UNRESOLVED = "UNRESOLVED"
@@ -79,18 +79,21 @@ class RegistryQuery(Protocol):
 
 def _master_module():
     """Return the offline instrument master module without network access."""
-    for name in ("instrument_master", "quant_instrument_master"):
-        module = sys.modules.get(name)
-        if module is not None:
-            return module
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    return importlib.import_module("instrument_master")
+    return _master
 
 
 def _default_registry() -> RegistryQuery:
     """Build a registry from pinned snapshots; no live source is consulted."""
     master = _master_module()
-    return master.build_registry(master.observations_from_snapshots())
+    return master.build_registry(
+        master.observations_from_snapshots(
+            payload_loader=lambda meta, root, provenance: (
+                _snapshot_fetcher.decoded_payload(
+                    meta, root, provenance, reference=True
+                )
+            )
+        )
+    )
 
 
 def _text(value: object) -> str:

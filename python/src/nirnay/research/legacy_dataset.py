@@ -10,22 +10,18 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import importlib
-import importlib.util
 import json
 import math
 import re
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-_provenance = importlib.import_module("data_provenance")
-_registry_service = importlib.import_module("instrument_registry_service")
-_git = importlib.import_module("research_git")
+from nirnay.data import data_provenance as _provenance
+from nirnay.identity import registry_service as _registry_service
+from nirnay.research import git as _git
 
 REAL_SOURCE_CLASSES = _provenance.REAL_SOURCE_CLASSES
 is_sha256_hex = _provenance.is_sha256_hex
@@ -208,17 +204,10 @@ def load_session_calendar(path: Path) -> tuple[list[str], list[str]]:
 
 
 def _dataset_contract_module():
-    """Load the shared v2 dataset contract implementation by file path."""
-    name = "quant_dataset_contract"
-    if name in sys.modules:
-        return sys.modules[name]
-    path = Path(__file__).resolve().with_name("dataset_contract.py")
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+    """Return the shared v2 dataset contract through the data package."""
+    from nirnay.data import dataset_contract
+
+    return dataset_contract
 
 
 def verify_history_manifest(

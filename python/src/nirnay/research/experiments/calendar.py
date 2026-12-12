@@ -21,9 +21,13 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ...contracts.canonical_json import strict_json_loads
-from ...errors import ValidationError
-from .schema import NOT_APPLICABLE_INTERVAL, ExperimentError, content_hash
+from nirnay.contracts.canonical_json import strict_json_loads
+from nirnay.errors import ValidationError
+from nirnay.research.experiments.schema import (
+    NOT_APPLICABLE_INTERVAL,
+    ExperimentError,
+    content_hash,
+)
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "calendars"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)

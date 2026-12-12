@@ -9,8 +9,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from .holdout import assert_holdout_key, claim_kind_for, holdout_key_for, validate_claim
-from .schema import (
+from nirnay.research.experiments.holdout import (
+    assert_holdout_key,
+    claim_kind_for,
+    holdout_key_for,
+    validate_claim,
+)
+from nirnay.research.experiments.schema import (
     ExperimentError,
     HoldoutClaim,
     HoldoutReuseError,
@@ -22,7 +27,11 @@ from .schema import (
     validate_experiment,
     validate_registered_experiment,
 )
-from .store import DuplicateExperimentError, ExperimentRegistry, StoredRecord
+from nirnay.research.experiments.store import (
+    DuplicateExperimentError,
+    ExperimentRegistry,
+    StoredRecord,
+)
 
 
 def register(registry: ExperimentRegistry, record: dict[str, Any]) -> Receipt:

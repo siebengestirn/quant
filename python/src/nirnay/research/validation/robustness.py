@@ -11,7 +11,7 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .._canonical import content_hash
+from nirnay.research._canonical import content_hash
 
 
 def segment_stability(segment_net_means: Sequence[float]) -> dict[str, Any]:

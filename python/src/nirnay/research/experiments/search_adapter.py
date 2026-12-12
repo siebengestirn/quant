@@ -14,17 +14,22 @@ from collections.abc import Sequence
 from dataclasses import fields
 from typing import Any
 
-from ..alpha_search import AlphaConfig, AlphaCosts, Bar, search_alpha
-from .cadence import validate_bar_cadence
-from .holdout import assert_holdout_key
-from .schema import (
+from nirnay.research.alpha_search import (
+    AlphaConfig,
+    AlphaCosts,
+    Bar,
+    search_alpha,
+)
+from nirnay.research.experiments.cadence import validate_bar_cadence
+from nirnay.research.experiments.holdout import assert_holdout_key
+from nirnay.research.experiments.schema import (
     ExperimentError,
     Receipt,
     content_hash,
     make_attempt,
     validate_registered_experiment,
 )
-from .store import ExperimentRegistry, StoredRecord
+from nirnay.research.experiments.store import ExperimentRegistry, StoredRecord
 
 
 def assert_registered_for_search(registry: ExperimentRegistry, experiment_id: str) -> StoredRecord:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..experiments.schema import (
+from nirnay.research.experiments.schema import (
     ExperimentError,
     diagnostic_holdout_flags,
     holdout_key,

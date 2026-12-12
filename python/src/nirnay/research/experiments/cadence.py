@@ -25,9 +25,12 @@ from collections.abc import Mapping, Sequence
 from itertools import pairwise
 from typing import Any
 
-from .calendar import expected_timestamps, resolve_calendar
-from .coverage import validate_status_observations
-from .schema import (
+from nirnay.research.experiments.calendar import (
+    expected_timestamps,
+    resolve_calendar,
+)
+from nirnay.research.experiments.coverage import validate_status_observations
+from nirnay.research.experiments.schema import (
     _DATASET_ORIGINS,
     _TIMESTAMP_SEMANTICS,
     NOT_APPLICABLE_INTERVAL,

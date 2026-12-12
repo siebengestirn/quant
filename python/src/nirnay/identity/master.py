@@ -21,18 +21,17 @@ obey their own market validity intervals.
 from __future__ import annotations
 
 import hashlib
-import importlib
 import json
 import math
 import re
-import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-_support = importlib.import_module("instrument_master_support")
+from nirnay.contracts.json_support import reject_duplicate_keys
+from nirnay.identity import master_support as _support
+
 ACTIVE = _support.ACTIVE
 ALLOWED = _support.ALLOWED
 AMBIGUOUS = _support.AMBIGUOUS
@@ -128,10 +127,6 @@ UpstoxRecord = _support.UpstoxRecord
 # These two typing helpers were visible at module scope before the extraction.
 NamedTuple = _support.NamedTuple
 dataclass = _support.dataclass
-
-reject_duplicate_keys = importlib.import_module(
-    "json_support"
-).reject_duplicate_keys
 
 # Status vocabulary retained for consumers even when the registry itself
 # never consults a value directly. Binding it here keeps this module's public
@@ -1204,7 +1199,7 @@ def derive_canonical_id(components: Sequence[str]) -> str:
     """Compatibility adapter over the sole versioned identity implementation."""
     if len(components) != 5 or components[0] != IDENTITY_VERSION:
         raise ValueError("legacy cash identity requires the exact v1 component tuple")
-    from nirnay.instrument_identity import derive_instrument_id
+    from nirnay.identity.identity import derive_instrument_id
 
     return derive_instrument_id(
         "CASH_EQUITY",
@@ -1672,6 +1667,7 @@ def observations_from_snapshots(
     provenance: Path | None = None,
     reference_root: Path | None = None,
     payloads: Mapping[str, bytes] | None = None,
+    payload_loader: Callable[[SnapshotMeta, Path, Path], bytes] | None = None,
 ) -> tuple[Observation, ...]:
     """Convert pinned snapshots to append-only observations.
 
@@ -1679,25 +1675,23 @@ def observations_from_snapshots(
     is inferred from it: effective dates stay unknown until a source asserts
     them.
     """
-    root = Path(__file__).resolve().parent.parent
+    root = Path(__file__).resolve().parents[4]
     provenance = provenance or (
         root / "governance" / "instrument-master-snapshots.json"
     )
     metas = load_provenance(provenance)
+    if payloads is None:
+        if payload_loader is None:
+            raise ValueError("offline payloads or payload_loader must be injected")
+        reference = reference_root or root / "reference-data" / "instrument-master"
+        payloads = {
+            provider: payload_loader(meta, reference, provenance)
+            for provider, meta in sorted(metas.items())
+        }
     rows: list[Observation] = []
     for provider, meta in sorted(metas.items()):
         context = snapshot_context(meta)
-        if payloads is None:
-            sys.path.insert(0, str(root / "scripts"))
-            fetcher = importlib.import_module("fetch_instrument_snapshots")
-            reference = reference_root or (
-                root / "reference-data" / "instrument-master"
-            )
-            payload = fetcher.decoded_payload(
-                meta, reference, provenance, reference=True
-            )
-        else:
-            payload = payloads[provider]
+        payload = payloads[provider]
         parser = parse_upstox if provider == PROVIDER_UPSTOX else parse_fyers
         for record in parser(payload, context).records:
             identity = canonical_id(record)

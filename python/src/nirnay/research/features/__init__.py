@@ -10,23 +10,23 @@ from __future__ import annotations
 
 import hashlib
 
-from ._common import (
+from nirnay.research.features._common import (
     FeatureBatch,
     FeatureRow,
     OhlcvBar,
     batch_as_dict,
     definition_digest,
 )
-from .lineage import (
+from nirnay.research.features.lineage import (
     FeatureLineage,
     assert_feature_lineage,
     feature_lineage_digest,
     feature_lineage_from_dict,
     validate_feature_lineage,
 )
-from .statistical import compute_statistical
-from .technical import compute_technical
-from .volatility import compute_volatility
+from nirnay.research.features.statistical import compute_statistical
+from nirnay.research.features.technical import compute_technical
+from nirnay.research.features.volatility import compute_volatility
 
 
 def feature_definition_digest(source: bytes) -> str:

@@ -7,29 +7,16 @@ values explicitly labelled SYNTHETIC.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
-ROOT = Path(__file__).resolve().parent.parent
-SPEC = importlib.util.spec_from_file_location(
-    "exchange_calendar", ROOT / "python" / "exchange_calendar.py"
-)
-assert SPEC is not None and SPEC.loader is not None
-cal = importlib.util.module_from_spec(SPEC)
-sys.modules["exchange_calendar"] = cal
-SPEC.loader.exec_module(cal)
+from nirnay.data import exchange_calendar as cal
+from nirnay.data import pit_universe as pit
 
-PIT_SPEC = importlib.util.spec_from_file_location(
-    "quant_pit_universe", ROOT / "python" / "pit_universe.py"
-)
-assert PIT_SPEC is not None and PIT_SPEC.loader is not None
-pit = importlib.util.module_from_spec(PIT_SPEC)
-sys.modules["quant_pit_universe"] = pit
-PIT_SPEC.loader.exec_module(pit)
+ROOT = Path(__file__).resolve().parent.parent
 
 SOURCE = "SYNTHETIC-PIT-FIXTURE-NOT-NSE"
 CAPTURED = "2024-01-01T00:00:00Z"
@@ -679,8 +666,8 @@ def test_default_resolver_calls_w1_contract_lazily() -> None:
             """Return coordinates seen by this stand-in module."""
             return tuple(calls)
 
-    previous = sys.modules.get("instrument_master")
-    sys.modules["instrument_master"] = FakeMaster
+    previous = sys.modules.get("nirnay.identity.master")
+    sys.modules["nirnay.identity.master"] = FakeMaster
     try:
         result = pit.point_in_time_universe(
             DATE,
@@ -693,9 +680,9 @@ def test_default_resolver_calls_w1_contract_lazily() -> None:
         )
     finally:
         if previous is None:
-            del sys.modules["instrument_master"]
+            del sys.modules["nirnay.identity.master"]
         else:
-            sys.modules["instrument_master"] = previous
+            sys.modules["nirnay.identity.master"] = previous
     assert calls == [(ALIAS_A, DATE, AS_OF)]
     assert result.eligible[0].symbols == (ALIAS_A,)
 

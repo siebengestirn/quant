@@ -11,7 +11,7 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
-from ..experiments.schema import content_hash
+from nirnay.research.experiments.schema import content_hash
 
 DEFAULT_TOLERANCE = 1e-9
 

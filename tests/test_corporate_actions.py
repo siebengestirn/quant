@@ -3,25 +3,18 @@
 No real announcement, ratio, dividend or price is represented here. Every
 value below is a small synthetic fixture created by this test module. Golden
 returns are calculated independently from the formulas documented in
-``python/corporate_actions.py``.
+``python/src/nirnay/data/corporate_actions.py``.
 """
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 
 import pytest
 
+from nirnay.data import corporate_actions as ca
+
 ROOT = Path(__file__).resolve().parent.parent
-SPEC = importlib.util.spec_from_file_location(
-    "quant_corporate_actions", ROOT / "python" / "corporate_actions.py"
-)
-assert SPEC is not None and SPEC.loader is not None
-ca = importlib.util.module_from_spec(SPEC)
-sys.modules["quant_corporate_actions"] = ca
-SPEC.loader.exec_module(ca)
 
 ID = "SYNTHETIC-CID"
 SOURCE = "SYNTHETIC-CORPORATE-ACTION-FIXTURE"

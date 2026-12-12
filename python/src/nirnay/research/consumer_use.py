@@ -32,7 +32,7 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .dataset_admission import (
+from nirnay.research.dataset_admission import (
     CONSUMER_OPERATIONS,
     Bounded,
     CoverageCertificate,

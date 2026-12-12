@@ -10,8 +10,8 @@ the unavailable sentinel, and every value < -1 is invalid. The same rule
 applies to both the C++ and Python readers and writers.
 
 Usage:
-    python3 python/dataset_contract.py write <dir> <spec.json>
-    python3 python/dataset_contract.py verify <dir>
+    python3 python/src/nirnay/data/dataset_contract.py write <dir> <spec.json>
+    python3 python/src/nirnay/data/dataset_contract.py verify <dir>
 """
 
 from __future__ import annotations

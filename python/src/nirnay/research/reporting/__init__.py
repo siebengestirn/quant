@@ -6,12 +6,27 @@ the new comparison helper operates only on frozen terminal experiment records.
 
 from __future__ import annotations
 
-from ..market import canonical_bytes
-from ..metrics import summarize_returns
-from .attribution import assert_reconciliation, attribute
-from .comparison import ComparisonError, compare_experiments, freeze_for_comparison
-from .performance import drawdown_duration, performance_report
-from .risk import exposure_concentration, max_drawdown, risk_report, worst_period
+from nirnay.research.market import canonical_bytes
+from nirnay.research.metrics import summarize_returns
+from nirnay.research.reporting.attribution import (
+    assert_reconciliation,
+    attribute,
+)
+from nirnay.research.reporting.comparison import (
+    ComparisonError,
+    compare_experiments,
+    freeze_for_comparison,
+)
+from nirnay.research.reporting.performance import (
+    drawdown_duration,
+    performance_report,
+)
+from nirnay.research.reporting.risk import (
+    exposure_concentration,
+    max_drawdown,
+    risk_report,
+    worst_period,
+)
 
 
 def research_report_bytes(value: object) -> bytes:

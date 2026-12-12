@@ -17,9 +17,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ...contracts.canonical_json import strict_json_loads
-from .holdout import assert_holdout_key, validate_claim
-from .schema import (
+from nirnay.contracts.canonical_json import strict_json_loads
+from nirnay.research.experiments.holdout import (
+    assert_holdout_key,
+    validate_claim,
+)
+from nirnay.research.experiments.schema import (
     ExperimentError,
     HoldoutClaim,
     Receipt,
@@ -28,7 +31,7 @@ from .schema import (
     validate_complete_trial_accounting,
     validate_registered_experiment,
 )
-from .verify import (
+from nirnay.research.experiments.verify import (
     signed_head_message,
     verify_chain,
     verify_dataset_binding,
@@ -320,7 +323,9 @@ class ExperimentRegistry:
             raise ExperimentError("append_result requires a terminal status")
         assert_holdout_key(record)
         validate_complete_trial_accounting(record)
-        from ..validation.leakage_detection import assert_no_holdout_leakage
+        from nirnay.research.validation.leakage_detection import (
+            assert_no_holdout_leakage,
+        )
 
         assert_no_holdout_leakage(record)
         with self._db() as db:

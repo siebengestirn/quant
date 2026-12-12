@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Read-only Git HEAD lookup shared by offline research provenance records."""
+"""Read-only source-control identity for provenance records."""
 
 from __future__ import annotations
 

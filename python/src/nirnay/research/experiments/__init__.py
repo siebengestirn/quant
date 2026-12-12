@@ -7,25 +7,29 @@ share the same holdout and complete-accounting rules; none claims alpha.
 
 from __future__ import annotations
 
-from .cadence import (
+from nirnay.research.experiments.cadence import (
     assert_dataset_origin,
     dataset_origin,
     is_synthetic_record,
     validate_bar_cadence,
 )
-from .calendar import (
+from nirnay.research.experiments.calendar import (
     calendar_binding,
     calendar_digest,
     expected_timestamps,
     resolve_calendar,
 )
-from .coverage import (
+from nirnay.research.experiments.coverage import (
     OBSERVATION_STATUSES,
     explicit_status_observation,
     validate_status_observations,
 )
-from .parameter_search import CLAIM_BOUNDARY, generate_configs, grid_search
-from .registry import (
+from nirnay.research.experiments.parameter_search import (
+    CLAIM_BOUNDARY,
+    generate_configs,
+    grid_search,
+)
+from nirnay.research.experiments.registry import (
     DuplicateExperimentError,
     ExperimentError,
     ExperimentRegistry,
@@ -47,7 +51,7 @@ from .registry import (
     validate_registered_experiment,
     verify_integrity,
 )
-from .schema import (
+from nirnay.research.experiments.schema import (
     canonical_json,
     freeze_experiment,
     freeze_registered_experiment,
@@ -56,7 +60,7 @@ from .schema import (
     validate_complete_trial_accounting,
     validate_period_geometry,
 )
-from .walk_forward import (
+from nirnay.research.experiments.walk_forward import (
     WalkForwardDeclaration,
     build_walk_forward_declarations,
     search_space_for_declaration,

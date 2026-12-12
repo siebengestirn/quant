@@ -9,16 +9,13 @@ Facts that were not observed stay ``UNKNOWN`` instead of being inferred.
 from __future__ import annotations
 
 import hashlib
-import importlib
 import json
 import re
-import sys
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-_provenance = importlib.import_module("data_provenance")
+from nirnay.data import data_provenance as _provenance
 
 UNKNOWN = _provenance.UNKNOWN
 SCHEMA_VERSION = "capture-attestation-v1"

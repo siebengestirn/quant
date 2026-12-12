@@ -11,8 +11,8 @@ import math
 from collections.abc import Sequence
 from typing import Any
 
-from ..experiments.schema import content_hash
-from ..metrics import summarize_returns
+from nirnay.research.experiments.schema import content_hash
+from nirnay.research.metrics import summarize_returns
 
 
 def _finite_returns(returns: Sequence[float]) -> list[float]:

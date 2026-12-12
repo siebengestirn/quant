@@ -6,6 +6,6 @@ No behavior is duplicated: the tested implementation remains in
 
 from __future__ import annotations
 
-from ..multiple_testing import holm_adjust
+from nirnay.research.multiple_testing import holm_adjust
 
 __all__ = ["holm_adjust"]

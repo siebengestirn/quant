@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 QUANT = Path(
     __import__("os").environ.get("QUANT_BIN", str(ROOT / "build" / "quant"))
 )
-RESEARCH = ROOT / "python" / "research.py"
+RESEARCH = ROOT / "python" / "src" / "nirnay" / "research" / "legacy.py"
 PYKX_PYTHON = Path(
     os.environ.get("PYKX_PYTHON", str(ROOT / "data" / "venv" / "bin" / "python"))
 )
@@ -398,13 +398,7 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=
 
 def test_python_and_q_vwap_proxy_agree(isolated_q):
     """Enforce the QUANT style contract."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "research", ROOT / "python" / "research.py"
-    )
-    research = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(research)
+    from nirnay.research import legacy as research
     rows = []
     for i in range(21):
         close = 100.0 + i

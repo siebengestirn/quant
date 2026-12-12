@@ -2,21 +2,11 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
-SPEC = importlib.util.spec_from_file_location(
-    "json_support", ROOT / "python" / "json_support.py"
-)
-assert SPEC is not None and SPEC.loader is not None
-support = importlib.util.module_from_spec(SPEC)
-sys.modules["json_support"] = support
-SPEC.loader.exec_module(support)
+from nirnay.contracts import json_support as support
 
 
 def test_reject_duplicate_keys_reports_the_key() -> None:

@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
-from ..features.technical import rolling_zscore
+from nirnay.research.features.technical import rolling_zscore
 
 
 @dataclass(frozen=True, slots=True)

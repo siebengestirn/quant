@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 
-from .market import canonical_bytes
+from nirnay.research.market import canonical_bytes
 
 
 def content_hash(value: object) -> str:

@@ -10,14 +10,22 @@ from __future__ import annotations
 from collections.abc import Sequence
 from decimal import Decimal
 
-from ..alpha_search import _ema
-from ..market import MarketEvent
-from ..proposal import OrderProposal as OrderIntent
-from ..proposal import ProposalContext as StrategyContext
-from .factor import assert_factor_budget, factor_weights
-from .mean_reversion import mean_reversion_signal
-from .momentum import momentum_signal
-from .statistical_arbitrage import PairIntent, pair_intents, pair_signals, spread_series
+from nirnay.research.alpha_search import _ema
+from nirnay.research.market import MarketEvent
+from nirnay.research.proposal import OrderProposal as OrderIntent
+from nirnay.research.proposal import ProposalContext as StrategyContext
+from nirnay.research.strategies.factor import (
+    assert_factor_budget,
+    factor_weights,
+)
+from nirnay.research.strategies.mean_reversion import mean_reversion_signal
+from nirnay.research.strategies.momentum import momentum_signal
+from nirnay.research.strategies.statistical_arbitrage import (
+    PairIntent,
+    pair_intents,
+    pair_signals,
+    spread_series,
+)
 
 
 class DeterministicEmaCross:

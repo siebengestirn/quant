@@ -26,8 +26,8 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ...contracts.canonical_json import strict_json_loads
-from ...errors import ValidationError
+from nirnay.contracts.canonical_json import strict_json_loads
+from nirnay.errors import ValidationError
 
 
 class ExperimentError(ValueError):

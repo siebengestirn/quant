@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=75", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "nirnay-prime-research"
 version = "0.6.0"
 description = "Research and quantitative analytics runtime for Nirnay Prime"
 requires-python = ">=3.12"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = [
   "cryptography>=43.0",
   "httpx>=0.27",
@@ -58,7 +59,7 @@ testpaths = ["tests"]
 pythonpath = ["python", "python/src", "tests", "tests/research"]
 
 [tool.ruff]
-line-length = 88
+line-length = 80
 target-version = "py312"
 src = ["python", "python/src"]
 extend-exclude = ["build", "build-release", "build-san", "reference-data"]

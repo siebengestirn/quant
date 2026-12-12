@@ -14,7 +14,13 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from .market import BookLevel, MarketEvent, _decimal, _integer, raw_hash
+from nirnay.research.market import (
+    BookLevel,
+    MarketEvent,
+    _decimal,
+    _integer,
+    raw_hash,
+)
 
 
 def _resolve_proof(resolver, identifier: str, received_utc_ns: int):

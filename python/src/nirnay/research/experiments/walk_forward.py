@@ -10,13 +10,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from ..walk_forward import WalkForwardSplit, expanding_splits
-from .schema import (
+from nirnay.research.experiments.schema import (
     ExperimentError,
     build_search_space,
     content_hash,
     validate_period_geometry,
 )
+from nirnay.research.walk_forward import WalkForwardSplit, expanding_splits
 
 
 @dataclass(frozen=True, slots=True)

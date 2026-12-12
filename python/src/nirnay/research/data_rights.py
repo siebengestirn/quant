@@ -10,8 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..contracts.json_codec import strict_json_loads
-from ..errors import IntegrityError
+from nirnay.contracts.json_codec import strict_json_loads
+from nirnay.errors import IntegrityError
 
 CAPTURE = "capture"
 STORE = "store"

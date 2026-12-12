@@ -8,8 +8,11 @@ from jsonschema import Draft202012Validator, ValidationError
 from referencing import Registry, Resource
 from test_instrument_identity import registry_fixture
 
-from nirnay.dataset_identity import read_identity_sidecar, write_identity_sidecar
-from nirnay.instrument_identity import resolve_provider_instrument
+from nirnay.data.dataset_identity import (
+    read_identity_sidecar,
+    write_identity_sidecar,
+)
+from nirnay.identity.identity import resolve_provider_instrument
 
 ROOT = Path(__file__).resolve().parents[1]
 

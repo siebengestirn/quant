@@ -284,6 +284,33 @@ def check_json() -> list[str]:
     return errors
 
 
+def check_sql_style() -> list[str]:
+    """Enforce scoped PostgreSQL safety rules in the execution source."""
+    path = ROOT / "src" / "execution.cpp"
+    if not path.is_file():
+        return ["src/execution.cpp missing for SQL style validation"]
+    text = path.read_text(encoding="utf-8")
+    errors: list[str] = []
+    forbidden = (
+        (r"\bSELECT\s+\*\s+FROM\b", "SELECT * is forbidden"),
+        (r"PQexec\s*\([^;\n]*\+", "SQL concatenation is forbidden"),
+    )
+    for pattern, message in forbidden:
+        for match in re.finditer(pattern, text, re.IGNORECASE):
+            errors.append(f"src/execution.cpp:{text.count(chr(10), 0, match.start()) + 1}: {message}")
+    required = {
+        "PQexecParams": "bound SQL parameters",
+        "SERIALIZABLE": "serializable financial transactions",
+        "pg_advisory_xact_lock": "transaction-scoped advisory lock",
+        "pg_advisory_lock": "session-scoped migration lock",
+        "execution.": "schema-qualified execution objects",
+    }
+    for token, description in required.items():
+        if token not in text:
+            errors.append(f"src/execution.cpp: missing {description}")
+    return errors
+
+
 def check_q_guide() -> list[str]:
     """Enforce mechanically checkable qbists/style rules on q/quant.q."""
     rules = tomllib.loads((ROOT / "q" / "qstyle.toml").read_text())
@@ -363,6 +390,7 @@ def main() -> int:
         "docs-inventory": check_docs_inventory,
         "authored-inventory": check_authored_inventory,
         "json": check_json,
+        "sql-style": check_sql_style,
         "tool-configs": check_tool_configs,
         "shell": check_shell,
         "q-guide": check_q_guide,

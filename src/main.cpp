@@ -1143,7 +1143,7 @@ int CommandVerify(App& app) {
          "check; "
          "purged walk-forward, embargo, bootstrap CI, deflated IC and a "
          "CSCV-style "
-         "PBO proxy are in python/research.py; White Reality Check, Hansen SPA "
+         "PBO proxy are in python/src/nirnay/research/legacy.py; White Reality Check, Hansen SPA "
          "and "
          "full CSCV logit distribution are NOT IMPLEMENTED.\n";
   WriteTextFile(app.config.report_dir + "/verification.md", oss.str());

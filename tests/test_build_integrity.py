@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import os
 import re
 import subprocess
@@ -33,8 +34,18 @@ def test_test_runner_uses_one_selected_interpreter_for_every_suite(
     )
     fake_python.chmod(0o755)
     env = dict(os.environ)
+    outer_logs = tmp_path / "outer-logs"
+    outer_logs.mkdir()
+    sentinels = {
+        outer_logs / "environment.log": "outer environment\n",
+        outer_logs / "research.log": "outer research\n",
+    }
+    for path, contents in sentinels.items():
+        path.write_text(contents, encoding="utf-8")
     env["PATH"] = f"{tmp_path}:/usr/bin:/bin"
     env["NIRNAY_TEST_PYTHON_LOG"] = str(log)
+    env["NIRNAY_TEST_LOG_DIR"] = str(tmp_path / "nested-logs")
+    env["NIRNAY_TEST_RUN_ID"] = "selected-interpreter"
     if use_override:
         env["PYTHON"] = str(fake_python)
     else:
@@ -53,6 +64,34 @@ def test_test_runner_uses_one_selected_interpreter_for_every_suite(
     invocations = log.read_text(encoding="utf-8").splitlines()
     assert len(invocations) == 8
     assert all(call.startswith("-m pytest -q ") for call in invocations)
+    for path, contents in sentinels.items():
+        assert path.read_text(encoding="utf-8") == contents
+    nested_environment = (
+        tmp_path
+        / "nested-logs"
+        / "selected-interpreter"
+        / "environment.log"
+    )
+    assert nested_environment.is_file()
+
+
+def test_lower_layers_never_import_research() -> None:
+    """Shared, data, identity, and provider packages cannot depend on research."""
+    package_root = ROOT / "python" / "src" / "nirnay"
+    for package in ("contracts", "data", "identity", "providers"):
+        for path in (package_root / package).rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            imported: list[str] = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    imported.extend(alias.name for alias in node.names)
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    imported.append(node.module)
+            assert not any(
+                module == "nirnay.research"
+                or module.startswith("nirnay.research.")
+                for module in imported
+            ), path.relative_to(ROOT)
 
 
 def test_constraints_cover_the_declared_python_312_environment() -> None:

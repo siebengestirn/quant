@@ -4,7 +4,7 @@ Canonical, broker-independent instrument identity for India + US multi-asset
 coverage. See ``governance/instrument-taxonomy-v2.md`` for the specification.
 
 Backward compatibility is exact: scopes/classes already covered by the v1
-contract delegate to ``nirnay.instrument_identity.derive_instrument_id`` and
+contract delegate to ``nirnay.identity.identity.derive_instrument_id`` and
 produce identical identifiers (including legacy ``NSE-CASH-…``). Only new
 scopes (non-legacy cash equities) and new classes (REIT, INVIT, debt, funds)
 use the v2 derivation domain.
@@ -27,7 +27,7 @@ from types import MappingProxyType
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .instrument_identity import (
+from nirnay.identity.identity import (
     canonical_json,
     derive_instrument_id,
     identity_definition_digest,

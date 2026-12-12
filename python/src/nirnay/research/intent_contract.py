@@ -8,7 +8,10 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from nirnay.contracts.canonical_json import canonical_json_bytes, strict_json_loads
+from nirnay.contracts.canonical_json import (
+    canonical_json_bytes,
+    strict_json_loads,
+)
 from nirnay.errors import ValidationError
 
 _SCHEMA_RESOURCE = files(__package__).joinpath("schemas/research-intent-v1.schema.json")

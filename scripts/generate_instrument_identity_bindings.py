@@ -126,7 +126,7 @@ def generate() -> None:
             (ROOT / "contracts" / name).read_bytes()
         )
     identity = identity_document()
-    (ROOT / "python" / "src" / "nirnay" / "_identity_rules.py").write_text(
+    (ROOT / "python" / "src" / "nirnay" / "identity" / "_rules.py").write_text(
         python_view(identity), encoding="utf-8"
     )
     (ROOT / "include" / "quant" / "instrument_identity_rules.hpp").write_text(
@@ -145,7 +145,7 @@ def verify() -> list[str]:
         if not resource.is_file() or resource.read_bytes() != expected:
             problems.append(f"schema resource differs: {resource}")
     identity = identity_document()
-    generated = ROOT / "python" / "src" / "nirnay" / "_identity_rules.py"
+    generated = ROOT / "python" / "src" / "nirnay" / "identity" / "_rules.py"
     if not generated.is_file() or generated.read_text(encoding="utf-8") != python_view(
         identity
     ):
