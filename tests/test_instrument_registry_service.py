@@ -115,6 +115,22 @@ def test_historical_symbol_mapping_resolves_on_both_sides() -> None:
     assert new.status == service.RESOLVED
 
 
+def test_identity_resolution_is_separate_from_freshness_eligibility() -> None:
+    """A historical identity can resolve without becoming trading-eligible."""
+    resolver = _service([_alias(im.PROVIDER_FYERS, OLD_KEY)])
+
+    state = resolver.resolve(
+        im.provider_alias(im.PROVIDER_FYERS, OLD_KEY), DAY, T1
+    )
+    gated = resolver.resolve_for(im.PROVIDER_FYERS, OLD_KEY, DAY, T1)
+
+    assert state is not None
+    assert state.canonical_instrument_id == CID
+    assert state.data_freshness == im.UNKNOWN
+    assert gated.status == service.STALE_DATA
+    assert gated.canonical_instrument_id is None
+
+
 def test_unknown_validity_is_refused() -> None:
     """An alias without an attested interval never yields a canonical ID."""
     rows = _eligible_rows()

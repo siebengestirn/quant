@@ -290,6 +290,13 @@ class ExchangeCalendar {
                  ExchangeSession* session,
                  std::string* error) const;
   bool CoversMarketDate(const std::string& market_date) const;
+  bool CoversMarketDateRange(const std::string& from_date,
+                             const std::string& to_date) const;
+  // Explicit NORMAL_OPEN market dates from the verified artifact, inclusive of
+  // both bounds. No weekday or other calendar inference is performed.
+  std::vector<std::string> ExpectedMarketDates(
+      const std::string& from_date,
+      const std::string& to_date) const;
   const std::string& calendar_id() const {
     return calendar_id_;
   }
@@ -1462,7 +1469,9 @@ struct HistoryParseResult {
   std::vector<std::string> errors;
 };
 HistoryParseResult BuildHistoryCsv(const Json& candles,
-                                   const std::string& symbol);
+                                   const std::string& symbol,
+                                   const std::string& requested_from = "",
+                                   const std::string& requested_to = "");
 bool PublishHistoryFile(const std::string& path,
                         const std::string& content,
                         std::string* error);

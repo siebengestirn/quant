@@ -3238,6 +3238,37 @@ bool ExchangeCalendar::CoversMarketDate(const std::string& market_date) const {
       });
 }
 
+bool ExchangeCalendar::CoversMarketDateRange(
+    const std::string& from_date,
+    const std::string& to_date) const {
+  return !sessions_.empty() && IsCanonicalExchangeDate(from_date) &&
+         IsCanonicalExchangeDate(to_date) && from_date <= to_date &&
+         sessions_.front().market_date <= from_date &&
+         to_date <= sessions_.back().market_date;
+}
+
+std::vector<std::string> ExchangeCalendar::ExpectedMarketDates(
+    const std::string& from_date,
+    const std::string& to_date) const {
+  std::vector<std::string> expected;
+  if (!CoversMarketDateRange(from_date, to_date))
+    return expected;
+  const auto first = std::lower_bound(
+      sessions_.begin(),
+      sessions_.end(),
+      from_date,
+      [](const ExchangeSession& session, const std::string& date) {
+        return session.market_date < date;
+      });
+  for (auto session = first;
+       session != sessions_.end() && session->market_date <= to_date;
+       ++session) {
+    if (session->status == "NORMAL_OPEN")
+      expected.push_back(session->market_date);
+  }
+  return expected;
+}
+
 void RiskEngine::InitializeAuthority() {
   exchange_calendar_ = config_.exchange_calendar;
   if (exchange_calendar_ == nullptr &&

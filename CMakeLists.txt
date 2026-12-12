@@ -224,7 +224,22 @@ target_link_libraries(quant_concurrency_tests PRIVATE Threads::Threads)
 target_compile_options(quant_concurrency_tests PRIVATE -Wall -Wextra)
 
 if(APPLE AND KDBX_ENABLED)
-  foreach(target quant quant_tests quant_contract quant_kdbx_safety_tests quant_execution_tests)
+  set(QUANT_KDBX_EXECUTABLES
+    quant
+    quant_tests
+    quant_contract
+    quant_kdbx_safety_tests
+    quant_execution_tests
+    quant_signed_artifact_tests
+    quant_trust_root_tests
+    quant_authenticated_registry_tests
+    quant_route_authority_tests
+    quant_exposure_tests
+    quant_admission_tests
+    quant_accounting_tests
+    quant_financial_lifecycle_tests
+  )
+  foreach(target ${QUANT_KDBX_EXECUTABLES})
     add_custom_command(TARGET ${target} POST_BUILD
       COMMAND install_name_tool -change libe.so @rpath/libe.so
         $<TARGET_FILE:${target}>)

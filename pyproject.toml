@@ -33,6 +33,7 @@ test = [
   "coverage>=7.6",
   "hypothesis>=6.100",
   "pytest>=8.0",
+  "ruff>=0.15",
 ]
 security = ["cryptography>=44.0"]
 

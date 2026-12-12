@@ -33,7 +33,7 @@ import json
 import re
 import secrets
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn
@@ -195,6 +195,18 @@ class VerifiedSessionCalendar:
     effective_version: str
     verification_status: str = "VERIFIED"
     verification_token: str = ""
+    # Origin locations are provenance, not calendar authority. They let an
+    # offline replay read and verify the exact original artifacts again instead
+    # of treating a serialized calendar block as proof of verification.
+    source_manifest_path: Path | None = field(
+        default=None, compare=False, repr=False
+    )
+    source_artifact_root: Path | None = field(
+        default=None, compare=False, repr=False
+    )
+    source_trust_root: Path | None = field(
+        default=None, compare=False, repr=False
+    )
 
     def __post_init__(self) -> None:
         """Fail closed on every malformed, unverified or forged field."""
@@ -221,6 +233,21 @@ class VerifiedSessionCalendar:
             raise ValueError("verification_token must be a string")
         if not _token_matches(self.verification_token):
             raise ValueError("verification token is invalid")
+        origins = (
+            self.source_manifest_path,
+            self.source_artifact_root,
+            self.source_trust_root,
+        )
+        if any(
+            item is not None and not isinstance(item, Path) for item in origins
+        ):
+            raise ValueError("calendar origin paths must be Paths or None")
+        if (origins[0] is None) != (origins[1] is None):
+            raise ValueError(
+                "calendar manifest and artifact origins are paired"
+            )
+        if origins[0] is None and origins[2] is not None:
+            raise ValueError("calendar trust root requires an artifact origin")
 
     def sessions_between(self, start: str, end: str) -> tuple[str, ...]:
         """Return verified sessions inside the inclusive [start, end] window."""
@@ -404,7 +431,35 @@ def verify_session_calendar(
         effective_version=document["effective_version"],
         verification_status=VERIFIED,
         verification_token=_stamp_verifier(),
+        source_manifest_path=manifest_path.resolve(strict=True),
+        source_artifact_root=artifact_root.resolve(strict=True),
+        source_trust_root=(
+            trust_root.resolve(strict=True) if trust_root is not None else None
+        ),
     )
+
+
+def calendar_origin(
+    value: object,
+) -> tuple[Path, Path, Path | None] | None:
+    """Return artifact locations recorded by the verifier, when available.
+
+    These locations are only hints for another full verification pass. They
+    are deliberately excluded from calendar equality and are never sufficient
+    to establish verification by themselves.
+    """
+    if not is_verified_calendar(value):
+        return None
+    manifest_path = value.source_manifest_path  # type: ignore[union-attr]
+    artifact_root = value.source_artifact_root  # type: ignore[union-attr]
+    trust_root = value.source_trust_root  # type: ignore[union-attr]
+    if not isinstance(manifest_path, Path) or not isinstance(
+        artifact_root, Path
+    ):
+        return None
+    if trust_root is not None and not isinstance(trust_root, Path):
+        return None
+    return manifest_path, artifact_root, trust_root
 
 
 def is_verified_calendar(value: object) -> bool:

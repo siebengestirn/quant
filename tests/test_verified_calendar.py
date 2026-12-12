@@ -117,6 +117,21 @@ def test_well_formed_manifest_and_artifact_are_accepted(
     assert vc.calendar_disposition(calendar) == "VERIFIED"
 
 
+def test_verifier_records_original_artifact_origin_for_replay(
+    tmp_path: Path,
+) -> None:
+    """Replay provenance points to real files, not serialized authority."""
+    manifest_path, artifact_root = _write_fixture(tmp_path)
+    calendar = vc.verify_session_calendar(
+        manifest_path, artifact_root, trust_root=manifest_path.parent
+    )
+    assert vc.calendar_origin(calendar) == (
+        manifest_path.resolve(),
+        artifact_root.resolve(),
+        manifest_path.parent.resolve(),
+    )
+
+
 def test_jsonl_artifact_with_market_date_objects_is_accepted(
     tmp_path: Path,
 ) -> None:

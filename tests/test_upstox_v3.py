@@ -932,7 +932,9 @@ def test_rate_limit_retries_are_bounded_and_classified() -> None:
 
 def test_module_never_imports_network_primitives() -> None:
     """Importing the adapter cannot open a socket or an HTTP connection."""
-    source = (ROOT / "python" / "src" / "nirnay" / "providers" / "upstox" / "rest.py").read_text(encoding="utf-8")
+    source = (
+        ROOT / "python" / "src" / "nirnay" / "providers" / "upstox" / "rest.py"
+    ).read_text(encoding="utf-8")
     assert "import socket" not in source
     assert "urlopen" not in source
     assert "requests.get" not in source
@@ -1461,7 +1463,11 @@ def test_replay_binds_verified_calendar_and_rejects_replacement(
     assert block["sessions"] == list(calendar.sessions)
     assert block["expected_sessions"] == ["2024-01-02", "2024-01-03"]
 
-    replayed = upstox.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+    unanchored = upstox.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+    assert unanchored.status == "PARSED_NOT_RECONCILED"
+    replayed = upstox.replay_daily(
+        raw_dir, canonical_id=CANONICAL_ID, expected_sessions=calendar
+    )
     assert replayed == fetched
     assert replayed.status == "COMPLETE"
 
@@ -1484,7 +1490,7 @@ def test_replay_binds_verified_calendar_and_rejects_replacement(
     partial = _fetch([_row()], config=partial_config, end="2024-01-03")
     assert partial.status == "PARTIAL"
     replayed_partial = upstox.replay_daily(
-        partial_dir, canonical_id=CANONICAL_ID
+        partial_dir, canonical_id=CANONICAL_ID, expected_sessions=calendar
     )
     assert replayed_partial == partial
     assert replayed_partial.status == "PARTIAL"
@@ -1521,7 +1527,9 @@ def test_authorization_uses_headers_not_url_for_requests_and_httpx() -> None:
     assert calls["headers"] == {"Authorization": secret}
 
     with httpx.Client(
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={}))
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={})
+        )
     ) as client:
         upstox._call_get(client.get, url, {"Authorization": secret}, 1.0)
     assert secret not in url
@@ -1545,3 +1553,237 @@ def test_httpx_request_carries_authorization_only_in_headers() -> None:
     assert len(seen) == 1
     assert seen[0].headers["Authorization"] == secret
     assert secret not in str(seen[0].url)
+
+
+def _raw_manifest(raw_dir: Path) -> tuple[Path, dict[str, object]]:
+    """Read the one replay manifest produced by a fixture."""
+    path = next(raw_dir.glob("*.manifest.json"))
+    return path, json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write_raw_manifest(path: Path, manifest: dict[str, object]) -> None:
+    """Persist one adversarial replay manifest mutation."""
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def _verified_raw_fixture(
+    tmp_path: Path,
+) -> tuple[object, Path, Path, dict[str, object]]:
+    """Create COMPLETE raw evidence tied to a synthetic on-disk calendar."""
+    calendar = _verified_calendar(tmp_path / "stored")
+    raw_dir = tmp_path / "raw"
+    config = upstox.FetchConfig(raw_dir=raw_dir, expected_sessions=calendar)
+    rows = [
+        _row(),
+        _row(stamp="2024-01-03T00:00:00+05:30"),
+    ]
+    fetched = _fetch(rows, config=config, end="2024-01-03")
+    assert fetched.status == "COMPLETE"
+    manifest_path, manifest = _raw_manifest(raw_dir)
+    assert manifest["version"] == upstox.MANIFEST_VERSION == 2
+    return calendar, raw_dir, manifest_path, manifest
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("sessions", ["2024-01-02"]),
+        ("source_artifact_digest", "0" * 64),
+        ("capture_manifest_digest", "0" * 64),
+    ],
+)
+def test_replay_rejects_edited_verified_calendar_metadata(
+    tmp_path: Path, field: str, value: object
+) -> None:
+    """Replay fields cannot manufacture a different verified calendar."""
+    _calendar, raw_dir, path, manifest = _verified_raw_fixture(tmp_path)
+    manifest["calendar"][field] = value
+    _write_raw_manifest(path, manifest)
+    with pytest.raises(upstox.ReplayError, match="calendar"):
+        upstox.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+
+
+def test_replay_reverifies_original_calendar_artifact(tmp_path: Path) -> None:
+    """Changing the original artifact after fetch fails verification closed."""
+    calendar, raw_dir, _path, manifest = _verified_raw_fixture(tmp_path)
+    block = manifest["calendar"]
+    artifact = Path(block["source_artifact_root"]) / "sessions.json"
+    artifact.write_bytes(b'["2024-01-02"]')
+    for supplied in (None, calendar):
+        with pytest.raises(
+            upstox.ReplayError, match="calendar verification failed"
+        ):
+            upstox.replay_daily(
+                raw_dir,
+                canonical_id=CANONICAL_ID,
+                expected_sessions=supplied,
+            )
+
+
+def test_replay_reverifies_original_calendar_manifest(tmp_path: Path) -> None:
+    """Changed source sessions cannot be hidden by unchanged replay metadata."""
+    _calendar, raw_dir, _path, manifest = _verified_raw_fixture(tmp_path)
+    block = manifest["calendar"]
+    source = Path(block["source_manifest_path"])
+    original = json.loads(source.read_text(encoding="utf-8"))
+    original["sessions"] = ["2024-01-02"]
+    source.write_text(json.dumps(original), encoding="utf-8")
+    with pytest.raises(
+        upstox.ReplayError, match="calendar verification failed"
+    ):
+        upstox.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+
+
+def test_replay_calendar_origin_substitution_cannot_self_authorize(
+    tmp_path: Path,
+) -> None:
+    """A valid replacement origin still needs independent caller authority."""
+    original, raw_dir, path, manifest = _verified_raw_fixture(tmp_path)
+    replacement = _verified_calendar(
+        tmp_path / "replacement", ("2024-01-02",)
+    )
+    manifest["calendar"] = upstox._calendar_block(
+        replacement, ("2024-01-02",)
+    )
+    _write_raw_manifest(path, manifest)
+
+    replayed = upstox.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+    assert replayed.status == "PARSED_NOT_RECONCILED"
+    with pytest.raises(upstox.ReplayError, match="calendar mismatch"):
+        upstox.replay_daily(
+            raw_dir, canonical_id=CANONICAL_ID, expected_sessions=original
+        )
+
+
+@pytest.mark.parametrize(
+    "location", ["manifest", "calendar", "batch", "request"]
+)
+def test_replay_rejects_unknown_manifest_members(
+    tmp_path: Path, location: str
+) -> None:
+    """Every versioned replay object rejects unrecognized fields."""
+    raw_dir = tmp_path / "raw"
+    _fetch(config=upstox.FetchConfig(raw_dir=raw_dir))
+    path, manifest = _raw_manifest(raw_dir)
+    targets = {
+        "manifest": manifest,
+        "calendar": manifest["calendar"],
+        "batch": manifest["batches"][0],
+        "request": manifest["batches"][0]["request"],
+    }
+    targets[location]["unexpected"] = True
+    _write_raw_manifest(path, manifest)
+    with pytest.raises(upstox.ReplayError, match="members mismatch"):
+        upstox.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+
+
+@pytest.mark.parametrize(
+    ("location", "field"),
+    [
+        ("manifest", "instrument_key"),
+        ("calendar", "capture_manifest_digest"),
+        ("batch", "start"),
+        ("request", "url"),
+    ],
+)
+def test_replay_rejects_missing_required_manifest_members(
+    tmp_path: Path, location: str, field: str
+) -> None:
+    """Required v2 evidence cannot be omitted without an explicit error."""
+    raw_dir = tmp_path / "raw"
+    _fetch(config=upstox.FetchConfig(raw_dir=raw_dir))
+    path, manifest = _raw_manifest(raw_dir)
+    targets = {
+        "manifest": manifest,
+        "calendar": manifest["calendar"],
+        "batch": manifest["batches"][0],
+        "request": manifest["batches"][0]["request"],
+    }
+    targets[location].pop(field)
+    _write_raw_manifest(path, manifest)
+    with pytest.raises(upstox.ReplayError):
+        upstox.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+
+
+@pytest.mark.parametrize(
+    ("location", "field", "value"),
+    [
+        ("manifest", "instrument_key", "NSE_EQ|INE585B01010"),
+        ("request", "instrument_key", "NSE_EQ|INE585B01010"),
+        ("request", "url", "https://api.upstox.com/v3/evil"),
+        ("manifest", upstox.REDIRECT_POLICY_KEY, False),
+    ],
+)
+def test_replay_binds_provider_key_url_and_redirect_policy(
+    tmp_path: Path, location: str, field: str, value: object
+) -> None:
+    """Provider identity and every recorded request must agree exactly."""
+    raw_dir = tmp_path / "raw"
+    _fetch(config=upstox.FetchConfig(raw_dir=raw_dir))
+    path, manifest = _raw_manifest(raw_dir)
+    target = (
+        manifest
+        if location == "manifest"
+        else manifest["batches"][0]["request"]
+    )
+    target[field] = value
+    _write_raw_manifest(path, manifest)
+    with pytest.raises(upstox.ReplayError):
+        upstox.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+
+
+@pytest.mark.parametrize("mutation", ["window", "order", "count"])
+def test_replay_requires_canonical_batch_schedule(
+    tmp_path: Path, mutation: str
+) -> None:
+    """Batch windows, ordering and count are recomputed, not trusted."""
+    raw_dir = tmp_path / "raw"
+    stamps = ["2024-01-01", "2024-01-03", "2024-01-05"]
+    client = FakeClient(
+        [_success([_row(stamp=f"{day}T00:00:00+05:30")]) for day in stamps]
+    )
+    fetched = _fetch(
+        client=client,
+        config=upstox.FetchConfig(raw_dir=raw_dir, max_days_per_request=2),
+        start="2024-01-01",
+        end="2024-01-05",
+    )
+    assert upstox.replay_daily(raw_dir, canonical_id=CANONICAL_ID) == fetched
+    path, manifest = _raw_manifest(raw_dir)
+    if mutation == "window":
+        manifest["batches"][0]["start"] = "2024-01-02"
+    elif mutation == "order":
+        manifest["batches"][0], manifest["batches"][1] = (
+            manifest["batches"][1],
+            manifest["batches"][0],
+        )
+    else:
+        manifest["batches"].pop()
+    _write_raw_manifest(path, manifest)
+    with pytest.raises(upstox.ReplayError, match="batch schedule mismatch"):
+        upstox.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+
+
+def test_legacy_incomplete_upstox_manifest_never_completes(
+    tmp_path: Path,
+) -> None:
+    """V1 raw data remains readable without v2 request/origin authority."""
+    calendar, raw_dir, path, manifest = _verified_raw_fixture(tmp_path)
+    manifest["version"] = upstox.LEGACY_MANIFEST_VERSION
+    for name in (
+        "source_manifest_path",
+        "source_artifact_root",
+        "source_trust_root",
+    ):
+        manifest["calendar"].pop(name)
+    for batch in manifest["batches"]:
+        batch.pop("request")
+    _write_raw_manifest(path, manifest)
+    for supplied in (None, calendar):
+        replayed = upstox.replay_daily(
+            raw_dir,
+            canonical_id=CANONICAL_ID,
+            expected_sessions=supplied,
+        )
+        assert replayed.status == "PARSED_NOT_RECONCILED"
+        assert len(replayed.records) == 2

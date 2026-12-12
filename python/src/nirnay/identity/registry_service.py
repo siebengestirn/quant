@@ -176,6 +176,20 @@ class InstrumentRegistryService:
         """Forget all cached resolutions."""
         self._cache.clear()
 
+    def resolve(
+        self, identifier: str, market_date: str, observed_at: str
+    ) -> object:
+        """Resolve identity without asserting freshness or trading eligibility."""
+        registry = self._registry_or_load()
+        resolver = getattr(registry, "resolve", None)
+        if callable(resolver):
+            return resolver(identifier, market_date, observed_at)
+        claim = registry.resolve_alias(identifier, market_date, observed_at)
+        identity = _text(_field(claim, "canonical_instrument_id", ""))
+        if not identity:
+            return None
+        return registry.as_of(market_date, observed_at).get(identity)
+
     def for_provider(
         self, provider: str
     ) -> Callable[[str, str, str], Resolution]:

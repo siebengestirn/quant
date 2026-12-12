@@ -1715,8 +1715,8 @@ HistorySyncStatus ResolveHistorySyncStatus(const HistorySyncOutcome& outcome,
   }
   if (!outcome.calendar_verified) {
     explain(
-        "calendar UNVERIFIED_OBSERVED; observed sessions are not exchange "
-        "authority");
+        "calendar UNVERIFIED_OBSERVED; expected sessions are missing, "
+        "unexpected, duplicated, or calendar authority is unavailable");
     return HistorySyncStatus::kPartial;
   }
   explain("");
@@ -1724,11 +1724,21 @@ HistorySyncStatus ResolveHistorySyncStatus(const HistorySyncOutcome& outcome,
 }
 
 HistoryParseResult BuildHistoryCsv(const Json& candles,
-                                   const std::string& symbol) {
+                                   const std::string& symbol,
+                                   const std::string& requested_from,
+                                   const std::string& requested_to) {
   HistoryParseResult result;
   result.csv = "date,open,high,low,close,volume,open_interest\n";
   std::set<std::string> dates;
   std::vector<std::pair<std::string, std::string>> ordered_rows;
+  const bool bounded = !requested_from.empty() || !requested_to.empty();
+  if (bounded &&
+      (!IsCanonicalExchangeDate(requested_from) ||
+       !IsCanonicalExchangeDate(requested_to) ||
+       requested_from > requested_to)) {
+    result.errors.push_back(symbol + ": invalid requested history window");
+    return result;
+  }
   if (candles.type() != Json::Type::kArray || candles.array().empty()) {
     result.errors.push_back(symbol + ": no candles");
     return result;
@@ -1749,6 +1759,12 @@ HistoryParseResult BuildHistoryCsv(const Json& candles,
         raw_date.size() >= 10 ? raw_date.substr(0, 10) : raw_date;
     if (!IsCanonicalExchangeDate(date)) {
       result.errors.push_back(symbol + ": invalid calendar date " + date);
+      return result;
+    }
+    if (bounded && (date < requested_from || date > requested_to)) {
+      result.errors.push_back(symbol + ": candle date " + date +
+                             " outside requested window " + requested_from +
+                             ".." + requested_to);
       return result;
     }
     if (!dates.insert(date).second) {
@@ -1800,6 +1816,54 @@ HistoryParseResult BuildHistoryCsv(const Json& candles,
     result.csv += line_text;
   }
   return result;
+}
+
+// Reconcile one instrument independently. The observed vector deliberately
+// retains duplicates so overlapping provider batches cannot hide them in a set.
+bool ReconcileHistorySessions(
+    const ExchangeCalendar& calendar,
+    const std::string& symbol,
+    const std::string& requested_from,
+    const std::string& requested_to,
+    const std::vector<std::string>& observed_dates,
+    std::vector<std::string>* failures) {
+  bool reconciled = true;
+  auto fail = [&](const std::string& reason) {
+    reconciled = false;
+    if (failures != nullptr)
+      failures->push_back(symbol + ": " + reason);
+  };
+  if (!IsCanonicalExchangeDate(requested_from) ||
+      !IsCanonicalExchangeDate(requested_to) ||
+      requested_from > requested_to) {
+    fail("invalid requested history window");
+    return false;
+  }
+  if (!calendar.CoversMarketDateRange(requested_from, requested_to)) {
+    fail("calendar artifact does not cover requested window " +
+         requested_from + ".." + requested_to);
+    return false;
+  }
+  const std::vector<std::string> expected_dates =
+      calendar.ExpectedMarketDates(requested_from, requested_to);
+  const std::set<std::string> expected(expected_dates.begin(),
+                                       expected_dates.end());
+  std::set<std::string> observed;
+  for (const std::string& date : observed_dates) {
+    if (!IsCanonicalExchangeDate(date)) {
+      fail("invalid returned session " + date);
+      continue;
+    }
+    if (!observed.insert(date).second)
+      fail("duplicate session " + date);
+    if (expected.count(date) == 0)
+      fail("unexpected returned session " + date);
+  }
+  for (const std::string& date : expected_dates) {
+    if (observed.count(date) == 0)
+      fail("missing expected session " + date);
+  }
+  return reconciled;
 }
 
 bool PublishHistoryFile(const std::string& path,
@@ -1984,8 +2048,14 @@ HistorySyncResult MarketDataService::SyncHistory(
                               &census_error);
   };
 
+  size_t fetched = 0;
+  std::vector<std::string> failures;
   auto finish = [&](HistorySyncStatus status) {
     sync.status = status;
+    sync.expected = contract.symbols.size();
+    sync.fetched = fetched;
+    sync.failed = sync.expected > fetched ? sync.expected - fetched : 0;
+    sync.failures = failures;
     publish_census(status);
     if (error && !sync.status_reason.empty())
       *error = sync.status_reason;
@@ -2033,8 +2103,8 @@ HistorySyncResult MarketDataService::SyncHistory(
           .count();
   const auto request_batches =
       HistoryRequestBatches(now_ms, config_.history_days);
-  size_t fetched = 0;
-  std::vector<std::string> failures;
+  bool calendar_reconciled = config_.exchange_calendar != nullptr &&
+                             !config_.exchange_calendar->synthetic();
   std::set<std::string> observed_sessions;
   std::map<std::string, std::string> raw_digests;
   auto processSeries = [&](const std::string& symbol,
@@ -2077,22 +2147,44 @@ HistorySyncResult MarketDataService::SyncHistory(
         failures.push_back(symbol + ": no candles");
         return false;
       }
+      const HistoryParseResult batch_parsed =
+          BuildHistoryCsv(*candles, symbol, from_date, to_date);
+      if (!batch_parsed.errors.empty()) {
+        for (const std::string& issue : batch_parsed.errors) {
+          failures.push_back(issue + " [provider batch " + from_date + ".." +
+                             to_date + "]");
+        }
+        return false;
+      }
       candle_rows.insert(
           candle_rows.end(), candles->array().begin(), candles->array().end());
       batch_digests.push_back(Sha256Hex(response.body));
     }
-    HistoryParseResult parsed =
-        BuildHistoryCsv(Json::Array(candle_rows), symbol);
+    const std::string& requested_from = request_batches.front().first;
+    const std::string& requested_to = request_batches.back().second;
+    HistoryParseResult parsed = BuildHistoryCsv(
+        Json::Array(candle_rows), symbol, requested_from, requested_to);
     if (!parsed.errors.empty()) {
       for (const std::string& issue : parsed.errors)
         failures.push_back(issue);
       return false;  // Never publish a partial or coerced series.
     }
     // Provider rows are observations of sessions, not exchange authority.
-    std::set<std::string> sessions;
+    // Reconcile every instrument independently against the complete artifact
+    // expectation; a mismatch is publishable only as unverified/PARTIAL data.
+    std::vector<std::string> sessions;
+    sessions.reserve(candle_rows.size());
     for (const Json& row : candle_rows)
-      if (row.type() == Json::Type::kArray && !row.array().empty())
-        sessions.insert(row.array()[0].as_string().substr(0, 10));
+      sessions.push_back(row.array()[0].as_string().substr(0, 10));
+    if (config_.exchange_calendar != nullptr &&
+        !ReconcileHistorySessions(*config_.exchange_calendar,
+                                  symbol,
+                                  requested_from,
+                                  requested_to,
+                                  sessions,
+                                  &failures)) {
+      calendar_reconciled = false;
+    }
     const std::string path =
         generation_dir + "/" + contract.storage_keys.at(symbol) + ".csv";
     std::string publish_error;
@@ -2129,13 +2221,7 @@ HistorySyncResult MarketDataService::SyncHistory(
   outcome.sessions_present = !contract.sessions.empty();
   outcome.fetched = fetched;
   const bool calendar_covered =
-      config_.exchange_calendar != nullptr &&
-      !config_.exchange_calendar->synthetic() &&
-      std::all_of(contract.sessions.begin(),
-                  contract.sessions.end(),
-                  [&](const std::string& date) {
-                    return config_.exchange_calendar->CoversMarketDate(date);
-                  });
+      calendar_reconciled && fetched == contract.symbols.size();
   if (calendar_covered) {
     contract.calendar_id = config_.exchange_calendar->calendar_id();
     contract.calendar_verified = true;

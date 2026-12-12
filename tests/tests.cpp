@@ -39,6 +39,13 @@ std::vector<std::pair<std::string, std::string>> HistoryRequestBatches(
 std::string HistoryRawResponsePath(const std::string& directory,
                                    const std::string& symbol,
                                    const std::string& content);
+bool ReconcileHistorySessions(
+    const ExchangeCalendar& calendar,
+    const std::string& symbol,
+    const std::string& requested_from,
+    const std::string& requested_to,
+    const std::vector<std::string>& observed_dates,
+    std::vector<std::string>* failures);
 
 namespace {
 
@@ -1105,6 +1112,33 @@ void TestProviderHistoryValidation() {
   Check(result.csv.find("2026-01-01,100") != std::string::npos,
         "valid calendar normalized to CSV");
 
+  const HistoryParseResult bounded =
+      BuildHistoryCsv(valid, "AAA", "2026-01-01", "2026-01-02");
+  Check(bounded.errors.empty() && bounded.accepted == 2,
+        "inclusive requested history window accepts both boundary dates");
+  const HistoryParseResult before_window = BuildHistoryCsv(
+      Json::Array({ValidCandleRow("2025-12-31")}),
+      "AAA",
+      "2026-01-01",
+      "2026-01-02");
+  Check(!before_window.errors.empty() &&
+            before_window.errors.front().find("outside requested window") !=
+                std::string::npos,
+        "candle before the requested window is rejected");
+  const HistoryParseResult after_window = BuildHistoryCsv(
+      Json::Array({ValidCandleRow("2026-01-03")}),
+      "AAA",
+      "2026-01-01",
+      "2026-01-02");
+  Check(!after_window.errors.empty() &&
+            after_window.errors.front().find("outside requested window") !=
+                std::string::npos,
+        "candle after the requested window is rejected");
+  const HistoryParseResult invalid_window = BuildHistoryCsv(
+      valid, "AAA", "2026-01-03", "2026-01-02");
+  Check(!invalid_window.errors.empty() && invalid_window.accepted == 0,
+        "reversed requested history window fails closed");
+
   HistoryParseResult width =
       BuildHistoryCsv(Json::Array({Json::Array({Json::String("2026-01-01"),
                                                 Json::Number(100.0),
@@ -1305,6 +1339,143 @@ void TestProviderHistoryValidation() {
                                  Json::Number(1000.0)});
   HistoryParseResult zero = BuildHistoryCsv(Json::Array({zero_close}), "AAA");
   Check(!zero.errors.empty(), "zero close never coerced to valid data");
+}
+
+void TestHistoryCalendarReconciliation() {
+  // Sparse artifact: Saturday is explicitly open, while omitted weekdays are
+  // closed. Expectations must reproduce these bytes, never infer weekdays.
+  const std::vector<std::string> artifact_dates = {
+      "2026-01-03", "2026-01-05", "2026-01-07"};
+  Json::Object root;
+  root["schema_version"] = Json::String("exchange-calendar-v1");
+  root["calendar_id"] = Json::String("SPARSE-NSE-CALENDAR-TEST-v1");
+  root["exchange"] = Json::String("NSE");
+  root["segment"] = Json::String("NSE_EQ");
+  root["timezone"] = Json::String("Asia/Kolkata");
+  root["source_class"] = Json::String("SYNTHETIC_TEST");
+  std::vector<Json> sessions;
+  constexpr int64_t first_midnight = 1767225600;  // 2026-01-01 UTC.
+  for (size_t i = 0; i < artifact_dates.size(); ++i) {
+    const int64_t midnight =
+        first_midnight + static_cast<int64_t>(i * 2) * 86400;
+    Json::Object session;
+    session["session_id"] =
+        Json::String("NSE_EQ|" + artifact_dates[i] + "|NORMAL_OPEN");
+    session["market_date"] = Json::String(artifact_dates[i]);
+    session["open_ms"] = Json::Integer((midnight + 3 * 3600 + 45 * 60) * 1000);
+    session["close_ms"] = Json::Integer((midnight + 10 * 3600) * 1000);
+    session["status"] = Json::String("NORMAL_OPEN");
+    sessions.push_back(Json::ObjectValue(std::move(session)));
+  }
+  root["sessions"] = Json::Array(std::move(sessions));
+  const std::string content = Json::ObjectValue(std::move(root)).Dump();
+  const std::string path = TempPath("sparse_history_calendar.json");
+  WriteBinaryFile(path, content);
+  std::string error;
+  const auto calendar =
+      ExchangeCalendar::Load(path, Sha256Hex(content), true, &error);
+  Check(calendar != nullptr, "sparse history calendar loads: " + error);
+  if (calendar == nullptr)
+    return;
+
+  Check(calendar->ExpectedMarketDates("2026-01-03", "2026-01-07") ==
+            artifact_dates,
+        "expected sessions come only from digest-verified NORMAL_OPEN records");
+  Check(calendar->ExpectedMarketDates("2026-01-05", "2026-01-07") ==
+            std::vector<std::string>({"2026-01-05", "2026-01-07"}),
+        "expected session range includes both requested boundaries");
+  Check(calendar->ExpectedMarketDates("2026-01-08", "2026-01-03").empty() &&
+            calendar->ExpectedMarketDates("2026-02-31", "2026-03-01").empty(),
+        "invalid expected-session ranges return no inferred dates");
+  Check(calendar->ExpectedMarketDates("2026-01-01", "2026-01-10").empty() &&
+            !calendar->CoversMarketDateRange("2026-01-01", "2026-01-10"),
+        "sessions inside an artifact do not prove coverage beyond its bounds");
+
+  auto contains_failure = [](const std::vector<std::string>& failures,
+                             const std::string& text) {
+    return std::any_of(failures.begin(),
+                       failures.end(),
+                       [&](const std::string& failure) {
+                         return failure.find(text) != std::string::npos;
+                       });
+  };
+  std::vector<std::string> failures;
+  const bool outside_artifact = ReconcileHistorySessions(
+      *calendar, "AAA", "2026-01-01", "2026-01-10", artifact_dates, &failures);
+  Check(!outside_artifact &&
+            contains_failure(failures,
+                             "calendar artifact does not cover requested window"),
+        "calendar coverage outside the artifact fails even with known sessions");
+  failures.clear();
+  const bool aaa_reconciled = ReconcileHistorySessions(
+      *calendar, "AAA", "2026-01-03", "2026-01-07", artifact_dates, &failures);
+  const bool bbb_reconciled = ReconcileHistorySessions(
+      *calendar,
+      "BBB",
+      "2026-01-03",
+      "2026-01-07",
+      {"2026-01-03", "2026-01-07"},
+      &failures);
+  Check(aaa_reconciled && !bbb_reconciled &&
+            contains_failure(failures,
+                             "BBB: missing expected session 2026-01-05"),
+        "one instrument cannot satisfy another instrument's missing session");
+
+  failures.clear();
+  const bool unexpected = ReconcileHistorySessions(
+      *calendar,
+      "AAA",
+      "2026-01-03",
+      "2026-01-07",
+      {"2026-01-03", "2026-01-05", "2026-01-06", "2026-01-07"},
+      &failures);
+  Check(!unexpected &&
+            contains_failure(failures,
+                             "unexpected returned session 2026-01-06"),
+        "returned weekday absent from the artifact is an unexpected session");
+
+  // Simulate two provider responses that each parse independently but overlap.
+  // The aggregate parser and reconciliation both retain duplicate evidence.
+  const Json batch_one = Json::Array(
+      {ValidCandleRow("2026-01-03"), ValidCandleRow("2026-01-05")});
+  const Json batch_two = Json::Array(
+      {ValidCandleRow("2026-01-05"), ValidCandleRow("2026-01-07")});
+  const HistoryParseResult first_batch = BuildHistoryCsv(
+      batch_one, "AAA", "2026-01-03", "2026-01-05");
+  const HistoryParseResult second_batch = BuildHistoryCsv(
+      batch_two, "AAA", "2026-01-05", "2026-01-07");
+  Check(first_batch.errors.empty() && second_batch.errors.empty(),
+        "overlapping provider batches are independently well formed");
+  std::vector<Json> aggregate_rows = batch_one.array();
+  aggregate_rows.insert(aggregate_rows.end(),
+                        batch_two.array().begin(),
+                        batch_two.array().end());
+  const HistoryParseResult aggregate = BuildHistoryCsv(
+      Json::Array(aggregate_rows), "AAA", "2026-01-03", "2026-01-07");
+  Check(!aggregate.errors.empty() &&
+            contains_failure(aggregate.errors, "duplicate date 2026-01-05"),
+        "duplicate session across provider batches rejects the aggregate");
+  failures.clear();
+  const bool duplicates = ReconcileHistorySessions(
+      *calendar,
+      "AAA",
+      "2026-01-03",
+      "2026-01-07",
+      {"2026-01-03", "2026-01-05", "2026-01-05", "2026-01-07"},
+      &failures);
+  Check(!duplicates &&
+            contains_failure(failures, "duplicate session 2026-01-05"),
+        "duplicate session across batches prevents calendar reconciliation");
+
+  const HistoryParseResult batch_violation = BuildHistoryCsv(
+      Json::Array({ValidCandleRow("2026-01-07")}),
+      "AAA",
+      "2026-01-03",
+      "2026-01-05");
+  Check(!batch_violation.errors.empty() &&
+            contains_failure(batch_violation.errors,
+                             "outside requested window 2026-01-03..2026-01-05"),
+        "provider batch is validated against its own inclusive from/to range");
 }
 
 void TestInstrumentReferenceModel() {
@@ -5716,6 +5887,7 @@ int main() {
   TestAtomicHistoryGenerations();
   TestInstrumentReferenceModel();
   TestProviderHistoryValidation();
+  TestHistoryCalendarReconciliation();
   TestExactIntegerOpenInterest();
   TestUpstoxQuoteTimestampNormalization();
   TestIsoTimestampFailClosed();

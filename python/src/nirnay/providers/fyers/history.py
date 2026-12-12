@@ -84,8 +84,8 @@ is_verified_calendar = _verified_calendar.is_verified_calendar
 calendar_disposition = _verified_calendar.calendar_disposition
 VERIFIED_STATUS = _verified_calendar.VERIFIED
 ABSENT_STATUS = _verified_calendar.ABSENT
-# Replay reconstructs a calendar from verified provenance fields; only the
-# verifier module's capability can stamp the reconstructed object.
+# Compatibility alias for callers that compare verifier stamps. Replay never
+# uses this value to construct authority; it re-runs the artifact verifier.
 VERIFIER_TOKEN = _verified_calendar._stamp_verifier()
 
 # The single host stated by the FYERS API page. Confirm it against the
@@ -139,7 +139,8 @@ MAX_OPEN_INTEREST = 2**63
 MIN_EPOCH = 0
 MAX_EPOCH = 4102444800  # 2100-01-01T00:00:00Z
 DIGEST_ALGORITHM = "sha256"
-MANIFEST_VERSION = 1
+LEGACY_MANIFEST_VERSION = 1
+MANIFEST_VERSION = 2
 
 # Client exception text may contain the token or header values; classify by
 # type only and never retain the original message or its cause.
@@ -160,6 +161,55 @@ _SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,15}:[A-Z0-9][A-Z0-9._:-]*$")
 _RAW_NAME_RE = re.compile(r"^[A-Za-z0-9._:-]+_[0-9]{4}_[0-9a-f]{64}\.json$")
 _SIZE_REASON_RE = re.compile(r"^response exceeds \d+ bytes$")
 _MISSING = object()
+
+_MANIFEST_MEMBERS = frozenset(
+    {
+        "version",
+        "digest_algorithm",
+        "canonical_id",
+        "provider_instrument_id",
+        "base_url",
+        "endpoint_path",
+        "resolution",
+        "date_format",
+        "cont_flag",
+        "oi_flag",
+        "max_days_per_request",
+        "exchange_timezone",
+        "calendar",
+        "max_requests",
+        REDIRECT_POLICY_KEY,
+        "timeout_seconds",
+        "max_bytes",
+        "max_rate_limit_retries",
+        "requested_start",
+        "requested_end",
+        "batches",
+    }
+)
+_CALENDAR_MEMBERS = frozenset(
+    {
+        "calendar_id",
+        "exchange",
+        "segment",
+        "source_artifact_digest",
+        "capture_manifest_digest",
+        "schema_version",
+        "effective_version",
+        "market_date_range",
+        "timezone",
+        "sessions",
+        "expected_sessions",
+        "verification_status",
+    }
+)
+_CALENDAR_ORIGIN_MEMBERS = frozenset(
+    {"source_manifest_path", "source_artifact_root", "source_trust_root"}
+)
+_BATCH_MEMBERS = frozenset(
+    {"index", "start", "end", "status", "digest", "file_name", "retry_after"}
+)
+_FYERS_REQUEST_MEMBERS = frozenset({"url", "query", "header_names"})
 
 SessionCalendar = Callable[[str, str], Iterable[str]]
 CalendarSource = (
@@ -1456,6 +1506,7 @@ def _read_object(root_fd: int, name: str) -> bytes:
 def _calendar_block(source: CalendarSource, expected: tuple[str, ...]) -> dict:
     """Record calendar provenance, or an explicit ABSENT disposition."""
     if is_verified_calendar(source):
+        origin = _verified_calendar.calendar_origin(source)
         return {
             "calendar_id": source.calendar_id,  # type: ignore[union-attr]
             "exchange": source.exchange,  # type: ignore[union-attr]
@@ -1476,6 +1527,11 @@ def _calendar_block(source: CalendarSource, expected: tuple[str, ...]) -> dict:
             "timezone": source.timezone,  # type: ignore[union-attr]
             "sessions": list(source.sessions),  # type: ignore[union-attr]
             "expected_sessions": list(expected),
+            "source_manifest_path": str(origin[0]) if origin else None,
+            "source_artifact_root": str(origin[1]) if origin else None,
+            "source_trust_root": str(origin[2])
+            if origin and origin[2]
+            else None,
             "verification_status": VERIFIED_STATUS,
         }
     return {
@@ -1490,6 +1546,9 @@ def _calendar_block(source: CalendarSource, expected: tuple[str, ...]) -> dict:
         "timezone": None,
         "sessions": [],
         "expected_sessions": list(expected),
+        "source_manifest_path": None,
+        "source_artifact_root": None,
+        "source_trust_root": None,
         "verification_status": ABSENT_STATUS,
     }
 
@@ -1625,60 +1684,175 @@ def fetch_daily(
     return outcome
 
 
+def _require_members(
+    value: Mapping[str, object],
+    required: frozenset[str],
+    label: str,
+    optional: frozenset[str] = frozenset(),
+) -> None:
+    """Reject missing and unknown members in one versioned JSON object."""
+    members = set(value)
+    if not required <= members or not members <= required | optional:
+        raise ReplayError(f"{label} members mismatch")
+
+
+def _validate_manifest_members(entry: Mapping[str, object]) -> None:
+    """Validate the exact top-level and calendar schema for this version."""
+    _require_members(entry, _MANIFEST_MEMBERS, "manifest")
+    block = entry.get("calendar")
+    if not isinstance(block, dict):
+        raise ReplayError("invalid calendar block")
+    origins = (
+        _CALENDAR_ORIGIN_MEMBERS
+        if entry.get("version") == MANIFEST_VERSION
+        else frozenset()
+    )
+    _require_members(block, _CALENDAR_MEMBERS | origins, "calendar")
+    if not isinstance(block.get("expected_sessions"), list) or not all(
+        isinstance(item, str) for item in block["expected_sessions"]
+    ):
+        raise ReplayError("invalid calendar expected sessions")
+
+
+def _same_calendar(
+    left: VerifiedSessionCalendar, right: VerifiedSessionCalendar
+) -> bool:
+    """Compare every authority-bearing field, excluding origin and token."""
+    fields = (
+        "calendar_id",
+        "exchange",
+        "segment",
+        "timezone",
+        "market_date_range",
+        "sessions",
+        "source_artifact_digest",
+        "capture_manifest_digest",
+        "schema_version",
+        "effective_version",
+        "verification_status",
+    )
+    return all(getattr(left, name) == getattr(right, name) for name in fields)
+
+
+def _calendar_matches_block(
+    calendar: VerifiedSessionCalendar, block: Mapping[str, object]
+) -> bool:
+    """Require an exact binding between verified artifacts and replay claims."""
+    try:
+        return (
+            calendar.calendar_id == block["calendar_id"]
+            and calendar.exchange == block["exchange"]
+            and calendar.segment == block["segment"]
+            and calendar.timezone == block["timezone"]
+            and calendar.market_date_range == tuple(block["market_date_range"])
+            and calendar.sessions == tuple(block["sessions"])
+            and calendar.source_artifact_digest
+            == block["source_artifact_digest"]
+            and calendar.capture_manifest_digest
+            == block["capture_manifest_digest"]
+            and calendar.schema_version == block["schema_version"]
+            and calendar.effective_version == block["effective_version"]
+            and calendar.verification_status == block["verification_status"]
+        )
+    except (KeyError, TypeError):
+        return False
+
+
+def _verify_calendar_block(
+    block: Mapping[str, object],
+) -> VerifiedSessionCalendar:
+    """Re-read and re-verify original artifacts; never stamp replay fields."""
+    manifest_path = block.get("source_manifest_path")
+    artifact_root = block.get("source_artifact_root")
+    trust_root = block.get("source_trust_root")
+    if (
+        not isinstance(manifest_path, str)
+        or not manifest_path
+        or not isinstance(artifact_root, str)
+        or not artifact_root
+        or (trust_root is not None and not isinstance(trust_root, str))
+    ):
+        raise ReplayError("calendar artifact origin is incomplete")
+    try:
+        calendar = _verified_calendar.verify_session_calendar(
+            Path(manifest_path),
+            Path(artifact_root),
+            trust_root=Path(trust_root) if trust_root is not None else None,
+        )
+    except (OSError, TypeError, ValueError) as exc:
+        raise ReplayError("calendar verification failed") from exc
+    if not _calendar_matches_block(calendar, block):
+        raise ReplayError("calendar binding mismatch")
+    return calendar
+
+
 def _replay_calendar(
     entry: Mapping[str, object],
     expected_sessions: object,
     start: str,
     end: str,
 ) -> tuple[CalendarSource, CalendarEvidence]:
-    """Bind replay to the stored calendar block, rejecting replacements."""
+    """Re-verify calendar artifacts and reject replacements or downgrades."""
     block = entry.get("calendar")
     if not isinstance(block, dict):
         raise ReplayError("invalid calendar block")
     status = block.get("verification_status")
+    version = entry.get("version")
     if status == VERIFIED_STATUS:
-        try:
-            stored_range = block["market_date_range"]
-            full_sessions = tuple(block["sessions"])
-            calendar = VerifiedSessionCalendar(
-                calendar_id=block["calendar_id"],
-                exchange=block["exchange"],
-                segment=block["segment"],
-                timezone=block["timezone"],
-                market_date_range=(stored_range[0], stored_range[1]),
-                sessions=full_sessions,
-                source_artifact_digest=block["source_artifact_digest"],
-                capture_manifest_digest=block["capture_manifest_digest"],
-                schema_version=block["schema_version"],
-                effective_version=block["effective_version"],
-                verification_status=VERIFIED_STATUS,
-                verification_token=VERIFIER_TOKEN,
-            )
-        except (KeyError, TypeError, ValueError, IndexError) as exc:
-            raise ReplayError("invalid calendar block") from exc
-        evidence = _resolve_expected(calendar, start, end)
-        if not evidence[1] or tuple(block["expected_sessions"]) != evidence[0]:
-            raise ReplayError("stored calendar does not match replay range")
-        if expected_sessions is not None:
-            if is_verified_calendar(expected_sessions):
-                same = (
-                    expected_sessions.calendar_id == calendar.calendar_id
-                    and expected_sessions.source_artifact_digest
-                    == calendar.source_artifact_digest
-                    and expected_sessions.capture_manifest_digest
-                    == calendar.capture_manifest_digest
-                    and expected_sessions.timezone == calendar.timezone
-                    and expected_sessions.sessions == calendar.sessions
-                )
-            else:
-                caller_dates, _verified, caller_errors = _resolve_expected(
-                    expected_sessions, start, end
-                )
-                same = not caller_errors and caller_dates == evidence[0]
-            if not same:
+        calendar: VerifiedSessionCalendar | None = None
+        if version == MANIFEST_VERSION:
+            calendar = _verify_calendar_block(block)
+        elif is_verified_calendar(
+            expected_sessions
+        ) and _calendar_matches_block(expected_sessions, block):
+            # FYERS v1 already has exact query/URL evidence. An independently
+            # supplied calendar can bind that evidence only after its own
+            # original artifacts pass another full verification pass.
+            origin = _verified_calendar.calendar_origin(expected_sessions)
+            if origin is not None:
+                try:
+                    calendar = _verified_calendar.verify_session_calendar(
+                        origin[0], origin[1], trust_root=origin[2]
+                    )
+                except (OSError, TypeError, ValueError) as exc:
+                    raise ReplayError("calendar verification failed") from exc
+                if not _same_calendar(
+                    calendar, expected_sessions
+                ) or not _calendar_matches_block(calendar, block):
+                    raise ReplayError("calendar binding mismatch")
+        elif is_verified_calendar(expected_sessions):
+            raise ReplayError("calendar mismatch")
+        if calendar is not None:
+            evidence = _resolve_expected(calendar, start, end)
+            if (
+                not evidence[1]
+                or tuple(block["expected_sessions"]) != evidence[0]
+            ):
+                raise ReplayError("stored calendar does not match replay range")
+            if expected_sessions is None:
+                # Origin paths in a mutable manifest are evidence, not an
+                # independent trust anchor. Keep self-contained replay readable
+                # without letting a substituted source mint completeness.
+                return calendar, (evidence[0], False, evidence[2])
+            if not is_verified_calendar(expected_sessions):
                 raise ReplayError("calendar mismatch")
-        return calendar, evidence
+            if not _same_calendar(expected_sessions, calendar):
+                raise ReplayError("calendar mismatch")
+            return calendar, evidence
+        # Without an original origin or an exact independently verified
+        # calendar, legacy raw data remains readable but unreconciled.
+        legacy_source = (
+            expected_sessions
+            if expected_sessions is not None
+            else tuple(block["expected_sessions"])
+        )
+        legacy = _resolve_expected(legacy_source, start, end)
+        return legacy_source, (legacy[0], False, legacy[2])
     if status == ABSENT_STATUS:
+        if version == MANIFEST_VERSION and any(
+            block.get(name) is not None for name in _CALENDAR_ORIGIN_MEMBERS
+        ):
+            raise ReplayError("invalid absent calendar origin")
         if is_verified_calendar(expected_sessions):
             raise ReplayError("calendar mismatch")
         evidence = (
@@ -1728,43 +1902,44 @@ def _replay_batch(
     entry: object,
     config: FetchConfig,
     symbol: str,
+    expected_batch: DateRange,
+    version: int,
 ) -> _BatchResult:
-    """Verify and reconstruct one persisted raw response."""
+    """Verify one response and its canonical query/URL/window binding."""
     if not isinstance(entry, dict):
         raise ReplayError("invalid batch entry")
-    name = entry.get("file_name")
+    optional = (
+        frozenset()
+        if version == MANIFEST_VERSION
+        else frozenset({"retry_after"})
+    )
+    _require_members(
+        entry,
+        (_BATCH_MEMBERS | frozenset({"request"})) - optional,
+        "batch",
+        optional,
+    )
     if (
-        not isinstance(name, str)
-        or _RAW_NAME_RE.fullmatch(name) is None
-        or not name.startswith(f"{_safe_name(canonical_id)}_")
-    ):
-        raise ReplayError("invalid raw filename")
-    try:
-        body = _read_object(root_fd, name)
-    except OSError as exc:
-        raise ReplayError("raw response is unreadable") from exc
-    digest = sha256_hex(body)
-    if (
-        digest != entry.get("digest")
-        or _digest_name(name, canonical_id) != digest
+        type(entry.get("index")) is not int
         or entry.get("index") != index
+        or entry.get("start") != expected_batch.start
+        or entry.get("end") != expected_batch.end
     ):
-        raise ReplayError("raw digest mismatch")
-    try:
-        batch = DateRange(
-            _validate_date(entry["start"], "batch start"),
-            _validate_date(entry["end"], "batch end"),
-        )
-        status = int(entry["status"])
-    except (KeyError, TypeError, ValueError, ConfigError) as exc:
-        raise ReplayError("invalid batch metadata") from exc
+        raise ReplayError("batch schedule mismatch")
+    status = entry.get("status")
+    retry = entry.get("retry_after")
+    if type(status) is not int or (
+        retry is not None and (type(retry) is not int or retry < 0)
+    ):
+        raise ReplayError("invalid batch metadata")
     request_entry = entry.get("request")
     if not isinstance(request_entry, dict):
         raise ReplayError("invalid request metadata")
+    _require_members(request_entry, _FYERS_REQUEST_MEMBERS, "request")
     query = request_entry.get("query")
     if not isinstance(query, str):
         raise ReplayError("invalid request metadata")
-    expected_query = _build_query(config, symbol, batch)
+    expected_query = _build_query(config, symbol, expected_batch)
     if query != expected_query:
         raise ReplayError("request query mismatch")
     header_names = request_entry.get("header_names")
@@ -1772,13 +1947,28 @@ def _replay_batch(
         isinstance(item, str) for item in header_names
     ):
         raise ReplayError("invalid request metadata")
+    if tuple(sorted(header_names)) != ("Accept", AUTH_HEADER_NAME):
+        raise ReplayError("request header mismatch")
     url = request_entry.get("url")
-    if url != _build_request_url(config, symbol, batch):
+    if url != _build_request_url(config, symbol, expected_batch):
         raise ReplayError("request url mismatch")
-    retry = entry.get("retry_after")
+    name = entry.get("file_name")
+    if not isinstance(name, str) or _RAW_NAME_RE.fullmatch(name) is None:
+        raise ReplayError("invalid raw filename")
+    try:
+        body = _read_object(root_fd, name)
+    except OSError as exc:
+        raise ReplayError("raw response is unreadable") from exc
+    digest = sha256_hex(body)
+    if digest != entry.get("digest") or name != _raw_name(
+        canonical_id, index, digest
+    ):
+        raise ReplayError("raw digest mismatch")
     headers = {"Retry-After": str(retry)} if retry is not None else {}
     record = RequestRecord(url, query, tuple(sorted(header_names)))
-    return _BatchResult(batch, record, HttpResponse(status, body, headers))
+    return _BatchResult(
+        expected_batch, record, HttpResponse(status, body, headers)
+    )
 
 
 def replay_daily(
@@ -1787,7 +1977,7 @@ def replay_daily(
     canonical_id: str,
     expected_sessions: CalendarSource = None,
 ) -> FetchOutcome:
-    """Replay validated raw responses with digest verification."""
+    """Replay raw bytes only after manifest and artifact integrity checks."""
     if not isinstance(raw_dir, Path):
         raise ReplayError("raw_dir must be a Path")
     if not isinstance(canonical_id, str) or not canonical_id:
@@ -1804,29 +1994,51 @@ def replay_daily(
             raise ReplayError("manifest is unreadable") from exc
         if not isinstance(manifest, dict):
             raise ReplayError("invalid manifest")
+        version = manifest.get("version")
         if (
-            manifest.get("version") != MANIFEST_VERSION
+            type(version) is not int
+            or version not in (LEGACY_MANIFEST_VERSION, MANIFEST_VERSION)
             or manifest.get("digest_algorithm") != DIGEST_ALGORITHM
             or manifest.get("canonical_id") != canonical_id
             or manifest.get(REDIRECT_POLICY_KEY) is not True
+            or manifest.get("date_format") != DEFAULT_DATE_FORMAT
+            or manifest.get("cont_flag") != DEFAULT_CONT_FLAG
         ):
             raise ReplayError("manifest identity mismatch")
+        _validate_manifest_members(manifest)
         try:
             start = _validate_date(
                 manifest.get("requested_start"), "requested_start"
             )
             end = _validate_date(manifest.get("requested_end"), "requested_end")
+            symbol = validate_instrument_id(
+                manifest.get("provider_instrument_id")
+            )
         except ConfigError as exc:
-            raise ReplayError("invalid requested dates") from exc
+            raise ReplayError("invalid manifest request identity") from exc
         config, evidence = _config_from_manifest(
             manifest, raw_dir, expected_sessions, start, end
         )
         entries = manifest.get("batches")
         if not isinstance(entries, list):
             raise ReplayError("invalid manifest batches")
-        symbol = validate_instrument_id(manifest.get("provider_instrument_id"))
+        try:
+            schedule = iter_batches(start, end, config.max_days_per_request)
+        except ConfigError as exc:
+            raise ReplayError("invalid batch schedule") from exc
+        if len(schedule) > config.max_requests or len(entries) != len(schedule):
+            raise ReplayError("batch schedule mismatch")
         results = [
-            _replay_batch(root_fd, canonical_id, index, entry, config, symbol)
+            _replay_batch(
+                root_fd,
+                canonical_id,
+                index,
+                entry,
+                config,
+                symbol,
+                schedule[index],
+                version,
+            )
             for index, entry in enumerate(entries)
         ]
     finally:

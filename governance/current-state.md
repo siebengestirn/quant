@@ -31,6 +31,10 @@ production release attestation.
 - Fresh Release and ASan/UBSan builds each passed all 14 runnable CTest targets.
   The destructive PostgreSQL execution target skipped because no disposable
   database reset was authorized for these runs.
+- History and replay hardening added request-window, calendar-coverage,
+  per-record identity, and replay-request binding checks. The q-enabled full
+  suite passed 2,003 tests with no skips, 129 deselections, and 2 subtests.
+  Logs are under `logs/tests/g2-history-replay-q-final-2/`.
 - Component contracts and migration rules are documented in
   `docs/architecture/repository-layout.md` and
   `docs/migrations/python-research-layout-v0.6.md`. Native dependency-boundary
@@ -42,7 +46,7 @@ These are working-tree records, not an exact-commit release attestation. The
 fresh local verification performed for the G0 correction is separately scoped
 below; production and independent acceptance remain absent.
 
-- Native C++ checks under ASan/UBSan: **14,795 passed, 0 failures**.
+- Native C++ checks under ASan/UBSan: **14,811 passed, 0 failures**.
 - Fourteen non-PostgreSQL CTest tests passed; the separate PostgreSQL execution
   test also passed, covering all 15 configured tests.
 - PostgreSQL execution integration on Release and ASan/UBSan: **334 passed, 0
@@ -52,15 +56,16 @@ below; production and independent acceptance remain absent.
 - ASan/UBSan component checks: signed artifacts 136, trust root 8,
   authenticated registry 27, route authority 24, exposure 53, accounting 129,
   and financial reservation lifecycle 167, all with zero failures.
-- Complete Python regression: **1,944 passed, 12 runtime-dependent skips, 129
+- Complete Python regression: **2,003 passed, 0 runtime-dependent skips, 129
   deselected, and 2 subtests passed**. Every local runner group passed,
-  including the migrated dataset-identity and instrument-identity suites.
+  including all 30 isolated
+  native-q integration tests and the migrated canonical package suites.
 - Scoped governance closures: **58 scoped closures**;
   `production_qualified=false`.
   These are scoped local engineering records, not independent acceptance.
-- No current ThreadSanitizer or hosted native-q result is claimed. Native-q
-  runtime cases skipped in this environment. No current remote CI run or clean
-  exact-commit release bundle binds this working tree.
+- No current ThreadSanitizer or hosted native-q result is claimed. All 30 local
+  isolated native-q tests passed; hosted qualification remains gated. No current
+  remote CI run or clean exact-commit release bundle binds this working tree.
 
 ## 2026-12-12 G0 correction verification
 

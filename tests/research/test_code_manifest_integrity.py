@@ -85,6 +85,23 @@ def _committed_fixture(root: Path) -> tuple[dict, dict, Path]:
     return environment, job, constraint
 
 
+def test_dataset_code_digest_covers_all_replay_packages() -> None:
+    """Dataset replay binds shared code and nested packages, not just top level."""
+    from nirnay.research.point_in_time import (
+        _source_code_digest,
+        _source_code_paths,
+    )
+
+    paths = _source_code_paths()
+    source_root = Path(__file__).resolve().parents[2] / "python" / "src"
+
+    assert "nirnay/contracts/canonical_json.py" in paths
+    assert "nirnay/data/exchange_calendar.py" in paths
+    assert "nirnay/identity/master.py" in paths
+    assert "nirnay/research/features/technical.py" in paths
+    assert _source_code_digest() == environment_digest(paths, root=source_root)
+
+
 def test_same_bytes_same_paths_yield_same_digest(tmp_path: Path) -> None:
     """Identical bytes under identical relative paths digest identically."""
     names, _ = _fixture(tmp_path)

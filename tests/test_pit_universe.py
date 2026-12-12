@@ -11,7 +11,10 @@ import json
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
+
+import pytest
 
 from nirnay.data import exchange_calendar as cal
 from nirnay.data import pit_universe as pit
@@ -646,28 +649,50 @@ def test_unknown_alias_fails_closed() -> None:
     assert result.symbol_resolution[0].reasons == (pit.UNRESOLVED_SYMBOL,)
 
 
-def test_default_resolver_calls_w1_contract_lazily() -> None:
-    """Without injection, the W1 resolver gets both requested dates."""
+def test_dataset_event_identity_must_match_resolved_listing() -> None:
+    """Embedded and resolved canonical identities cannot disagree."""
+    from nirnay.research.point_in_time import _validate_event_identity
+
+    listing = SimpleNamespace(instrument_id=CID_A)
+    base = {
+        "provider": "upstox",
+        "provider_instrument_id": "SYNTHETIC-PROVIDER-KEY",
+    }
+    _validate_event_identity(
+        SimpleNamespace(**base, instrument_id=None), listing
+    )
+    _validate_event_identity(
+        SimpleNamespace(**base, instrument_id=CID_A), listing
+    )
+    with pytest.raises(ValueError, match="conflicts with point-in-time"):
+        _validate_event_identity(
+            SimpleNamespace(**base, instrument_id=CID_B), listing
+        )
+
+
+def test_default_resolver_uses_service_owned_registry_lazily() -> None:
+    """Without injection, the offline service gets both requested dates."""
     calls: list[tuple[str, str, str]] = []
 
-    class FakeMaster:
-        """Stand-in for the W1 resolver module during this test only."""
+    class FakeService:
+        """Stand-in for the service during this test only."""
 
-        @staticmethod
         def resolve(
-            identifier: str, *, market_date: str, observed_at: str
+            self, identifier: str, *, market_date: str, observed_at: str
         ) -> str:
             """Record the requested coordinates and return a synthetic ID."""
             calls.append((identifier, market_date, observed_at))
             return CID_A
 
-        @staticmethod
-        def requests() -> tuple[tuple[str, str, str], ...]:
-            """Return coordinates seen by this stand-in module."""
-            return tuple(calls)
+    class FakeRegistryService:
+        """Expose the service constructor used by the lazy default."""
 
-    previous = sys.modules.get("nirnay.identity.master")
-    sys.modules["nirnay.identity.master"] = FakeMaster
+        InstrumentRegistryService = FakeService
+
+    module_name = "nirnay.identity.registry_service"
+    previous = sys.modules.get(module_name)
+    sys.modules[module_name] = FakeRegistryService
+    pit._default_registry_service.cache_clear()
     try:
         result = pit.point_in_time_universe(
             DATE,
@@ -679,10 +704,11 @@ def test_default_resolver_calls_w1_contract_lazily() -> None:
             segment=SEGMENT,
         )
     finally:
+        pit._default_registry_service.cache_clear()
         if previous is None:
-            del sys.modules["nirnay.identity.master"]
+            del sys.modules[module_name]
         else:
-            sys.modules["nirnay.identity.master"] = previous
+            sys.modules[module_name] = previous
     assert calls == [(ALIAS_A, DATE, AS_OF)]
     assert result.eligible[0].symbols == (ALIAS_A,)
 

@@ -517,18 +517,22 @@ class DatasetRow:
         }
 
 
-def _source_code_digest() -> str:
-    """Digest of the active quantlab source package that built a dataset."""
-    from pathlib import Path
+def _source_code_paths() -> tuple[str, ...]:
+    """Return every active package source path used by dataset replay."""
+    source_root = Path(__file__).resolve().parents[2]
+    return tuple(
+        path.relative_to(source_root).as_posix()
+        for path in sorted((source_root / "nirnay").rglob("*.py"))
+        if path.is_file()
+    )
 
-    package = Path(__file__).resolve().parent
-    digest = hashlib.sha256()
-    for path in sorted(package.glob("*.py")):
-        digest.update(path.name.encode("utf-8"))
-        digest.update(b"\0")
-        digest.update(path.read_bytes())
-        digest.update(b"\0")
-    return digest.hexdigest()
+
+def _source_code_digest() -> str:
+    """Bind the complete package with the path-safe code-manifest contract."""
+    from nirnay.research.experiments.reproducibility import environment_digest
+
+    source_root = Path(__file__).resolve().parents[2]
+    return environment_digest(_source_code_paths(), root=source_root)
 
 
 def _config_digest(**config: Any) -> str:
@@ -567,6 +571,19 @@ class DatasetManifest:
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def _validate_event_identity(event: MarketEvent, listing: PITListing) -> None:
+    """Reject an embedded identity that contradicts its resolved listing."""
+    if (
+        event.instrument_id is not None
+        and event.instrument_id != listing.instrument_id
+    ):
+        raise ValueError(
+            f"provider event identity {event.instrument_id!r} conflicts "
+            f"with point-in-time listing identity {listing.instrument_id!r} "
+            f"for {event.provider}:{event.provider_instrument_id}"
+        )
 
 
 class PITDatasetBuilder:
@@ -657,6 +674,7 @@ class PITDatasetBuilder:
                 valid_on=session_date,
                 known_at_ns=event.received_utc_ns,
             )
+            _validate_event_identity(event, listing)
             if event.venue != listing.venue:
                 raise ValueError(
                     f"provider event venue {event.venue!r} conflicts with point-in-time listing venue "

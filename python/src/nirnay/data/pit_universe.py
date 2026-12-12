@@ -27,6 +27,7 @@ import hashlib
 import importlib
 import json
 from collections.abc import Callable, Mapping, Sequence
+from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -460,13 +461,19 @@ def _evaluate_events(
     )
 
 
+@lru_cache(maxsize=1)
+def _default_registry_service() -> object:
+    """Construct the offline registry service once, without provider access."""
+    module = importlib.import_module("nirnay.identity.registry_service")
+    return module.InstrumentRegistryService()
+
+
 def _w1_resolver(
     identifier: str, *, market_date: str, observed_at: str
 ) -> object:
-    """Resolve lazily through the W1 bitemporal resolver contract."""
+    """Resolve through the service-owned registry at both requested axes."""
     try:
-        module = importlib.import_module("nirnay.identity.master")
-        return module.resolve(
+        return _default_registry_service().resolve(
             identifier, market_date=market_date, observed_at=observed_at
         )
     except (ImportError, AttributeError, TypeError):
