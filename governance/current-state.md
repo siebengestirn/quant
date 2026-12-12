@@ -1,8 +1,9 @@
 # Current engineering state — 12 December 2026
 
-Baseline commit: `48ef6c5a1989b1719e86d7c43414620f58316d40`, plus the
-current working-tree changes. No baseline commit was rewritten. These are local
-engineering results on a dirty feature tree, not a clean release attestation.
+Baseline ancestry: `7cb246cc06cc8640b290f494cccc70d84346b997`. Exact current
+source identity is read from Git, and the worktree must be clean for G0 closure.
+No baseline commit was rewritten. These are local engineering results, not a
+production release attestation.
 
 ## Release and execution disposition
 
@@ -31,7 +32,7 @@ below; production and independent acceptance remain absent.
 - ASan/UBSan component checks: signed artifacts 136, trust root 8,
   authenticated registry 27, route authority 24, exposure 53, accounting 129,
   and financial reservation lifecycle 167, all with zero failures.
-- Complete Python regression: **1,938 passed, 12 runtime-dependent skips, 129
+- Complete Python regression: **1,939 passed, 12 runtime-dependent skips, 129
   deselected, and 2 subtests passed**. The selected CI runner also passed every
   group, including the dataset-identity and instrument-identity suites.
 - Scoped governance closures: **58 scoped closures**; `production_qualified=false`.
@@ -42,12 +43,13 @@ below; production and independent acceptance remain absent.
 
 ## 2026-12-12 G0 correction verification
 
-The following results were freshly executed against this dirty working tree,
-not copied from the imported completion summary:
+The following results were freshly executed against the content now pinned by
+the baseline commit, not copied from the imported completion summary:
 
 - Release build completed all 64 build steps with KDB-X disabled.
-- The full offline Python runner passed 1,938 tests, with 12 runtime-dependent
-  skips, 129 deselected cases and 2 subtests. This includes 118 focused
+- The full offline Python runner passed 1,939 tests under worktree-local Python
+  3.12.13 with pinned constraints, with 12 runtime-dependent skips, 129
+  deselected cases and 2 subtests. Logs are under `logs/tests/`. This includes 119 focused
   governance tests and 112 offline Sandbox tests.
 - Native unit checks passed 14,795/14,795; the SPSC concurrency check and
   configuration validation passed.

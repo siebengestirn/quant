@@ -349,6 +349,9 @@ class GateConfig:
     seed: int = 7
 
 
+DEFAULT_GATE_CONFIG = GateConfig()
+
+
 @dataclass
 class GateResult:
     accepted: bool
@@ -365,7 +368,9 @@ def evaluate_trials(
 
 
 def research_gate(
-    rets: pd.DataFrame, trials: dict[str, Strategy] | None = None, cfg: GateConfig = GateConfig()
+    rets: pd.DataFrame,
+    trials: dict[str, Strategy] | None = None,
+    cfg: GateConfig = DEFAULT_GATE_CONFIG,
 ) -> GateResult:
     """Accept the best trial only if ALL independent criteria pass.
 
@@ -429,7 +434,7 @@ class RidgeLogit:
     def __init__(self, l2: float = 50.0, iters: int = 25) -> None:
         self.l2, self.iters = l2, iters
 
-    def fit(self, x: np.ndarray, y: np.ndarray) -> "RidgeLogit":
+    def fit(self, x: np.ndarray, y: np.ndarray) -> RidgeLogit:
         self.mu, self.sd = x.mean(0), np.maximum(x.std(0), 1e-12)
         xb = np.column_stack([np.ones(len(x)), (x - self.mu) / self.sd])
         pen = np.eye(xb.shape[1]) * self.l2
@@ -460,7 +465,7 @@ class StumpBooster:
     def __init__(self, rounds: int = 60, lr: float = 0.08, bins: int = 16, l2: float = 20.0, min_leaf: int = 300):
         self.rounds, self.lr, self.bins, self.l2, self.min_leaf = rounds, lr, bins, l2, min_leaf
 
-    def fit(self, x: np.ndarray, y: np.ndarray) -> "StumpBooster":
+    def fit(self, x: np.ndarray, y: np.ndarray) -> StumpBooster:
         n, f = x.shape
         qs = np.linspace(0, 1, self.bins + 1)[1:-1]
         self.edges = [np.unique(np.quantile(x[:, j], qs)) for j in range(f)]

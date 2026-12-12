@@ -117,7 +117,7 @@ fills, fabricated account authority or a second shadow execution path.
 1. Add the construction-time clock seam and post-lock SQL fencing without
    changing the public store operation signatures.
 2. Implement `NirnayRuntime` as the only production composition root; keep
-   `main.cpp` read-only and explicitly `NO_ROUTE` by default.
+   `src/main.cpp` read-only and explicitly `NO_ROUTE` by default.
 3. Implement authenticated Upstox account snapshots and order/fill adapters with
    bounded schemas and real response evidence. No blind resubmission.
 4. Qualify the production evidence verifier and actual Upstox execution adapter;

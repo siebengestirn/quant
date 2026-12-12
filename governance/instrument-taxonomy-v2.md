@@ -42,7 +42,7 @@ Derivation is deterministic: same class + venue + segment + identity fields
     `NIRNAY-<CLASS>-<sha256[:32]>` over the v1 domain-separated preimage.
     **Unchanged.**
 - **v2 (new scopes/classes)** —
-  `python/src/nirnay/instruments.py:derive_instrument_id_v2`:
+  `python/src/nirnay/instruments.py` (`derive_instrument_id_v2`):
   domain `NIRNAY-INSTRUMENT-IDENTITY-v2`, canonical JSON of
   `{instrument_class, exchange, segment, fields (identity fields only),
   identity_schema_version: "v2"}` → `NIRNAY-<CLASS>-<sha256[:32]>`.
@@ -89,7 +89,7 @@ explicit error lists; absence is never fabricated (see dispositions in
 
 ## 3. Venue / jurisdiction / segment registry
 
-`VENUES` in `instruments.py` (schema:
+`VENUES` in `python/src/nirnay/instruments.py` (schema:
 `contracts/instrument-venue-registry-v1.schema.json`):
 jurisdiction (`IN`, `US`), legal venue code, MIC-style code, IANA timezone,
 segments (code, `calendar_id` reference, allowed instrument classes).
@@ -112,7 +112,7 @@ zero matches ⇒ unresolved (explicit `None`); >1 live match ⇒ ambiguity error
 exactly 1 ⇒ alias. Registration rejects overlapping live aliases for the same
 (scheme, value, venue-scope) whose valid **and** known intervals overlap.
 Corrections supersede; they never rewrite earlier knowledge. This mirrors the
-bitemporal model of `instrument_master.py` (W1) at the alias level.
+bitemporal model of `python/instrument_master.py` (W1) at the alias level.
 
 ## 5. Lifecycle
 
@@ -144,16 +144,16 @@ offerings; there are no live probes in Taxonomy v2.
   delegates).
 - `python/instrument_taxonomy.py` (10-class field validator): retained; v2
   classes
-  REIT/INVIT/DEBT/FUND are additive in `instruments.py` with their own contract
+  REIT/INVIT/DEBT/FUND are additive in `python/src/nirnay/instruments.py` with their own contract
   validation. Wiring taxonomy validators into production importers (R9-023)
   remains a follow-up, now well-defined against v2 classes.
 - C++ `InstrumentClass` (8 coarse values): migration proposal — add v2 classes
-  as new enum values, implement v2 preimage in `instrument_identity.cpp` behind
+  as new enum values, implement v2 preimage in `src/instrument_identity.cpp` behind
   `identity_schema_version == "v2"`, keep legacy cash branch byte-identical;
   cross-language vectors from `tests/fixtures/instruments/` become the parity
   set. Not implemented in Taxonomy v2 (Python-first taxonomy; no C++ behaviour
   change).
-- `instrument_master.py` (W1 registry): observations/snapshots seed alias
+- `python/instrument_master.py` (W1 registry): observations/snapshots seed alias
   records in a future adapter; alias ≠ observation. No snapshot data is
   re-interpreted in Taxonomy v2.
 - Identifier licensing: CUSIP/FIGI values in fixtures are fabricated TEST_ONLY
@@ -226,11 +226,11 @@ capability records are immutable versioned events (digest-linked
 supersession, legal transitions only, forks/expired/revoked deny, no
 `for_test` bypass — test registry lives in test support code);
 contract validation distinguishes VALID/INCOMPLETE/INVALID with the
-requiredness matrix in `instruments.py` (cash classes require
+requiredness matrix in `python/src/nirnay/instruments.py` (cash classes require
 quote_currency/lot_size/tick_size; debt requires issuer_ref + ISO 4217
 currency from the controlled vocabulary; funds require nav_currency +
 cutoff_time); `validate_identity_record` mirrors every required field of
-`instrument-identity-v2.schema.json`; derivation/decision tables and
+`contracts/instrument-identity-v2.schema.json`; derivation/decision tables and
 `VENUES` are immutable at runtime; provider ids are canonical lowercase
 snake_case tokens with an explicit kind vocabulary.
 

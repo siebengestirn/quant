@@ -1,4 +1,5 @@
 {
+  "capture_status": "HISTORICAL pinned-reference source snapshot; not a current exchange-eligibility claim",
   "dataset_sha256": "437fc0ee9739cf32001f6f6217a7fd5df6bd70a9094a1e296809db10b048931f",
   "dataset_url": "https://www.iso20022.org/sites/default/files/ISO10383_MIC/ISO10383_MIC.xlsx",
   "entries": {

@@ -22,11 +22,11 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Callable, Mapping, Sequence
 from urllib.parse import quote
 
 import httpx
@@ -263,7 +263,7 @@ class UpstoxReadonlyQualifier:
             self._token = ""
             self._closed = True
 
-    def __enter__(self) -> "UpstoxReadonlyQualifier":
+    def __enter__(self) -> UpstoxReadonlyQualifier:
         return self
 
     def __exit__(self, *_: object) -> None:
@@ -592,7 +592,7 @@ class UpstoxReadonlyQualifier:
         if len(gains) >= 14:
             avg_gain = sum(gains[:14]) / 14
             avg_loss = sum(losses[:14]) / 14
-            for gain, loss in zip(gains[14:], losses[14:]):
+            for gain, loss in zip(gains[14:], losses[14:], strict=False):
                 avg_gain = (avg_gain * 13 + gain) / 14
                 avg_loss = (avg_loss * 13 + loss) / 14
             rsi = 100.0 if avg_loss == 0 and avg_gain > 0 else (50.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss))
@@ -916,7 +916,7 @@ class UpstoxReadonlyQualifier:
             "schema_version": 1,
             "provider": "upstox",
             "mode": "read_only_rest_qualification",
-            "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "generated_at_utc": datetime.now(UTC).isoformat(),
             "execution_route_enabled": False,
             "credential_material_persisted": False,
             "requests": len(self.results),

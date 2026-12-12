@@ -13,7 +13,7 @@
   "capture_mode": "HISTORICAL",
   "captured_state_basis": "Product baseline captured at PR #67; later source inventory captured at PR #104; the two evidence coordinates are distinct",
   "current_development": {
-    "baseline": "48ef6c5a1989b1719e86d7c43414620f58316d40 plus current working tree",
+    "baseline": "7cb246cc06cc8640b290f494cccc70d84346b997",
     "cumulative_exposure": {
       "checks": 53,
       "status": "ATOMIC DELIVERY-LIMIT IMPLEMENTED / BROKER SNAPSHOTS OPEN"
@@ -64,8 +64,11 @@
     "native_checks_lane": "ASAN_UBSAN",
     "provider_policy": "Upstox=primary broker and primary historical/analytics source; Zerodha Kite=backup broker only; FYERS=historical data only, no execution role",
     "python_regression": {
+      "constraints_sha256": "7106420f52a117520fe5de756594a441b4788af698358c6a2e842ad72461e29b",
       "deselected": 129,
-      "passed": 1938,
+      "passed": 1939,
+      "python_version": "3.12.13",
+      "runner": "worktree-local data/venv",
       "selected_ci_runner": "PASS",
       "skipped_runtime_dependent": 12,
       "status": "PASS",

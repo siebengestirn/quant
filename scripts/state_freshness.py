@@ -256,6 +256,19 @@ def release_state_errors(root: pathlib.Path) -> list[str]:
         return [f"governance/release-state.json: validator failed: {exc}"]
 
 
+def requires_identifier_review(relative: str) -> bool:
+    """Limit generic stale-claim scans to prose and governance state.
+
+    Machine contracts and fixtures use digests and identifiers as payload, not
+    as release claims. Their schema-specific validators own those semantics.
+    """
+    return (
+        relative.endswith(".md")
+        or relative.startswith("governance/")
+        or relative == "git-policy.json"
+    )
+
+
 def check(root: pathlib.Path) -> list[str]:
     """Return precise state-freshness errors for tracked authored files."""
     resolved = root.resolve()
@@ -266,8 +279,9 @@ def check(root: pathlib.Path) -> list[str]:
     for relative in files:
         lines = read_lines(resolved, relative)
         historical = is_historical(lines)
-        errors.extend(stale_errors(relative, lines, historical))
-        errors.extend(identifier_errors(relative, lines, historical))
+        if requires_identifier_review(relative):
+            errors.extend(stale_errors(relative, lines, historical))
+            errors.extend(identifier_errors(relative, lines, historical))
         if relative.endswith(".md"):
             errors.extend(path_errors(resolved, relative, lines, historical))
     errors.extend(release_state_errors(resolved))
@@ -291,6 +305,13 @@ def self_test() -> bool:
             "See `docs/target.md`, `MANIFEST.md`, `contract.json`.\n"
         ),
         "docs/target.md": "# Target\n",
+        "contracts/fixtures/digests.json": (
+            '{"fixture_digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+            'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}\n'
+        ),
+        "governance/fixture-state.json": (
+            '{"source_commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}\n'
+        ),
         "docs/defects.md": (
             "# Defects\n"
             "regeneration pending\n"
@@ -319,7 +340,9 @@ def self_test() -> bool:
         )
         (root / "docs").mkdir()
         for relative, text in samples.items():
-            (root / relative).write_text(text, encoding="utf-8")
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
         subprocess.run(
             ["git", "add", *samples],
             cwd=root,
@@ -334,6 +357,8 @@ def self_test() -> bool:
             ("docs/defects.md:5: broken path: scripts/missing.py", True),
             ("docs/clean.md:", False),
             ("docs/target.md:", False),
+            ("contracts/fixtures/digests.json:", False),
+            ("governance/fixture-state.json:1: unlabelled commit SHA", True),
             ("docs/labelled.md:", False),
             ("docs/historical.md:2: stale", False),
             ("docs/historical.md:3: unlabelled", False),

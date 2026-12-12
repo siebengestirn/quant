@@ -272,6 +272,20 @@ def git_worktree_dirty(root: pathlib.Path) -> bool | None:
     return bool(result.stdout.strip()) if result.returncode == 0 else None
 
 
+def git_is_ancestor(root: pathlib.Path, ancestor: str, head: str) -> bool:
+    """Require a valid baseline commit reachable from the current HEAD."""
+    try:
+        result = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", ancestor, head],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
 def verification_module() -> object | None:
     """Import gate and scope policy from the verification script."""
     path = ROOT / "scripts" / "verify_report.py"
@@ -1172,13 +1186,19 @@ def current_development_errors(root: pathlib.Path, state: dict) -> list[str]:
 
     head = git_head(root)
     dirty = git_worktree_dirty(root)
-    if not head or dirty is None:
-        expected_baseline = ""
-    elif dirty:
-        expected_baseline = f"{head} plus current working tree"
-    else:
-        expected_baseline = head
-    if not expected_baseline or development.get("baseline") != expected_baseline:
+    baseline = development.get("baseline")
+    match = (
+        re.fullmatch(r"([0-9a-fA-F]{40})( plus current working tree)?", baseline)
+        if isinstance(baseline, str)
+        else None
+    )
+    if (
+        not match
+        or not head
+        or dirty is None
+        or not git_is_ancestor(root, match.group(1), head)
+        or bool(match.group(2)) != dirty
+    ):
         errors.append(f"{label}.baseline does not match git HEAD and worktree state")
     if development.get("disposition") != "NO_ROUTE":
         errors.append(f"{label}.disposition is not NO_ROUTE")

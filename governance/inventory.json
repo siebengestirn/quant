@@ -617,6 +617,13 @@
       "retention": "current"
     },
     {
+      "class": "operational-doc",
+      "owner": "SRE",
+      "path": "logs/README.md",
+      "purpose": "Repository-local log hierarchy, retention boundary and credential policy",
+      "retention": "current"
+    },
+    {
       "class": "policy",
       "owner": "maintainer",
       "path": "git-policy.json",

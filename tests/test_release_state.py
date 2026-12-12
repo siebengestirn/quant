@@ -670,6 +670,20 @@ def test_current_development_baseline_must_match_head(sandbox: Path) -> None:
     assert any("baseline does not match git HEAD" in error for error in errors)
 
 
+def test_current_development_baseline_can_be_ancestor_on_clean_head(
+    sandbox: Path,
+) -> None:
+    ancestor = git(sandbox, "rev-parse", "HEAD")
+    mark_historical(sandbox)
+    update_development(sandbox, baseline=ancestor)
+    git(sandbox, "add", "-A")
+    git(sandbox, "commit", "-q", "-m", "test: advance clean baseline")
+
+    assert git(sandbox, "rev-parse", "HEAD") != ancestor
+    assert git(sandbox, "status", "--porcelain") == ""
+    assert CHECK.check(sandbox) == []
+
+
 def test_current_development_python_count_must_match_document(
     sandbox: Path,
 ) -> None:
