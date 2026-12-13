@@ -1,0 +1,126 @@
+UPSTOX ANALYTICS READ-ONLY LIVE TEST
+
+Boundary: GET market-data/analytics APIs only. No order, GTT, modification,
+cancellation, account-write or execution-route operation. NO_ROUTE remains.
+Use only the dedicated Analytics Token in macOS Keychain. Never print, paste,
+commit or persist its value, Authorization headers or account credentials.
+
+1. Download and verify a fresh official complete instrument master:
+
+curl --fail --silent --show-error --location \
+  'https://assets.upstox.com/market-quote/instruments/exchange/complete.json.gz' \
+  --output /tmp/upstox-complete.json.gz
+gzip -t /tmp/upstox-complete.json.gz
+shasum -a 256 /tmp/upstox-complete.json.gz
+
+2. Create a one-key smoke input on private storage. The key must exist exactly
+in the supplied master, for example an NSE cash instrument_key from the current
+watchlist. Use a new output directory for every run. Keep all outputs private
+and out of Git. Reports and raw responses can contain market data but no token.
+
+3. Eight-request smoke test (quotes, one daily history, timings and status):
+
+python3 scripts/upstox_live_qualification.py \
+  --live \
+  --keychain-service 'NIRNAY_UPSTOX_ANALYTICS_TOKEN' \
+  --keys-file data/upstox-qualification-inputs/one-key.txt \
+  --instrument-master /tmp/upstox-complete.json.gz \
+  --from-date 2026-12-08 \
+  --to-date 2026-12-08 \
+  --intervals days:1 \
+  --exchange NSE \
+  --rps 0.75 \
+  --max-requests 8 \
+  --output data/upstox-qualification-smoke-001
+
+Do not continue on authentication, redirect, schema, transport or quality
+failure, a request-budget stop, empty expected history, or QUALITY_FAILED.
+Exit status alone is not acceptance; inspect qualification-report.json,
+requests.jsonl and raw/*.json, including permissions and recorded digests.
+
+4. After a clean smoke result, run the 58-key historical basket separately from
+intraday and option tests:
+
+python3 scripts/upstox_live_qualification.py \
+  --live \
+  --keychain-service 'NIRNAY_UPSTOX_ANALYTICS_TOKEN' \
+  --keys-file configs/providers/upstox-qualification-watchlist.txt \
+  --instrument-master /tmp/upstox-complete.json.gz \
+  --from-date 2026-11-01 \
+  --to-date 2026-12-08 \
+  --intervals minutes:1,hours:1,days:1,weeks:1,months:1 \
+  --exchange NSE \
+  --rps 0.75 \
+  --max-requests 355 \
+  --output data/upstox-qualification-history-001
+
+Expected schedule: 355 request records and 348 historical feature entries.
+Any budget stop, error, missing feature entry or QUALITY_FAILED requires review.
+This validates the bounded REST sample only; it does not establish feed
+continuity, complete-calendar coverage, production entitlement or route
+readiness. Intraday, options, WebSocket, long sessions and cross-provider
+comparisons require separate bounded runs and fresh instrument-master digests.
+
+UPSTOX SANDBOX V3 ORDER TESTING (ISOLATED FROM ANALYTICS AND LIVE EXECUTION)
+
+The Sandbox client is scripts/upstox_sandbox_orders.py. It uses only the Sandbox
+Access Token in macOS Keychain (service NIRNAY_UPSTOX_SANDBOX_TOKEN, account
+nirnay-prime). It does not use the Analytics Token, API Key or API Secret.
+The official host is https://api-sandbox.upstox.com. Production/HFT hosts,
+localhost, arbitrary hosts and redirects are rejected. Only V3 place, modify and
+cancel are implemented. No other broker API is assumed to be Sandbox-enabled.
+
+LIVE_TRADING_ENABLED=false, EXECUTION_MODE="DISABLED" and NO_ROUTE remain in
+force. This client is not connected to ExecutionGateway or the financial ledger.
+No order is sent on import, startup or dry-run. An actual Sandbox order requires
+the separate --confirm-sandbox-order flag. A timeout is UNKNOWN and is never
+retried automatically. There is no broad cancellation operation.
+
+1. Validate local configuration and dedicated Keychain credential presence.
+   This performs no network request and does not test server connectivity:
+
+python3 scripts/upstox_sandbox_orders.py validate
+
+2. Preview a place-order payload without reading Keychain or making a request.
+   Replace every order parameter with your explicitly selected Sandbox values:
+
+python3 scripts/upstox_sandbox_orders.py place \
+  --params '{"quantity":1,"product":"D","validity":"DAY","price":100.5,"instrument_token":"NSE_EQ|INE669E01016","order_type":"LIMIT","transaction_type":"BUY","disclosed_quantity":0,"trigger_price":0,"is_amo":false,"slice":false}'
+
+3. ONLY AFTER explicitly authorizing the first authenticated Sandbox test, run
+   the same payload with the separate confirmation flag. This sends one request
+   to the Sandbox host, never to production:
+
+python3 scripts/upstox_sandbox_orders.py place \
+  --params '{"quantity":1,"product":"D","validity":"DAY","price":100.5,"instrument_token":"NSE_EQ|INE669E01016","order_type":"LIMIT","transaction_type":"BUY","disclosed_quantity":0,"trigger_price":0,"is_amo":false,"slice":false}' \
+  --confirm-sandbox-order
+
+Record the returned order_ids. Do not repeat a timed-out place request: its
+acceptance is UNKNOWN until independently reconciled. No production order,
+order history, fill or account-state claim follows from a Sandbox response.
+
+4. Preview modification with your actual returned order ID and new values:
+
+python3 scripts/upstox_sandbox_orders.py modify \
+  --params '{"order_id":"REPLACE-WITH-RETURNED-ORDER-ID","quantity":2,"validity":"DAY","price":101,"order_type":"LIMIT","disclosed_quantity":0,"trigger_price":0}'
+
+Add --confirm-sandbox-order only when authorizing that modification. The modify
+request is PUT /v3/order/modify.
+
+5. Preview cancellation of exactly that order ID (never broad cancellation):
+
+python3 scripts/upstox_sandbox_orders.py cancel \
+  --order-id REPLACE-WITH-RETURNED-ORDER-ID
+
+Add --confirm-sandbox-order only when authorizing that cancellation. The cancel
+request is DELETE /v3/order/cancel?order_id=... . No request body is sent.
+
+Offline verification uses only mocked HTTP responses:
+
+data/venv/bin/python -m pytest -q \
+  tests/test_upstox_sandbox_orders.py tests/test_upstox_v3.py \
+  tests/test_upstox_live_qualification.py
+
+Sandbox success validates API integration only. It does not establish live
+execution quality, actual exchange fills, liquidity, regulatory permission,
+production approval or live trading qualification.
