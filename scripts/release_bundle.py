@@ -97,9 +97,9 @@ HEX_DIGITS = frozenset("0123456789abcdef")
 REPORT_SCHEMA_VERSION = 1
 RELEASE_SCOPE = "PORTABLE_RESEARCH"
 PERSISTENCE_SCOPE = "Q_PERSISTENCE"
-# Only the scopes named by the versioned evidence schema are accepted.
+
 RELEASE_SCOPES = frozenset((PERSISTENCE_SCOPE, RELEASE_SCOPE))
-# Gate names are versioned together with the report schema.
+
 GATE_NAMES = (
     "portable_cpp",
     "sanitizer",
@@ -181,9 +181,9 @@ AUDIT_DISPOSITION_SCRIPT = (
 GENERATED_ASSURANCE_FILES = frozenset(
     {"audit-dispositions.json", "audit-disposition-review.json"}
 )
-# The canonical report lives at evidence/verification-report.json and is
-# written from the validated report object. A copy under assurance/ would be
-# a stale pre-bundle historical input, so it is excluded from staging.
+
+
+
 AUXILIARY_REPORT_FILE = "verification-report.json"
 EXPERIMENTS_FILE = "experiments.jsonl"
 QUARANTINE_FILE = "research-experiment-quarantine.json"
@@ -2104,11 +2104,11 @@ def build_stage(
     stage_optional_evidence(quant_root)
     summary = regenerate_audit_dispositions(quant_root)
     cohere_report_evidence(report, summary)
-    # A built bundle always carries the labelled quarantine. The marker lets
-    # verify require that evidence without changing the versioned report gate
-    # schema used by pre-bundle historical reports.
+
+
+
     report[QUARANTINE_REQUIRED_KEY] = True
-    # Canonical ordering keeps rendered totals identical to the embedded JSON.
+
     report = json.loads(json.dumps(report, sort_keys=True))
     validate_report(report, head, scope)
     stage_verification_report(quant_root, report_path, report)
@@ -2229,5 +2229,5 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     sys.exit(main())
 
-# Bundle checks stay together in this single self-verifying module.
-# pylint: disable=C0302
+
+

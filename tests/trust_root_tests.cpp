@@ -107,7 +107,7 @@ std::string PayloadDigest(const std::string& name = "valid_route_permission") {
   throw std::runtime_error("missing payload digest for vector: " + name);
 }
 
-}  // namespace
+}
 
 int main() {
   try {

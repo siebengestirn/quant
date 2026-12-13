@@ -84,7 +84,7 @@ std::string EscapeString(const std::string& input) {
   return "\"" + escaped + "\"";
 }
 
-}  // namespace
+}
 
 std::string InstrumentCanonicalJson(const Json& value) {
   switch (value.type()) {
@@ -554,7 +554,7 @@ bool KnownActive(const RegistryRecord& record,
   return true;
 }
 
-}  // namespace
+}
 
 std::string InstrumentContractDigest() {
   return instrument_rules::IdentityContractDigest();
@@ -1112,7 +1112,7 @@ bool ResolveUnderlier(const std::map<std::string, RegistryRecord>& visible,
   return true;
 }
 
-}  // namespace
+}
 
 bool ResolveProviderInstrument(const RegistryRevision& revision,
                                const std::string& provider,
@@ -1283,4 +1283,4 @@ bool VerifyResolutionProof(const ResolutionProof& proof,
              : Fail(error, "identity resolution proof mismatch");
 }
 
-}  // namespace quant
+}

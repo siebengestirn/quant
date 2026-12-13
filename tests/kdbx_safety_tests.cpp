@@ -19,7 +19,7 @@ bool RejectedBeforeReset(quant::KdbxClient& client,
              std::string::npos;
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   if (argc != 3)

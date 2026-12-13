@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+
 """Abstract code-manifest integrity tests over arbitrary text and binary bytes.
 
 Every root is a pytest temporary directory containing plain files. No market

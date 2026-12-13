@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+
 """Versioned dataset-admission gate for research use.
 
 A dataset is admitted only when an admission record satisfies four independent
@@ -32,11 +32,11 @@ from nirnay.contracts.canonical_json import strict_json_loads
 from nirnay.errors import ValidationError
 
 ADMISSION_CONTRACT_VERSION = 1
-# The exact consumer-operation set of the historical v1 contract at
-# engineering/contracts/historical/ndc-consumer-requirements-v1.md.
-# These are Nirnay-side activities, not Fieldbook producer operations. The gate
-# requires all five with a PERMITTED state and one written record; an extra
-# operation is a mismatch, not an added entitlement.
+
+
+
+
+
 CONSUMER_OPERATIONS: tuple[str, ...] = (
     "read_release",
     "store_permitted_research_copy",
@@ -62,8 +62,8 @@ ISO_DURATION_RE = re.compile(r"P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?")
 INTEGER_DAYS_RE = re.compile(r"[1-9]\d*")
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 
-# The nine W2 coverage dimensions. Each is declared and evaluated separately;
-# passing one dimension implies no other, and no aggregate percentage is used.
+
+
 COVERAGE_DIMENSIONS: tuple[str, ...] = (
     "instrument",
     "listing_identity",

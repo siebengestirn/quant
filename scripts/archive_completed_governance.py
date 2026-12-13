@@ -243,7 +243,7 @@ def main() -> None:
     if len(archived_keys) != len(archived):
         raise ValueError("duplicate segment/source_id in done.csv")
 
-    # Validate and plan every register before modifying any of them.
+
     plans = []
     for segment, contract in CLOSURES.items():
         source = ROOT / contract["path"]

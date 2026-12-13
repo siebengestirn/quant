@@ -246,7 +246,7 @@ IngestResult IngestResultFor(IngestStatus status,
   return result;
 }
 
-}  // namespace
+}
 
 const char* SideName(BrokerFill::Side side) noexcept {
   switch (side) {
@@ -655,5 +655,5 @@ const AccountingEntry* InMemoryAccountingLedger::Find(
   return found == entries_.end() ? nullptr : &found->second;
 }
 
-}  // namespace accounting
-}  // namespace nirnay
+}
+}

@@ -278,8 +278,6 @@ void TestRestartUsesANewBaselineAndLatch() {
         "pre-restart regression latched");
   const std::string old_reason = before_restart.failure_reason();
 
-  // A new instance models only an in-process restart. There is deliberately no
-  // persisted cross-restart regression or failure state in this component.
   ExecutionClockValidator after_restart(10);
   authoritative_utc_ns = -1;
   error = "stale error";
@@ -367,7 +365,7 @@ void TestClockAuthority() {
         "read-failure latch prevents a later successful raw clock read");
 }
 
-}  // namespace
+}
 
 int main() {
   TestDatabaseSelectionAndNondecreasingSamples();

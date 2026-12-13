@@ -68,7 +68,7 @@ def test_upstox_normalize_cli_links_canonical_events_to_raw_frames(tmp_path):
         == 0
     )
     events = [json.loads(line) for line in output.read_text().splitlines()]
-    assert len(events) == 1  # First snapshot seeds the last-trade observation baseline.
+    assert len(events) == 1
     assert events[0]["instrument_id"] == "in.x"
     assert events[0]["source_frame_sha256"] == "a" * 64
     report = json.loads(output.with_suffix(".jsonl.quality.json").read_text())

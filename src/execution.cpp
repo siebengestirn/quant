@@ -61,7 +61,7 @@ auto WithTransactionRetry(Store& store, Operation&& operation)
     } catch (const ExecutionError& error) {
       if (!error.Retryable() || attempt == 7)
         throw;
-      // SQLSTATE alone is insufficient: cleanup must have left a READY store.
+
       store.EnsureUsable();
       const auto backoff = std::chrono::milliseconds(1 << attempt) +
                            std::chrono::microseconds(jitter_us(jitter_source));
@@ -166,9 +166,6 @@ Json::Object AuthorizationJson(const RiskAuthorization& authorization) {
   };
 }
 
-// Trusted-clock boundary (chunk A): stored execution operations take no
-// caller-supplied time. UTC wall clock only; monotonic/clock-health hardening
-// remains a separate qualification item (assessment Finding 3, partial).
 int64_t NowUtcNs() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(
              std::chrono::system_clock::now().time_since_epoch())
@@ -500,7 +497,6 @@ void SanitizeTransportEvidence(TransportResult* result) {
       }
       if (key == "transport_error_sha256" || key == "provider_message_sha256" ||
           key == "provider_reason_sha256" || key == "evidence_sha256") {
-        // These are untrusted assertions, never authoritative Nirnay digests.
         if (value.type() == Json::Type::kString &&
             LowerHex64(value.as_string()))
           evidence["provider_asserted_" + key] = value;
@@ -528,8 +524,7 @@ void SanitizeTransportEvidence(TransportResult* result) {
         warnings.push_back("unsupported_field_discarded");
     }
   }
-  // Authoritative integrity fields are generated only after untrusted input
-  // has been filtered, so provider fields cannot replace them.
+
   if (!result->raw_evidence_json.empty())
     evidence["evidence_sha256"] = Json::String(
         quant::Sha256Hex(result->raw_evidence_json.substr(0, 4096)));
@@ -690,8 +685,6 @@ class Transaction {
     if (result != nullptr && PQresultStatus(result.get()) == PGRES_COMMAND_OK) {
       const std::string command_tag = PQcmdStatus(result.get());
       if (command_tag == "ROLLBACK") {
-        // COMMIT on an already-aborted transaction returns ROLLBACK. This is a
-        // definite non-commit, not a successful COMMIT or an ambiguous result.
         const bool clean = CleanupAfterDefiniteFailure();
         connection_ = nullptr;
         throw ExecutionError("COMMIT ended as ROLLBACK", "", false, !clean);
@@ -723,8 +716,7 @@ class Transaction {
           "database COMMIT outcome is ambiguous; reconciliation required",
           "");
     }
-    // A server-reported error is a definite failure. Clean up only in that
-    // case, and never issue a blind rollback for an unknown COMMIT outcome.
+
     const bool clean = CleanupAfterDefiniteFailure();
     connection_ = nullptr;
     throw ExecutionError(clean
@@ -829,24 +821,19 @@ constexpr const char* kOrderColumns =
     "fencing_epoch,dispatch_attempts,route_permission_sha256,"
     "risk_authorization_sha256";
 
-}  // namespace
+}
 
 std::string OrderProposalDigest(const OrderProposal& proposal) {
-  // V2 binds the complete resolution evidence, provider instrument and market
-  // date. The NUL is intentional and part of the new domain separator.
   return quant::Sha256Hex(std::string("NIRNAY-ORDER-PROPOSAL-V2") +
                           std::string(1, '\0') + Text(ProposalJson(proposal)));
 }
 
 std::string RoutePermissionDigest(const RoutePermission& permission) {
-  // The historical V1 prefix had no trailing NUL. Keep those exact bytes so
-  // existing route hashes and idempotent retries remain valid.
   return quant::Sha256Hex("NIRNAY-ROUTE-PERMISSION-V1" +
                           Text(PermissionJson(permission)));
 }
 
 std::string RiskAuthorizationDigest(const RiskAuthorization& authorization) {
-  // V2 binds the complete signed risk artifact, not only caller-visible fields.
   return quant::Sha256Hex(std::string("NIRNAY-RISK-AUTHORIZATION-V2") +
                           std::string(1, '\0') +
                           Text(AuthorizationJson(authorization)));
@@ -887,8 +874,6 @@ std::string JournalEnvelopeBytesV2(const JournalEventEnvelope& envelope) {
 }
 
 std::string JournalRecordHashV1(const JournalEventEnvelope& envelope) {
-  // Historical V1 used a C-string prefix, so its embedded NUL was not part of
-  // the hashed bytes. Preserve that exact behaviour for existing records.
   return quant::Sha256Hex("NIRNAY-EXECUTION-JOURNAL-V1" +
                           envelope.previous_hash + envelope.event_id +
                           envelope.payload_json);
@@ -945,8 +930,7 @@ void ValidateOrderProposal(const OrderProposal& proposal, int64_t now_utc_ns) {
 
 struct PostgresExecutionStore::Impl {
   ConnectionState state = ConnectionState::kReady;
-  // libpq prohibits concurrent use of one PGconn. Public store operations
-  // serialize on this mutex; independent workers use independent stores.
+
   std::mutex mutex;
   std::unique_ptr<PGconn, ConnectionDeleter> connection;
   int64_t dispatch_lease_duration_ns;
@@ -1017,8 +1001,6 @@ struct PostgresExecutionStore::Impl {
   }
 
   void Migrate() {
-    // Session-scoped migration fencing covers the complete check/DDL sequence.
-    // Constructor failure closes the connection and releases this lock.
     Execute("SELECT pg_advisory_lock(hashtext($1))",
             {"nirnay.execution.schema.migration"},
             PGRES_TUPLES_OK);
@@ -1081,8 +1063,7 @@ struct PostgresExecutionStore::Impl {
         "route_permission_sha256 TEXT,risk_authorization_sha256 TEXT)",
         {},
         PGRES_COMMAND_OK);
-    // Idempotent upgrade for pre-existing v1 tables (chunk B). Legacy rows
-    // keep NULL digests and are rejected fail-closed at dispatch.
+
     for (const char* table : {"execution.orders", "execution.outbox"}) {
       Execute(std::string("ALTER TABLE ") + table +
                   " ADD COLUMN IF NOT EXISTS route_permission_sha256 TEXT",
@@ -1093,10 +1074,7 @@ struct PostgresExecutionStore::Impl {
               {},
               PGRES_COMMAND_OK);
     }
-    // Reservation ownership (assignment section 2): account identity is the
-    // portfolio identity in the current permission model (RoutePermission
-    // carries legal_entity+account_id; there is no separate portfolio field
-    // to infer). Legacy rows keep NULLs and fail closed at dispatch.
+
     std::string ownership_sql;
     for (const char* column : {"account_id TEXT",
                                "legal_entity TEXT",
@@ -1113,9 +1091,7 @@ struct PostgresExecutionStore::Impl {
       Execute(statement, {}, PGRES_COMMAND_OK);
       ownership_sql += statement + ";\n";
     }
-    // Migration v2 is versioned by a digest of the exact idempotent SQL above.
-    // Separate schema-owner deployment migration remains a later hardening
-    // package; this does not grant or imply production migration privileges.
+
     const std::string ownership_checksum = quant::Sha256Hex(ownership_sql);
     auto ownership_migration = Execute(
         "SELECT checksum FROM execution.schema_migrations WHERE version=2",
@@ -1132,10 +1108,7 @@ struct PostgresExecutionStore::Impl {
           {ownership_checksum, std::to_string(NowUtcNs())},
           PGRES_COMMAND_OK);
     }
-    // Migration v3 closes provenance for every execution-column addition and
-    // introduces database-enforced relationships. Checks are NOT VALID so
-    // legacy violations remain visible to VerifyProjection instead of being
-    // silently repaired or hidden; PostgreSQL still enforces them on writes.
+
     const std::vector<std::string> integrity_statements = {
         "ALTER TABLE execution.orders ADD COLUMN IF NOT EXISTS "
         "route_permission_sha256 TEXT",
@@ -1206,8 +1179,6 @@ struct PostgresExecutionStore::Impl {
       if (Column(integrity_migration.get(), 0, 0) != integrity_checksum)
         Fail("PostgreSQL integrity migration checksum mismatch");
     } else {
-      // The complete migration and its version record are atomic. An
-      // interrupted migration therefore restarts without partial constraints.
       Transaction migration(connection.get(), &state);
       Execute("BEGIN", {}, PGRES_COMMAND_OK);
       for (const auto& statement : integrity_statements)
@@ -1220,10 +1191,7 @@ struct PostgresExecutionStore::Impl {
           PGRES_COMMAND_OK);
       migration.Commit();
     }
-    // Migration v4 supplements (never rewrites) v3. Explicit IS NOT NULL and
-    // non-empty predicates avoid PostgreSQL CHECK NULL semantics. NOT VALID
-    // preserves legacy rows for independent disposition while rejecting new
-    // incomplete writes. Ambiguous external correlation is not a broker ID.
+
     const std::vector<std::string> null_safe_statements = {
         "ALTER TABLE execution.orders ADD COLUMN IF NOT EXISTS "
         "external_correlation_id TEXT",
@@ -1396,9 +1364,7 @@ struct PostgresExecutionStore::Impl {
           PGRES_COMMAND_OK);
       migration.Commit();
     }
-    // Never invent authority for a populated pre-lifecycle database. Missing
-    // resolution/risk evidence or legacy broker executions require an audited
-    // operational import/reauthorization, not a best-effort SQL backfill.
+
     auto lifecycle_prior = Execute(
         "SELECT checksum FROM execution.schema_migrations WHERE version=9",
         {},
@@ -1436,10 +1402,7 @@ struct PostgresExecutionStore::Impl {
       if (U64(legacy_executions.get(), 0, 0) != 0)
         Fail("legacy broker executions require an explicit audited import");
     }
-    // The financial lifecycle is installed as one coherent replacement for the
-    // pre-fill draft. It deliberately replaces contradictory constraints in the
-    // same transaction instead of adding another compatibility layer. Legacy
-    // financial rows are never discarded to make the migration succeed.
+
     const std::vector<std::string> lifecycle_statements = {
         "DO $$ BEGIN IF to_regclass('execution.ledger_postings') IS NOT NULL "
         "THEN "
@@ -1722,9 +1685,6 @@ struct PostgresExecutionStore::Impl {
                        const std::string& event_type,
                        const Json::Object& payload,
                        int64_t now_utc_ns) {
-    // Callers table-lock the tiny global-head table before financial reads,
-    // then financial rows, then the aggregate head here. The table lock avoids
-    // SERIALIZABLE row-update aborts while waiting for the singleton stream.
     auto global = Execute(
         "SELECT last_sequence,last_record_hash,last_hash_version,"
         "updated_at_utc_ns FROM execution.journal_heads "
@@ -1943,10 +1903,6 @@ struct PostgresExecutionStore::Impl {
     return expected;
   }
 
-  // Caller holds the orders row lock. Lock order remains orders -> outbox ->
-  // reservations. Reservation economics are reconstructed from the same
-  // lifecycle reducer used by ingestion and full replay, never inferred from a
-  // combined transport/fill status.
   void LockAndValidateOutboxAndReservation(
       const std::string& proposal_id,
       const std::string& client_id,
@@ -2221,8 +2177,6 @@ struct PostgresExecutionStore::Impl {
     return result;
   }
 
-  // Authoritative read API: one statement covers both projections, rejects
-  // either orphan direction, and returns external identifiers from orders.
   std::optional<CommittedOrder> ReadCommittedOrder(
       const std::string& proposal_id) {
     auto result = Execute(
@@ -2260,8 +2214,6 @@ struct PostgresExecutionStore::Impl {
     return order;
   }
 
-  // Caller owns an active transaction. This is the same full replay used by
-  // the public read-only verifier and by financial write idempotency checks.
   void VerifyProjectionInTransaction();
 };
 
@@ -2293,9 +2245,6 @@ CommittedOrder PostgresExecutionStore::CommitAuthorizedOrder(
     ValidateProposalIdentity(proposal);
     const auto preexisting = impl_->ReadCommittedOrder(proposal.proposal_id);
     if (!preexisting.has_value()) {
-      // Validation and caller-supplied verification run before any financial
-      // lock. Exact retries may return the original order after its proposal
-      // expiry, but still revalidate all persisted projections below.
       ValidateOrderProposal(proposal, now_utc_ns);
       std::string verification_error;
       if (!admission->VerifyAdmission(permission,
@@ -2327,9 +2276,7 @@ CommittedOrder PostgresExecutionStore::CommitAuthorizedOrder(
           order.route_permission_sha256 != route_hash ||
           order.risk_authorization_sha256 != risk_hash)
         throw ExecutionError("proposal ID was reused with different content");
-      // Idempotency is not a consistency waiver (assignment section 4): an
-      // exact retry must still prove the persisted order/outbox/reservation
-      // projections agree. Lock order remains orders -> outbox -> reservations.
+
       auto stored = impl_->Execute(
           "SELECT proposal_json,permission_json,authorization_json,status,"
           "journal_sequence,fencing_epoch,dispatch_attempts "
@@ -2348,22 +2295,21 @@ CommittedOrder PostgresExecutionStore::CommitAuthorizedOrder(
           RoutePermissionDigest(stored_permission) != route_hash ||
           RiskAuthorizationDigest(stored_authorization) != risk_hash)
         throw ExecutionError("stored authorization differs on exact retry");
-      impl_->LockAndValidateOutboxAndReservation(
-          proposal.proposal_id,
-          order.client_order_id,
-          command_hash,
-          route_hash,
-          risk_hash,
-          U64(stored.get(), 0, 5),
-          U64(stored.get(), 0, 4),
-          U64(stored.get(), 0, 6),
-          Column(stored.get(), 0, 3),
-          stored_proposal,
-          stored_permission,
-          stored_authorization,
-          now_utc_ns,
-          /*check_reservation_expiry=*/false,
-          /*reservation_mode=*/1);
+      impl_->LockAndValidateOutboxAndReservation(proposal.proposal_id,
+                                                 order.client_order_id,
+                                                 command_hash,
+                                                 route_hash,
+                                                 risk_hash,
+                                                 U64(stored.get(), 0, 5),
+                                                 U64(stored.get(), 0, 4),
+                                                 U64(stored.get(), 0, 6),
+                                                 Column(stored.get(), 0, 3),
+                                                 stored_proposal,
+                                                 stored_permission,
+                                                 stored_authorization,
+                                                 now_utc_ns,
+                                                 false,
+                                                 1);
       impl_->LockAndValidateRiskConsumption(
           proposal.proposal_id, command_hash, stored_authorization);
       const auto authoritative =
@@ -2586,17 +2532,14 @@ PreparedDispatch PostgresExecutionStore::BeginDispatch(
     if (!ValidIdentifier(worker_id, 128))
       throw ExecutionError("dispatch worker identity is invalid");
     int64_t now_utc_ns = NowUtcNs();
-    // Verification is deliberately performed only after the authoritative row
-    // is locked and its stored evidence is reconstructed below.
+
     Transaction transaction(impl_->connection.get(), &impl_->state);
     impl_->Execute("BEGIN ISOLATION LEVEL SERIALIZABLE", {}, PGRES_COMMAND_OK);
     impl_->Execute(
         "LOCK TABLE execution.journal_heads IN SHARE ROW EXCLUSIVE MODE",
         {},
         PGRES_COMMAND_OK);
-    // Authoritative stored state (Finding 1): lock the committed order row and
-    // reconstruct proposal/permission/authorization from stored JSON. Nothing
-    // caller-supplied is trusted beyond equality against these values.
+
     auto stored = impl_->Execute(
         "SELECT client_order_id,command_sha256,route_permission_sha256,"
         "risk_authorization_sha256,status,fencing_epoch,proposal_json,"
@@ -2619,9 +2562,7 @@ PreparedDispatch PostgresExecutionStore::BeginDispatch(
         ParseStoredJson(Column(stored.get(), 0, 7), "permission"));
     const RiskAuthorization stored_authorization = AuthorizationFromJson(
         ParseStoredJson(Column(stored.get(), 0, 8), "authorization"));
-    // Stored JSON must digest to the stored digest columns (tamper evidence),
-    // caller values must equal stored values exactly, and the presented
-    // CommittedOrder must name the same digests/fencing/client order id.
+
     if (stored_route_sha.empty() || stored_risk_sha.empty() ||
         stored_command_sha != OrderProposalDigest(stored_proposal) ||
         stored_route_sha != RoutePermissionDigest(stored_permission) ||
@@ -2652,26 +2593,24 @@ PreparedDispatch PostgresExecutionStore::BeginDispatch(
                                     now_utc_ns,
                                     &verification_error))
       throw ExecutionError("stored order admission verification failed");
-    impl_->LockAndValidateOutboxAndReservation(
-        command.proposal_id,
-        stored_client_id,
-        stored_command_sha,
-        stored_route_sha,
-        stored_risk_sha,
-        stored_fencing,
-        U64(stored.get(), 0, 9),
-        U64(stored.get(), 0, 10),
-        "COMMITTED",
-        stored_proposal,
-        stored_permission,
-        stored_authorization,
-        now_utc_ns,
-        /*check_reservation_expiry=*/true,
-        /*reservation_mode=*/0);
+    impl_->LockAndValidateOutboxAndReservation(command.proposal_id,
+                                               stored_client_id,
+                                               stored_command_sha,
+                                               stored_route_sha,
+                                               stored_risk_sha,
+                                               stored_fencing,
+                                               U64(stored.get(), 0, 9),
+                                               U64(stored.get(), 0, 10),
+                                               "COMMITTED",
+                                               stored_proposal,
+                                               stored_permission,
+                                               stored_authorization,
+                                               now_utc_ns,
+                                               true,
+                                               0);
     impl_->LockAndValidateRiskConsumption(
         command.proposal_id, stored_command_sha, stored_authorization);
-    // Locks may have waited across an authorization boundary. Re-read time and
-    // repeat every time-sensitive check before DISPATCHING becomes durable.
+
     now_utc_ns = NowUtcNs();
     ValidateOrderProposal(stored_proposal, now_utc_ns);
     ValidatePermission(stored_permission, stored_proposal, now_utc_ns);
@@ -2683,22 +2622,21 @@ PreparedDispatch PostgresExecutionStore::BeginDispatch(
                                     now_utc_ns,
                                     &verification_error))
       throw ExecutionError("post-lock order admission verification failed");
-    impl_->LockAndValidateOutboxAndReservation(
-        command.proposal_id,
-        stored_client_id,
-        stored_command_sha,
-        stored_route_sha,
-        stored_risk_sha,
-        stored_fencing,
-        U64(stored.get(), 0, 9),
-        U64(stored.get(), 0, 10),
-        "COMMITTED",
-        stored_proposal,
-        stored_permission,
-        stored_authorization,
-        now_utc_ns,
-        /*check_reservation_expiry=*/true,
-        /*reservation_mode=*/0);
+    impl_->LockAndValidateOutboxAndReservation(command.proposal_id,
+                                               stored_client_id,
+                                               stored_command_sha,
+                                               stored_route_sha,
+                                               stored_risk_sha,
+                                               stored_fencing,
+                                               U64(stored.get(), 0, 9),
+                                               U64(stored.get(), 0, 10),
+                                               "COMMITTED",
+                                               stored_proposal,
+                                               stored_permission,
+                                               stored_authorization,
+                                               now_utc_ns,
+                                               true,
+                                               0);
     const std::string attempt_id = "attempt-" + RandomHex(16);
     const std::string recovery_token = "recovery-" + RandomHex(32);
     const std::string recovery_hash = quant::Sha256Hex(recovery_token);
@@ -2816,10 +2754,7 @@ CommittedOrder PostgresExecutionStore::CompleteDispatch(
         "LOCK TABLE execution.journal_heads IN SHARE ROW EXCLUSIVE MODE",
         {},
         PGRES_COMMAND_OK);
-    // Same lock order and identity proof as BeginDispatch. Expiry is not
-    // re-evaluated here: an authorization valid at dispatch may expire while
-    // the external transport outcome is in flight, and that outcome must still
-    // be recorded. Reservation status/ownership/amount remain mandatory.
+
     auto stored = impl_->Execute(
         "SELECT client_order_id,command_sha256,route_permission_sha256,"
         "risk_authorization_sha256,status,fencing_epoch,journal_sequence,"
@@ -2865,12 +2800,11 @@ CommittedOrder PostgresExecutionStore::CompleteDispatch(
         stored_permission,
         stored_authorization,
         now_utc_ns,
-        /*check_reservation_expiry=*/false,
-        /*reservation_mode=*/0);
+        false,
+        0);
     impl_->LockAndValidateRiskConsumption(
         command.proposal_id, command.command_sha256, stored_authorization);
-    // Proposal/route expiry is intentionally not re-evaluated for an in-flight
-    // outcome, but lease fencing uses fresh post-lock time.
+
     now_utc_ns = NowUtcNs();
     auto lease = impl_->Execute(
         "SELECT "
@@ -3161,22 +3095,21 @@ CommittedOrder PostgresExecutionStore::ExpireUndispatchedOrder(
         permission.expires_at_utc_ns > now_utc_ns &&
         authorization.expires_at_utc_ns > now_utc_ns)
       throw ExecutionError("order and its authorities have not expired");
-    impl_->LockAndValidateOutboxAndReservation(
-        proposal_id,
-        Column(stored.get(), 0, 0),
-        Column(stored.get(), 0, 1),
-        Column(stored.get(), 0, 2),
-        Column(stored.get(), 0, 3),
-        U64(stored.get(), 0, 6),
-        U64(stored.get(), 0, 7),
-        U64(stored.get(), 0, 8),
-        "COMMITTED",
-        proposal,
-        permission,
-        authorization,
-        now_utc_ns,
-        /*check_reservation_expiry=*/false,
-        /*reservation_mode=*/0);
+    impl_->LockAndValidateOutboxAndReservation(proposal_id,
+                                               Column(stored.get(), 0, 0),
+                                               Column(stored.get(), 0, 1),
+                                               Column(stored.get(), 0, 2),
+                                               Column(stored.get(), 0, 3),
+                                               U64(stored.get(), 0, 6),
+                                               U64(stored.get(), 0, 7),
+                                               U64(stored.get(), 0, 8),
+                                               "COMMITTED",
+                                               proposal,
+                                               permission,
+                                               authorization,
+                                               now_utc_ns,
+                                               false,
+                                               0);
     impl_->LockAndValidateRiskConsumption(
         proposal_id, Column(stored.get(), 0, 1), authorization);
     impl_->VerifyProjectionInTransaction();
@@ -3265,27 +3198,24 @@ ExecutionIngestResult PostgresExecutionStore::IngestBrokerExecution(
         RoutePermissionDigest(permission) != Column(stored.get(), 0, 9) ||
         RiskAuthorizationDigest(authorization) != Column(stored.get(), 0, 10))
       throw ExecutionError("broker fill is not valid for the stored order");
-    // Idempotency is never a consistency waiver. Prove the complete route,
-    // reservation and accounting history before any duplicate/new-fill
-    // decision.
+
     impl_->VerifyProjectionInTransaction();
     const auto validate_projections = [&]() {
-      impl_->LockAndValidateOutboxAndReservation(
-          evidence.proposal_id,
-          Column(stored.get(), 0, 11),
-          Column(stored.get(), 0, 8),
-          Column(stored.get(), 0, 9),
-          Column(stored.get(), 0, 10),
-          U64(stored.get(), 0, 13),
-          U64(stored.get(), 0, 12),
-          U64(stored.get(), 0, 7),
-          route_status,
-          proposal,
-          permission,
-          authorization,
-          now_utc_ns,
-          /*check_reservation_expiry=*/false,
-          /*reservation_mode=*/1);
+      impl_->LockAndValidateOutboxAndReservation(evidence.proposal_id,
+                                                 Column(stored.get(), 0, 11),
+                                                 Column(stored.get(), 0, 8),
+                                                 Column(stored.get(), 0, 9),
+                                                 Column(stored.get(), 0, 10),
+                                                 U64(stored.get(), 0, 13),
+                                                 U64(stored.get(), 0, 12),
+                                                 U64(stored.get(), 0, 7),
+                                                 route_status,
+                                                 proposal,
+                                                 permission,
+                                                 authorization,
+                                                 now_utc_ns,
+                                                 false,
+                                                 1);
       impl_->LockAndValidateRiskConsumption(
           evidence.proposal_id, Column(stored.get(), 0, 8), authorization);
     };
@@ -3355,8 +3285,7 @@ ExecutionIngestResult PostgresExecutionStore::IngestBrokerExecution(
         filled == proposal.quantity ? "FILLED" : "PARTIALLY_FILLED";
 
     now_utc_ns = NowUtcNs();
-    // The accounting entry is inserted before its idempotency index so the
-    // database relationship and the canonical financial authority agree.
+
     impl_->Execute(
         "INSERT INTO execution.accounting_entries(entry_id,broker,execution_id,"
         "proposal_id,fill_sha256,gross_paise,fill_json,entry_sha256,created_at_"
@@ -3454,8 +3383,6 @@ ExecutionIngestResult PostgresExecutionStore::IngestBrokerExecution(
     impl_->AppendEvent(
         fill.proposal_id, "EXECUTION_INGESTED", payload, now_utc_ns);
 
-    // Validate the actual persisted bundle and replay the new state before
-    // commit. Any mismatch rolls back the entire financial transition.
     (void)impl_->LoadStoredExecution(fill.broker, fill.execution_id);
     validate_projections();
     impl_->VerifyProjectionInTransaction();
@@ -3472,10 +3399,7 @@ ExecutionIngestResult PostgresExecutionStore::IngestBrokerExecution(
 
 void PostgresExecutionStore::Impl::VerifyProjectionInTransaction() {
   Impl* impl_ = this;
-  // One coherent snapshot covers lifecycle, cryptographic journal integrity,
-  // independently reconstructed heads, reservations and every accounting row.
-  // External signed checkpoints and broker evidence authentication remain
-  // separate guarantees; structural replay alone is not broker authentication.
+
   struct Reconstructed {
     CommittedOrder order;
     OrderProposal proposal;
@@ -4041,9 +3965,6 @@ void PostgresExecutionStore::Impl::VerifyProjectionInTransaction() {
       throw ExecutionError("risk consumption/order projection disagreement");
   }
 
-  // Every financial table is reconciled bidirectionally with the journal. The
-  // shared loader validates exact evidence bytes, canonical entries and every
-  // posting; independent counts reject missing, extra and orphan rows.
   uint64_t expected_posting_count = 0;
   for (const auto& [key, execution] : expected_executions) {
     (void)key;
@@ -4070,7 +3991,7 @@ void PostgresExecutionStore::Impl::VerifyProjectionInTransaction() {
     throw ExecutionError("parallel legacy accounting ledger is not permitted");
   for (const auto& [key, expected_execution] : expected_executions) {
     const auto stored =
-        impl_->LoadStoredExecution(key.first, key.second, /*lock_rows=*/false);
+        impl_->LoadStoredExecution(key.first, key.second, false);
     const auto& wanted = expected_execution.entry;
     if (stored.entry.entry_id != wanted.entry_id ||
         stored.entry.fill_sha256 != wanted.fill_sha256 ||
@@ -4118,8 +4039,7 @@ bool ConfigDispatchAuthorizationPolicy::AuthorizeDispatch(
       *error = "LIVE_TRADING_ENABLED=false or EXECUTION_MODE is not LIVE";
     return false;
   }
-  // LiveRouteAuthorized currently returns false unconditionally. Keeping this
-  // call here makes the root approval chain mandatory for future composition.
+
   return quant::LiveRouteAuthorized(gate_, error);
 }
 
@@ -4165,7 +4085,7 @@ CommittedOrder ExecutionGateway::Dispatch(const CommittedOrder& command,
     }
     return command;
   }
-  // Transport receives only values reconstructed from committed DB state.
+
   const PreparedDispatch prepared =
       store_.BeginDispatch(command, proposal, permission, verifier_, worker_id);
   TransportResult result;
@@ -4185,9 +4105,6 @@ CommittedOrder ExecutionGateway::Dispatch(const CommittedOrder& command,
     transport_error = "non-standard transport exception";
   }
   if (!transport_error.empty()) {
-    // Failure or exception is never proof of non-delivery. Complete UNKNOWN
-    // with bounded evidence, and never synthesize provider correlation from
-    // Nirnay's internal client_order_id.
     result.outcome = TransportResult::Outcome::kAmbiguous;
     result.broker_order_id.clear();
     if (result.reason_code.empty())
@@ -4200,4 +4117,4 @@ CommittedOrder ExecutionGateway::Dispatch(const CommittedOrder& command,
   return store_.CompleteDispatch(prepared.command, result);
 }
 
-}  // namespace nirnay
+}

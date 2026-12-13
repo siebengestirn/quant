@@ -19,5 +19,6 @@ SortIncludes: false
 IncludeIsMainRegex: quant
 IncludeBlocks: Preserve
 SpaceBeforeParens: ControlStatements
+FixNamespaceComments: false
 Standard: c++20
 ...

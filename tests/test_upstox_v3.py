@@ -25,11 +25,11 @@ import nirnay.providers.upstox.rest as upstox
 from nirnay.data import verified_calendar as vc
 
 ROOT = Path(__file__).resolve().parent.parent
-# Same module identity as the adapter's sibling import, so calendar objects
-# built here pass the adapter's isinstance checks.
+
+
 
 CANONICAL_ID = "INE002A01018"
-OFFICIAL_ISIN = "INE585B01010"  # MARUTI, present in the pinned master.
+OFFICIAL_ISIN = "INE585B01010"
 OFFICIAL_KEY = f"NSE_EQ|{OFFICIAL_ISIN}"
 OFFICIAL_URL = (
     "https://api.upstox.com/v3/historical-candle/"
@@ -37,8 +37,8 @@ OFFICIAL_URL = (
 )
 TOKEN = "unit-test-token"
 
-# Bound the adapter's internal validators through public aliases so the
-# contract tests stay explicit without reaching into protected attributes.
+
+
 VALIDATE_BASE_URL = vars(upstox)["_validate_base_url"]
 VALIDATE_CONFIG = vars(upstox)["_validate_config"]
 VALIDATE_REDIRECT = vars(upstox)["_validate_redirect"]
@@ -434,7 +434,7 @@ def test_raw_persistence_and_replay_parity(tmp_path: Path) -> None:
     fetched = _fetch(client=client, config=config)
     replayed = upstox.replay_daily(tmp_path, canonical_id=CANONICAL_ID)
     assert fetched == replayed
-    # A plain list is not a verified calendar, even though it is recorded.
+
     assert fetched.status == "PARSED_NOT_RECONCILED"
 
     raw_path = tmp_path / fetched.batches[0].file_name
@@ -940,9 +940,9 @@ def test_module_never_imports_network_primitives() -> None:
     assert "requests.get" not in source
 
 
-# PR #84: the transport redirect policy is enforced in code before a token
-# is sent. The clients below model manual, configurable and auto-following
-# injected transports without opening any socket.
+
+
+
 
 EVIL_URL = "https://evil.example/v3/historical-candle/x"
 
@@ -1376,7 +1376,7 @@ def test_out_of_range_candles_are_rejected_with_zero_records() -> None:
     """Candles outside the request window, including a Saturday, are rejected."""
     rows = [
         _row(stamp="2024-01-03T00:00:00+05:30"),
-        _row(stamp="2024-01-06T00:00:00+05:30"),  # 2024-01-06 is a Saturday.
+        _row(stamp="2024-01-06T00:00:00+05:30"),
     ]
     outcome = _fetch(rows)
     assert outcome.status == "REJECTED"
@@ -1507,7 +1507,7 @@ def test_forged_calendar_never_completes(tmp_path: Path) -> None:
     try:
         outcome = _fetch([_row()], config=config)
     except upstox.ConfigError:
-        pass  # Fail-closed configuration rejection is also an acceptable gate.
+        pass
     else:
         assert outcome.status != "COMPLETE"
 

@@ -23,8 +23,7 @@ struct OrderProposal {
   std::string contract_revision;
   std::string instrument_registry_revision;
   std::string instrument_resolution_proof_sha256;
-  // Full deterministic evidence is bound into command V2 and persisted so
-  // commit/dispatch can re-authenticate after restart without caller evidence.
+
   quant::ResolutionProof instrument_resolution_proof;
   std::string provider_instrument_id;
   std::string market_date;
@@ -63,9 +62,6 @@ struct RoutePermission {
   uint64_t fencing_epoch = 0;
 };
 
-// This remains an order-bound risk decision record, not a production risk
-// verifier. Signed issuer/account-state verification is a separate release
-// blocker and is not established by this execution-admission contract.
 struct RiskAuthorization {
   std::string authorization_id;
   std::string proposal_sha256;
@@ -76,14 +72,14 @@ struct RiskAuthorization {
   int64_t expires_at_utc_ns = 0;
   int64_t reservation_cash_paise = -1;
   int64_t reservation_sell_quantity = -1;
-  // Complete signed evidence is persisted and rebound on every admission.
+
   SignedArtifact signed_artifact;
 };
 
 struct CommittedOrder {
   std::string proposal_id;
   std::string client_order_id;
-  // command_sha256 is the exact canonical OrderProposal digest.
+
   std::string command_sha256;
   std::string route_permission_sha256;
   std::string risk_authorization_sha256;
@@ -91,25 +87,20 @@ struct CommittedOrder {
   uint64_t journal_sequence = 0;
   uint64_t fencing_epoch = 0;
   uint64_t dispatch_attempts = 0;
-  // Confirmed only for ACKNOWLEDGED orders. External correlation is retained
-  // separately and never implies that an ambiguous order was accepted.
+
   std::string broker_order_id;
   std::string external_correlation_id;
-  // Present only in a PreparedDispatch command returned to the attempt owner.
-  // recovery_token is never persisted or journaled; only its SHA-256 is stored.
+
   std::string dispatch_attempt_id;
   std::string recovery_token;
   int64_t lease_expires_at_utc_ns = 0;
   int64_t filled_quantity = 0;
-  // Exact rational total gross paise / filled quantity; never rounded.
+
   std::string average_fill_price_paise;
-  // Execution progress is deliberately independent of transport status. A fill
-  // must not erase UNKNOWN dispatch ambiguity or authorize another submission.
+
   std::string execution_status = "UNFILLED";
 };
 
-// Every value in this bundle is reconstructed from the locked PostgreSQL order
-// row. Callers must not replace it with their original proposal or permission.
 struct PreparedDispatch {
   CommittedOrder command;
   OrderProposal proposal;
@@ -147,8 +138,6 @@ struct AccountSnapshotUpdate {
   int64_t captured_at_utc_ns = 0;
 };
 
-// PostgreSQL admission requires this extended interface. The legacy Verify
-// method alone is deliberately insufficient for commit or dispatch.
 class OrderAdmissionVerifier : public RouteAuthorizationVerifier {
  public:
   virtual bool VerifyAdmission(const RoutePermission& permission,
@@ -164,10 +153,6 @@ class OrderAdmissionVerifier : public RouteAuthorizationVerifier {
                                         std::string* error) const = 0;
 };
 
-// The ingestion boundary accepts broker evidence, never a caller-asserted fill.
-// Routing fields are untrusted hints used to find the stored order. The
-// verifier must authenticate the exact evidence bytes and derive the canonical
-// fill.
 struct BrokerExecutionEvidence {
   std::string broker;
   std::string execution_id;
@@ -177,7 +162,7 @@ struct BrokerExecutionEvidence {
 
 struct VerifiedBrokerExecution {
   accounting::BrokerFill fill;
-  // Stable identifier for the verification contract, not a caller-selected key.
+
   std::string verifier_id;
 };
 
@@ -204,8 +189,7 @@ struct TransportResult {
   std::string external_correlation_id;
   std::string reason_code;
   std::string raw_evidence_json;
-  // Optional diagnostic forwarded to the single persistence sanitizer. It is
-  // never copied into the journal as unrestricted free-form text.
+
   std::string transport_diagnostic;
 };
 
@@ -221,8 +205,7 @@ class RouteTransport {
 class DispatchAuthorizationPolicy {
  public:
   virtual ~DispatchAuthorizationPolicy() = default;
-  // Read-only process policy. It must not mutate financial state or call a
-  // transport; the gateway invokes it before any dispatch transition.
+
   virtual bool AuthorizeDispatch(const RoutePermission& permission,
                                  std::string* error) const = 0;
 };
@@ -260,11 +243,10 @@ class ExecutionStore {
                                           const TransportResult& result) = 0;
   virtual CommittedOrder HeartbeatDispatch(const CommittedOrder& command,
                                            const std::string& worker_id) = 0;
-  // Lease expiry can only transition an abandoned attempt to UNKNOWN for
-  // broker reconciliation. It never starts another transport submission.
+
   virtual CommittedOrder RecoverAbandonedDispatch(
       const std::string& proposal_id, const std::string& worker_id) = 0;
-  // Expiry is terminal only for an order that never reached a transport.
+
   virtual CommittedOrder ExpireUndispatchedOrder(
       const std::string& proposal_id) = 0;
   virtual ExecutionIngestResult IngestBrokerExecution(
@@ -273,10 +255,6 @@ class ExecutionStore {
   virtual void VerifyProjection() = 0;
 };
 
-// One instance owns one PostgreSQL connection and serializes its operations.
-// Independent workers require independent stores for connection safety; all
-// journal-writing transactions also serialize on the global journal-head lock,
-// so independent stores are not a throughput-scaling claim or connection pool.
 class PostgresExecutionStore final : public ExecutionStore {
  public:
   explicit PostgresExecutionStore(
@@ -329,16 +307,14 @@ class ExecutionGateway {
  private:
   ExecutionStore& store_;
   const RouteAuthorizationVerifier& verifier_;
-  RouteTransport* transport_;  // No production transport exists by default.
-  const DispatchAuthorizationPolicy* policy_;  // Default deny.
+  RouteTransport* transport_;
+  const DispatchAuthorizationPolicy* policy_;
 };
 
 std::string OrderProposalDigest(const OrderProposal& proposal);
 std::string RoutePermissionDigest(const RoutePermission& permission);
 std::string RiskAuthorizationDigest(const RiskAuthorization& authorization);
 
-// Independent journal hashing contract. V1 deliberately preserves historical
-// serialization; V2 uses length-prefixed fields and big-endian integers.
 struct JournalEventEnvelope {
   uint64_t sequence = 0;
   std::string event_id;
@@ -361,10 +337,8 @@ std::string JournalEnvelopeBytesV2(const JournalEventEnvelope& envelope);
 std::string JournalRecordHashV1(const JournalEventEnvelope& envelope);
 std::string JournalRecordHashV2(const JournalEventEnvelope& envelope);
 
-// Offline validation helper. Stored execution operations obtain their own time
-// internally; callers cannot supply authorization time to those operations.
 void ValidateOrderProposal(const OrderProposal& proposal, int64_t now_utc_ns);
 
-}  // namespace nirnay
+}
 
-#endif  // NIRNAY_EXECUTION_HPP_
+#endif

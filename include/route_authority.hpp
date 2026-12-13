@@ -8,17 +8,12 @@
 
 namespace nirnay {
 
-// Verifies and decodes the exact signed route payload. No network, broker,
-// compliance or production-key loading is performed by this offline boundary.
 bool ReadSignedRoutePermission(const SignedArtifact& artifact,
                                const ArtifactVerificationContext& context,
                                int64_t now_utc_ns,
                                RoutePermission* out,
                                std::string* error);
 
-// Adapter for the existing execution-store boundary. The signed artifact and
-// trust context are fixed at construction; callers cannot select another key
-// or substitute a different permission without changing its digest.
 class SignedRouteAuthorizationVerifier final
     : public RouteAuthorizationVerifier {
  public:
@@ -29,8 +24,6 @@ class SignedRouteAuthorizationVerifier final
               int64_t now_utc_ns,
               std::string* error) const override;
 
-  // Adds the exact proposal restrictions that the legacy verifier interface
-  // cannot express, including strategy-artifact and order-lifetime binding.
   bool VerifyForProposal(const RoutePermission& permission,
                          const OrderProposal& proposal,
                          int64_t now_utc_ns,
@@ -48,6 +41,6 @@ class SignedRouteAuthorizationVerifier final
   ArtifactVerificationContext context_;
 };
 
-}  // namespace nirnay
+}
 
-#endif  // NIRNAY_ROUTE_AUTHORITY_HPP_
+#endif

@@ -58,8 +58,8 @@ CSV_HEADERS = {
     ),
 }
 
-# Release evidence belongs to one explicit row per register. Never assemble it
-# from a header or unrelated rows that happen to mention the release version.
+
+
 CSV_RELEASE_RECORD_IDS = {
     "governance/requirements-traceability.csv": "W18",
     "governance/technical-debt-register.csv": "TD-015",
@@ -107,8 +107,8 @@ ARCHIVE_SOURCE_HEADERS["governance/defects-register.csv"] = (
 )
 
 
-# The whitelist is deliberately explicit. A status containing IMPLEMENTED or
-# MITIGATED is not sufficient for archival: scope and residual work are reviewed.
+
+
 CLOSURES = {
     "technical-debt-register": {
         "path": "governance/technical-debt-register.csv",

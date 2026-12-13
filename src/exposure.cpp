@@ -95,7 +95,7 @@ void ValidatePolicy(const CumulativeExposurePolicy& policy) {
     Fail("cumulative exposure policy is incomplete or invalid");
 }
 
-}  // namespace
+}
 
 quant::Json::Object AccountExposureSnapshotJson(
     const AccountExposureSnapshot& snapshot) {
@@ -577,4 +577,4 @@ ExposureDecision EvaluateCumulativeExposure(
   return decision;
 }
 
-}  // namespace nirnay
+}

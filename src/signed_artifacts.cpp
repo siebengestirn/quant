@@ -113,7 +113,7 @@ void Encode(const Json& value, std::string* out) {
 
 std::string ProtectedHeader() {
   std::string out;
-  TypeArgument(5, 1, &out);  // {1: -8} — Ed25519.
+  TypeArgument(5, 1, &out);
   TypeArgument(0, 1, &out);
   TypeArgument(1, 7, &out);
   return out;
@@ -199,7 +199,7 @@ bool VerifyEd25519(const std::string& public_key_hex,
   return valid;
 }
 
-}  // namespace
+}
 
 std::string ArtifactTypeName(ArtifactType type) {
   switch (type) {
@@ -478,4 +478,4 @@ bool VerifySignedArtifact(const SignedArtifact& artifact,
   }
 }
 
-}  // namespace nirnay
+}

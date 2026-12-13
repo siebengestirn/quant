@@ -9,9 +9,6 @@
 
 namespace nirnay {
 
-// Verifies the persisted signed artifact and recomputes cumulative exposure
-// against the exact proposal and route. A structure-only RiskAuthorization is
-// never accepted as authority by this boundary.
 bool VerifySignedRiskAuthorization(const RiskAuthorization& authorization,
                                    const OrderProposal& proposal,
                                    const RoutePermission& permission,
@@ -19,6 +16,6 @@ bool VerifySignedRiskAuthorization(const RiskAuthorization& authorization,
                                    int64_t now_utc_ns,
                                    std::string* error);
 
-}  // namespace nirnay
+}
 
-#endif  // NIRNAY_RISK_AUTHORITY_HPP_
+#endif

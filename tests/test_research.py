@@ -312,8 +312,8 @@ def _write_manifest(directory: Path) -> None:
     errors = DATASET_CONTRACT.write_manifest(directory, expectations)
     if not errors:
         return
-    # Malformed fixtures cannot be published by the strict writer. Build a
-    # structurally valid manifest so the verifier can fail closed on content.
+
+
     files = {}
     for symbol in symbols:
         content = storage[expectations["storage_keys"][symbol]].read_bytes()
@@ -738,15 +738,15 @@ def test_selection_tests_match_independent_unit_block_oracle():
         _selection_oracle_matrix(path), draws=draws, block_length=1, seed=seed
     )
 
-    # Each path has four zeros and four ones, and each time has four of each
-    # across trials. Thus the per-time benchmark is 1/2 and every full-sample
-    # HAC(0) standard error is 0.5/sqrt(8). If S indices point to a one and
-    # q=S/8, the recentered RC maximum is |q-1/2|. The observed RC statistic
-    # is 0.127, so its inclusive tail is S<=2 or S>=6. The studentized SPA
-    # maximum is |q-1/2| / sqrt(q(1-q)/8), with the full-sample scale used for
-    # constant resamples; its observed value is about 0.71842 and its tail is
-    # S<=3 or S>=5. Counting indices independently avoids using the
-    # implementation under test as its own oracle.
+
+
+
+
+
+
+
+
+
     rng = random.Random(seed)
     rc_tail = 0
     spa_tail = 0
@@ -1460,9 +1460,9 @@ def test_experiment_record_reconstructable_from_digests():
     assert record["trial_count"] == research.TRIALS
 
 
-# Provenance hardening: declarations and fabricated digests are not evidence.
-# All artifacts below are real bytes under a TEMPORARY trust root, which never
-# grants production status. No live provider data is invented or contacted.
+
+
+
 
 
 _LINEAGE = {

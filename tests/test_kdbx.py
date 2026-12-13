@@ -62,14 +62,15 @@ def test_q_schema_v3_carries_canonical_identity() -> None:
         assert "canonicalInstrumentId:" in match.group(0)
     bars = re.search(r"^bars:\(\[.*?\]\)", source, re.MULTILINE | re.DOTALL)
     assert bars is not None
-    assert "date:" in bars.group(0)  # market_date retained
+    assert "date:" in bars.group(0)
     assert "canonicalInstrumentId:" in bars.group(0)
-    assert ".quant.asSymbol[x 3]" in source  # canonical id in quote ingest
-    assert ".quant.asSymbol[x 1]" in source  # canonical id in bar ingest
+    assert ".quant.asSymbol[x 3]" in source
+    assert ".quant.asSymbol[x 1]" in source
     assert (
         ".quant.jsonSymbol[d;`canonicalInstrumentId]" in source
-    )  # JSON ingest paths
-    assert "re-pinned/migrated" in source  # HDB generations are not silent
+    )
+    assert ".quant.generationDir" in source
+    assert "`generation_conflict" in source
 
 
 def test_cpp_ipc_payloads_match_schema_v2() -> None:

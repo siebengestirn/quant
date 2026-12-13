@@ -113,17 +113,17 @@ _CALENDAR_SOURCES = frozenset({"checked_in_fixture"})
 _POINT_IN_TIME_BASES = frozenset({"none", "chronological_only", "universe_and_corporate_actions"})
 _EXECUTION_LATENCY_MODELS = frozenset({"not_modelled", "bar_close_assumed", "event_level_modelled"})
 
-# Explicit state for bar kinds without a fixed sampling interval. It is not a
-# substitute for a positive integer on fixed-sampling daily/minute bars.
+
+
 NOT_APPLICABLE_INTERVAL = "not_applicable"
 
-# An explicit declared basis is the only way to choose an arbitrary positive
-# annualisation factor; named bases carry a fixed period count and bar family.
+
+
 SYNTHETIC_ANNUALIZATION_BASIS = "synthetic_declared"
 _DAILY_INTERVAL_NS = 86_400_000_000_000
 _MINUTE_INTERVAL_NS = 60_000_000_000
-# A named basis fixes bar family, bar_interval_ns and periods_per_year together.
-# NSE cash has 375 one-minute bars per trading day: 252 * 375 = 94_500.
+
+
 _NAMED_ANNUALIZATION_BASES: dict[str, tuple[str, int, float]] = {
     "daily_252": ("daily", _DAILY_INTERVAL_NS, 252.0),
     "daily_365": ("daily", _DAILY_INTERVAL_NS, 365.0),

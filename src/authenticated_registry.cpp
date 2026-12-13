@@ -28,7 +28,7 @@ bool SameProof(const quant::ResolutionProof& left,
              Json::ObjectValue(quant::ResolutionProofJson(right)));
 }
 
-}  // namespace
+}
 
 bool AuthenticatedInstrumentRegistry::VerifyRelease(
     const SignedArtifact& artifact,
@@ -152,4 +152,4 @@ bool AuthenticatedInstrumentRegistry::VerifyOrderBinding(
   }
 }
 
-}  // namespace nirnay
+}

@@ -32,8 +32,6 @@ class UpstoxReadOnlyGateway {
   quant::Config config_;
 };
 
-// Offline parsers for documented provider response contracts. These functions
-// do not establish network provenance or order permission.
 bool ParseUpstoxProfileReadOnly(const quant::Json& data,
                                 UpstoxReadOnlySnapshot* snapshot);
 bool ParseUpstoxStaticIpsReadOnly(const quant::Json& data,
@@ -43,6 +41,6 @@ bool ParseUpstoxKillSwitchReadOnly(const quant::Json& data,
 bool ParseUpstoxFundsReadOnly(const quant::Json& data,
                               UpstoxReadOnlySnapshot* snapshot);
 
-}  // namespace nirnay
+}
 
-#endif  // NIRNAY_UPSTOX_READONLY_HPP_
+#endif

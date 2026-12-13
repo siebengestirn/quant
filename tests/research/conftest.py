@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+
 """Collection-time enforcement of the synthetic market-data test policy.
 
 Under the owner directive of 2026-11-22 (D1-D3), tests that construct invented
@@ -31,8 +31,8 @@ TEST_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TEST_DIR.parents[1]
 INVENTORY_PATH = REPO_ROOT / "contracts" / "inventories" / "TEST-POLICY-INVENTORY.json"
 
-# Market-domain constructors prohibited by D1. Names are matched on the call
-# name, including attribute calls such as ``quantlab.market.MarketEvent(...)``.
+
+
 CONSTRUCTOR_NAMES = frozenset(
     {
         "MarketEvent",
@@ -49,10 +49,10 @@ CONSTRUCTOR_NAMES = frozenset(
     }
 )
 
-# Canonical projection quote keys that encode an invented bid/ask observation.
+
 MARKET_KEYS = frozenset({"bidAskQuote", "bidP", "askP", "bidQ", "askQ"})
 
-# Checked-in market-shaped fixture paths named by the withdrawal audit.
+
 FIXTURE_PATH_MARKERS = (
     "alpha-bars.synthetic.csv",
     "alpha-bars-minute.seed-20261121.csv",
@@ -61,7 +61,7 @@ FIXTURE_PATH_MARKERS = (
     "fixtures/calendars/",
 )
 
-# Names that hold an invented price/bar sequence rather than a scalar.
+
 PRICE_ARRAY_NAMES = frozenset(
     {
         "closes",

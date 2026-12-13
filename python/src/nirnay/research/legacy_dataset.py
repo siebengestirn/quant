@@ -289,8 +289,8 @@ class ValidatedDataset:
     calendar_digest: str = ""
     code_version: str = ""
     provenance: DatasetProvenance = field(default_factory=DatasetProvenance)
-    # An unsigned offline draft. It never upgrades a classification or grants
-    # production admission in this process.
+
+
     evidence: Any = None
 
     @property
@@ -528,7 +528,7 @@ def point_in_time_universe(
         effective_to = str(record.get("effective_to", ""))
         published_at = str(record.get("published_at", effective_from))
         if published_at > as_of:
-            continue  # A later publication cannot alter an earlier decision.
+            continue
         if effective_from and effective_from > as_of:
             continue
         if effective_to and effective_to < as_of:

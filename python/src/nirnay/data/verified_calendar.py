@@ -42,7 +42,7 @@ VERIFIED = "VERIFIED"
 UNVERIFIED = "UNVERIFIED"
 ABSENT = "ABSENT"
 
-# Policy constants: another package may narrow, but never widen implicitly.
+
 APPROVED_EXCHANGES: frozenset[str] = frozenset({"NSE", "BSE"})
 KNOWN_TIMEZONES: frozenset[str] = frozenset(
     {"Asia/Kolkata", "Asia/Calcutta", "Etc/UTC", "UTC"}
@@ -195,9 +195,9 @@ class VerifiedSessionCalendar:
     effective_version: str
     verification_status: str = "VERIFIED"
     verification_token: str = ""
-    # Origin locations are provenance, not calendar authority. They let an
-    # offline replay read and verify the exact original artifacts again instead
-    # of treating a serialized calendar block as proof of verification.
+
+
+
     source_manifest_path: Path | None = field(
         default=None, compare=False, repr=False
     )
@@ -450,9 +450,9 @@ def calendar_origin(
     """
     if not is_verified_calendar(value):
         return None
-    manifest_path = value.source_manifest_path  # type: ignore[union-attr]
-    artifact_root = value.source_artifact_root  # type: ignore[union-attr]
-    trust_root = value.source_trust_root  # type: ignore[union-attr]
+    manifest_path = value.source_manifest_path
+    artifact_root = value.source_artifact_root
+    trust_root = value.source_trust_root
     if not isinstance(manifest_path, Path) or not isinstance(
         artifact_root, Path
     ):

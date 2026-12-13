@@ -56,7 +56,7 @@ std::string SnapshotDigest(const Json& document) {
   return quant::Sha256Hex(Json::ObjectValue(copy).Dump());
 }
 
-}  // namespace
+}
 
 TrustedSnapshot ReadTrustedSnapshot(const quant::Json& document,
                                     std::optional<uint64_t> previous_epoch) {
@@ -122,7 +122,7 @@ TrustedSnapshot ReadTrustedSnapshot(const quant::Json& document,
     const std::string selector = issuer + "|" + key_id;
     if (!snapshot.keys.emplace(selector, std::move(trusted)).second)
       Fail("duplicate trusted key selector");
-    // Purpose is validated independently of the key's string representation.
+
     (void)Purpose(purpose);
   }
   return snapshot;
@@ -152,4 +152,4 @@ ArtifactVerificationContext TrustVerificationContext(
   return context;
 }
 
-}  // namespace nirnay
+}

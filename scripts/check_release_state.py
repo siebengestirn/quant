@@ -159,8 +159,8 @@ REQUIRED_CHECKS = (
     "Style contract (reference guides)",
     "Release assurance (offline)",
 )
-# Each gate maps an inventory field to the count field of its generated
-# report gate. Counts themselves come from the current record and report.
+
+
 GATE_COUNT_KEYS = {
     "audit_disposition_tests": ("audit_disposition_tests", "passed"),
     "historical_data_and_provenance_tests": (
@@ -1328,9 +1328,9 @@ def state_errors(root: pathlib.Path, state: dict) -> list[str]:
     errors.extend(branch_policy_errors(state))
     report_text = read_text(root, REPORT_RELATIVE)
     if report_text is None:
-        # A generated report is absent in a clean checkout. A point-in-time
-        # capture does not claim that volatile file, so generated gates are
-        # NOT_APPLICABLE there; a current-state record must still provide it.
+
+
+
         if not is_historical(state):
             errors.append(f"{REPORT_RELATIVE}: missing or unreadable")
         return errors

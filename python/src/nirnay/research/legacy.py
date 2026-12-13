@@ -57,8 +57,8 @@ configuration_digest = _provenance.configuration_digest
 is_sha256_hex = _provenance.is_sha256_hex
 weakest_classification = _provenance.weakest_classification
 CLASSIFICATION_RANK = _provenance.CLASSIFICATION_RANK
-# Offline library types are re-exported for provenance tooling and tests only;
-# they are not an in-process admission path.
+
+
 BoundDatasetEvidence = _provenance_research.BoundDatasetEvidence
 VerifiedArtifact = _provenance_research.VerifiedArtifact
 verify_capture_artifact = _provenance_research.verify_capture_artifact
@@ -92,7 +92,7 @@ classification_value = _experiments.classification_value
 SEED = _experiments.SEED
 TRIALS = _experiments.TRIALS
 
-# Research constants (ESTIMATED). They are not trading parameters.
+
 KDBX_WHITELIST = (
     ".quant.counts[]",
     ".quant.state[]",
@@ -154,15 +154,15 @@ def features(rows: list[dict[str, float]], index: int) -> dict[str, float]:
     low = min(row["low"] for row in last20)
     span = high - low
     breakout = (close[-1] - low) / span * 2 - 1 if span > 0 else 0.0
-    # Canonical feature contract (version 2):
-    #   returns: P_t/P_(t-n)-1 from sessions available at time t;
-    #   vol20:   population standard deviation (divide by n) of the last 20
-    #            daily simple returns, matching C++ StdDev and q dev/mdev;
-    #   vwap_dev: deviation from the daily volume-weighted typical-price
-    #            proxy, not intraday VWAP;
-    #   valid:   false until the 21-session warm-up is complete. Unavailable
-    #            features are reported through validity metadata, never as a
-    #            silently valid zero.
+
+
+
+
+
+
+
+
+
     warmup_complete = len(close) >= 21
     return {
         "valid": warmup_complete,
@@ -195,9 +195,9 @@ def feature_history(
                 item, resolver, symbol, str(rows[index]["date"]), observed_at
             )
         item["index"] = index
-        # The final observed session has no known subsequent exchange
-        # boundary in this dataset, so its availability is explicitly
-        # unavailable rather than silently pointing at itself.
+
+
+
         item["availability_index"] = (
             index + 1 if index + 1 < len(rows) else None
         )
@@ -512,8 +512,8 @@ def cscv_pbo(performance: list[list[float]], max_splits: int = 256) -> dict:
     width = len(performance[0])
     if any(len(row) != width for row in performance):
         return {"status": "INVALID_INPUT", "pbo": 1.0, "splits": 0}
-    # Bound the combinatorial space explicitly. A full CSCV over hundreds of
-    # periods is intractable; the declared subset is recorded in the result.
+
+
     columns = (
         list(range(width))
         if width <= 12
@@ -1138,9 +1138,9 @@ def selection_test_status(
     scales: list[float] = []
     for series, scale in zip(advantages, raw_scales, strict=True):
         magnitude = max(abs(value) for value in series)
-        # A positive constant differential has a well-defined zero-variance
-        # limit. math.ulp supplies a scale-local denominator; an all-zero
-        # series instead has the exactly neutral statistic 0 / 1.
+
+
+
         floor = math.ulp(magnitude) if magnitude > 0.0 else 1.0
         scales.append(scale if scale > 0.0 else floor)
 

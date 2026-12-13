@@ -153,7 +153,7 @@ def test_alias_collision_and_supersession() -> None:
     registry.register(_alias(valid_to="2027-12-31"))
     with pytest.raises(AliasCollisionError):
         registry.register(_alias(instrument_id="NIRNAY-CASH_EQUITY-" + "c" * 32))
-    # Non-overlapping validity is admissible (first alias ended 2027-12-31).
+
     registry.register(
         _alias(
             instrument_id="NIRNAY-CASH_EQUITY-" + "c" * 32,
@@ -161,7 +161,7 @@ def test_alias_collision_and_supersession() -> None:
             known_from_ns=5_000,
         )
     )
-    # Superseded records never collide and never resolve.
+
     registry.register(
         _alias(
             instrument_id="NIRNAY-CASH_EQUITY-" + "d" * 32,
@@ -245,7 +245,7 @@ def test_capability_default_deny_and_ranking() -> None:
 def test_capability_qualified_requires_verified_evidence() -> None:
     registry = IsolatedCapabilityRegistry()
     head = _chain_to(registry, "BACKTEST_QUALIFIED")
-    # Presence of rights_ref/digest strings alone never authorizes (Evidence verification).
+
     unverified = registry.evaluate(
         "IN", "NSE", "NSE_FO", "EQUITY_FUTURE", "upstox", "RESEARCH"
     )
@@ -263,7 +263,7 @@ def test_capability_requires_rights_evidence_and_test_gate() -> None:
     registry.register(current)
     current = _successor(current, "SPECIFIED", 2)
     registry.register(current)
-    # Gate evidence: RIGHTS_APPROVED transition without rights_ref is rejected.
+
     with pytest.raises(CapabilityConflictError):
         registry.register(_successor(current, "RIGHTS_APPROVED", 3, rights_ref=None))
     production = CapabilityRegistry()
@@ -278,15 +278,15 @@ def test_capability_requires_rights_evidence_and_test_gate() -> None:
 
 def test_capability_scope_validation_and_conflicts() -> None:
     registry = CapabilityRegistry()
-    with pytest.raises(TaxonomyError):  # jurisdiction/venue mismatch
+    with pytest.raises(TaxonomyError):
         registry.register(_capability("DISCOVERED", jurisdiction="US", test_only=False))
-    with pytest.raises(TaxonomyError):  # class not in segment
+    with pytest.raises(TaxonomyError):
         registry.register(
             _capability("DISCOVERED", instrument_class="DEBT_GOVERNMENT", test_only=False)
         )
-    with pytest.raises(TaxonomyError):  # empty provider
+    with pytest.raises(TaxonomyError):
         registry.register(_capability("DISCOVERED", provider="", test_only=False))
-    with pytest.raises(TaxonomyError):  # whitespace in provider token
+    with pytest.raises(TaxonomyError):
         registry.register(_capability("DISCOVERED", provider="a b", test_only=False))
     genesis = CapabilityRecord(
         jurisdiction="IN", venue="NSE", segment="NSE_FO",
@@ -401,7 +401,7 @@ def test_alias_correction_preserves_historical_knowledge() -> None:
     assert at is not None and at.instrument_id.endswith("c" * 32)
     assert after is not None and after.instrument_id.endswith("c" * 32)
     assert len(registry.corrections()) == 1
-    # Original record preserved verbatim in history.
+
     assert old in registry.aliases_for(old.instrument_id)
 
 
@@ -412,8 +412,8 @@ def test_alias_correction_rejections_and_symbol_reuse() -> None:
     with pytest.raises(TaxonomyError):
         registry.register_correction(
             _alias(known_from_ns=100), _alias(known_from_ns=200)
-        )  # previous not the registered record
-    # Symbol reuse after validity ends resolves the later instrument.
+        )
+
     registry.register(
         _alias(
             instrument_id="NIRNAY-CASH_EQUITY-" + "d" * 32,
@@ -435,13 +435,13 @@ def test_mutual_fund_canonicalization() -> None:
         {"isin": "XX0000000055", "plan": "direct", "option": "growth"},
     )
     assert upper == lower
-    with pytest.raises(TaxonomyError):  # conflicting identity bases
+    with pytest.raises(TaxonomyError):
         derive_instrument_id_v2(
             "MUTUAL_FUND", "FUND_IN", "MF_IN",
             {"isin": "XX0000000055", "fund_house_id": "TESTAMC", "scheme_id": "S1",
              "plan": "DIRECT", "option": "GROWTH"},
         )
-    with pytest.raises(TaxonomyError):  # unknown plan vocabulary
+    with pytest.raises(TaxonomyError):
         derive_instrument_id_v2(
             "MUTUAL_FUND", "FUND_IN", "MF_IN",
             {"isin": "XX0000000055", "plan": "BROKER", "option": "GROWTH"},
@@ -526,7 +526,7 @@ def test_schema_instances_valid_and_invalid() -> None:
     assert list(Draft202012Validator(identity_schema).iter_errors(good_doc)) == []
     bad_doc = {**good_doc, "instrument_class": "SPACESHIP"}
     assert list(Draft202012Validator(identity_schema).iter_errors(bad_doc)) != []
-    # Portable-regex guard: no possessive quantifiers / lookarounds in schemas.
+
     for name in (
         "instrument-identity-v2.schema.json",
         "instrument-venue-registry-v1.schema.json",
@@ -538,7 +538,7 @@ def test_schema_instances_valid_and_invalid() -> None:
 
 def test_venue_registry_immutable_and_mic_snapshot() -> None:
     with pytest.raises(TypeError):
-        VENUES["HACK"] = VENUES["NSE"]  # type: ignore[index]
+        VENUES["HACK"] = VENUES["NSE"]
     snapshot = json.loads((ROOT / "governance" / "mic-source-snapshot.json").read_text())
     assert snapshot["publication_date"] == "2026-11-09"
     assert snapshot["implementation_date"] == "2026-11-23"
@@ -553,7 +553,7 @@ def test_venue_registry_immutable_and_mic_snapshot() -> None:
     assert VENUES["MCX"].mic == "XIMC"
 
 
-# --- adversarial lifecycle tests ---------------------
+
 
 
 def _lifecycle_record(state: str, **overrides) -> CapabilityRecord:
@@ -597,7 +597,7 @@ def test_capability_lifecycle_progression_and_fork_denial() -> None:
         "IN", "NSE", "NSE_FO", "EQUITY_FUTURE", "upstox", "RESEARCH"
     )
     assert decision.allowed and decision.state == "RESEARCH_QUALIFIED"
-    # Valid successor, then a competing fork at the same version is rejected.
+
     successor = _lifecycle_record(
         "BACKTEST_QUALIFIED",
         record_version=7,
@@ -618,7 +618,7 @@ def test_capability_lifecycle_progression_and_fork_denial() -> None:
     )
     with pytest.raises(CapabilityConflictError):
         registry.register(fork)
-    # Downgrade transition is rejected.
+
     downgrade = _lifecycle_record(
         "DISCOVERED",
         record_version=8,
@@ -628,7 +628,7 @@ def test_capability_lifecycle_progression_and_fork_denial() -> None:
     )
     with pytest.raises(CapabilityConflictError):
         registry.register(downgrade)
-    # Historical as-of evaluation sees the earlier head.
+
     historical = registry.evaluate(
         "IN", "NSE", "NSE_FO", "EQUITY_FUTURE", "upstox", "RESEARCH", as_of_ns=250
     )
@@ -645,7 +645,7 @@ def test_capability_revocation_and_expiry_deny() -> None:
     ).allowed
     with pytest.raises(CapabilityConflictError):
         registry.register(_successor(revoked, "LIVE_QUALIFIED", 8))
-    # Expiry via verified migration import (verified migration path).
+
     from nirnay.identity.models import MigrationAttestation
 
     expiring = IsolatedCapabilityRegistry()
@@ -676,8 +676,8 @@ def test_test_only_registry_cannot_authorize_production() -> None:
     test_registry = IsolatedCapabilityRegistry()
     head = _chain_to(test_registry, "LIVE_QUALIFIED")
     test_registry.evidence_verifier.approve(head)
-    # Inside tests the isolated registry can authorize (test evidence only);
-    # the same scope can never enter or authorize through production.
+
+
     assert test_registry.evaluate(
         "IN", "NSE", "NSE_FO", "EQUITY_FUTURE", "upstox", "RESEARCH"
     ).allowed
@@ -771,11 +771,11 @@ def test_identity_rules_immutable() -> None:
     import nirnay.identity.models as instruments
 
     with pytest.raises(TypeError):
-        instruments.V2_IDENTITY_FIELDS["REIT"] = ("isin",)  # type: ignore[index]
+        instruments.V2_IDENTITY_FIELDS["REIT"] = ("isin",)
     with pytest.raises(TypeError):
-        instruments._STATE_RANK["DISCOVERED"] = 99  # type: ignore[index]
+        instruments._STATE_RANK["DISCOVERED"] = 99
     with pytest.raises(TypeError):
-        instruments._MINIMUM_STATE["RESEARCH"] = "DISCOVERED"  # type: ignore[index]
+        instruments._MINIMUM_STATE["RESEARCH"] = "DISCOVERED"
 
 
 def test_mic_snapshot_digest_recomputes() -> None:
@@ -791,7 +791,7 @@ def test_mic_snapshot_digest_recomputes() -> None:
         assert hashlib.sha256(xlsx.read_bytes()).hexdigest() == snapshot["dataset_sha256"]
 
 
-# --- adversarial capability tests ----------------------
+
 
 
 def test_genesis_must_start_discovered() -> None:
@@ -832,7 +832,7 @@ def test_future_effective_and_missing_time_deny() -> None:
         effective_from_ns=999_999_999_999_999, recorded_at_ns=1,
     )
     registry.register(record)
-    # No as_of and no clock: production evaluation cannot silently authorize.
+
     assert not registry.evaluate(
         "IN", "NSE", "NSE_FO", "EQUITY_FUTURE", "upstox", "ORDER_ENTRY"
     ).allowed
@@ -855,7 +855,7 @@ def test_arbitrary_evidence_never_authorizes() -> None:
 
 
 def test_provider_unknown_and_kind_mismatch() -> None:
-    # Unknown provider: DISCOVERED only, progression rejected at validation.
+
     unknown = _capability(
         "RESEARCH_QUALIFIED", provider="totally_fake_provider", test_only=False,
         record_version=1,
@@ -866,7 +866,7 @@ def test_provider_unknown_and_kind_mismatch() -> None:
         "DISCOVERED", provider="totally_fake_provider", test_only=False
     )
     discovered_unknown.validate()
-    # Known provider with wrong kind is rejected.
+
     with pytest.raises(TaxonomyError):
         _capability(
             "DISCOVERED", provider="upstox", provider_kind="DATA_VENDOR", test_only=False

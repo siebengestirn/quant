@@ -18,9 +18,9 @@ from typing import Any
 from nirnay.identity._rules import CLASS_RULES, CONTRACT_DIGEST, REFERENCE_RULES
 
 CONTRACT_VERSION = "v1"
-# v1 cash IDs identify the exchange-listed tradable instrument. A future
-# multi-venue schema must version a stable underlying/reference identity and
-# separate listing/contract IDs rather than reinterpret this immutable meaning.
+
+
+
 CANONICAL_IDENTITY_MODEL = "exchange_listed_tradable_instrument_v1"
 REGISTRY_VERSION = "instrument-registry-v2"
 RESOLVER_VERSION = "instrument-resolver-v1"

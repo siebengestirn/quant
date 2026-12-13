@@ -25,8 +25,6 @@
 namespace quant {
 namespace {
 
-// Legacy V2 route retained for non-history endpoints pending provider
-// unification. History uses the documented V3 route below.
 constexpr const char* kUpstoxBase = "https://api.upstox.com/v2";
 constexpr const char* kUpstoxHistoryBase = "https://api.upstox.com/v3";
 constexpr const char* kAssetsBase =
@@ -128,9 +126,6 @@ bool IsHistorySupported(const Instrument& instrument) {
          instrument.symbol.find('&') == std::string::npos;
 }
 
-// Suspended records are classified from the raw suspended array, before the
-// equity-only filter discards anything. Both provider keys and symbols are
-// collected because the BOD feed uses both across files.
 void CollectSuspendedKeys(const Json& root, std::set<std::string>* keys) {
   if (root.type() != Json::Type::kArray)
     return;
@@ -171,8 +166,7 @@ std::vector<Instrument> ParseInstruments(const Json& root) {
                               : "";
     instrument.isin =
         item.Find("isin") != nullptr ? item.Find("isin")->as_string() : "";
-    // W1 identity is derived here, once, from the verified master components.
-    // Provider symbols and keys remain versioned aliases downstream.
+
     instrument.canonical_instrument_id =
         CanonicalInstrumentId(instrument.exchange,
                               item.Find("segment")->as_string(),
@@ -183,11 +177,7 @@ std::vector<Instrument> ParseInstruments(const Json& root) {
     instrument.security_type = item.Find("security_type") != nullptr
                                    ? item.Find("security_type")->as_string()
                                    : "";
-    // Taxonomy-aligned assignment (R9-014): every NSE_EQ/EQ record is a
-    // cash equity. The provider security_type is preserved separately and
-    // still gates eligibility (only NORMAL is eligible), so SME and other
-    // non-NORMAL cash records keep their explicit ineligibility reason
-    // without inventing a coarse pseudo-class.
+
     if (item.Find("segment")->as_string().find("INDEX") != std::string::npos) {
       instrument.instrument_class = InstrumentClass::kIndex;
     } else {
@@ -241,12 +231,10 @@ bool DownloadGzipJson(const HttpClient& http,
       error);
 }
 
-}  // namespace
+}
 
 namespace {
 
-// Universe audit identity uses the same SHA-256 algorithm as the dataset
-// contract, so a content digest has one meaning across the whole system.
 std::string UniverseAuditDigest(const std::string& content) {
   return Sha256Hex(content);
 }
@@ -297,7 +285,7 @@ bool BuildUniverseTransactions(Journal* journal,
     Json payload;
     std::string parse_error;
     if (!Json::Parse(event.payload, &payload, &parse_error))
-      continue;  // Unrelated heartbeat payloads are not universe records.
+      continue;
     const Json* action = payload.Find("action");
     if (action == nullptr || action->type() != Json::Type::kString ||
         (action->as_string() != "UNIVERSE_PUBLISH" &&
@@ -360,7 +348,7 @@ bool SyncDirectory(const std::string& path, std::string* error) {
   return true;
 }
 
-}  // namespace
+}
 
 bool ValidTransactionId(std::string_view id) {
   if (id.empty() || id.size() > 64)
@@ -564,7 +552,7 @@ bool PublishUniverse(const std::string& path,
       if (UniverseAuditDigest(current) != digest ||
           current.size() != content.size())
         return fail("committed transaction target was modified externally");
-      return true;  // Idempotent retry: no rewrite and no new audit record.
+      return true;
     }
     return fail("pending transaction requires recovery, not a new publish");
   }
@@ -726,10 +714,6 @@ bool RecoverUniversePublication(const std::string& path,
   return true;
 }
 
-// ---------------------------------------------------------------------------
-// Normalisation helpers.
-
-// ---------------------------------------------------------------------------
 bool ParseFixedDecimal(const std::string& text,
                        size_t at,
                        size_t count,
@@ -747,11 +731,7 @@ bool ParseFixedDecimal(const std::string& text,
   return true;
 }
 
-// ---------------------------------------------------------------------------
 int64_t ParseIsoTimestampMs(const std::string& text) {
-  // Grammar: YYYY-MM-DDTHH:MM:SS[.1-3 digits](Z|z|+HH:MM|-HH:MM). Every
-  // component is validated before a calendar table is indexed or timegm is
-  // called. Each failure path returns the explicit sentinel -1.
   constexpr size_t kShape = 19;
   if (text.size() < kShape + 1 || text[4] != '-' || text[7] != '-' ||
       text[10] != 'T' || text[13] != ':' || text[16] != ':')
@@ -771,8 +751,6 @@ int64_t ParseIsoTimestampMs(const std::string& text) {
       !ParseFixedDecimal(text, 17, 2, &second))
     return -1;
 
-  // The month range check precedes the days-in-month lookup. A leap second
-  // is rejected rather than normalised into the following minute.
   if (year < 1970 || month < 1 || month > 12)
     return -1;
   static constexpr int kDaysInMonth[] = {
@@ -875,16 +853,12 @@ Quote NormalizeUpstoxQuote(const Json& item,
   quote.symbol = symbol;
   quote.provider_key = provider_key;
   quote.permanent_id = ProvisionalPermanentId(symbol, provider_key);
-  // Legacy normalization never assigns canonical identity. Only a verified
-  // ResolutionProof may populate it; master-record aliases are not evidence.
+
   (void)matched;
   quote.canonical_instrument_id.clear();
   ProvisionalVenueIdentity(provider_key, &quote.venue, &quote.listing_id);
   quote.source = Provider::kUpstox;
-  // R9-017: provenance stays UNBOUND here. A parsed Json item is not the raw
-  // payload bytes, so no capture digest can honestly be claimed at this
-  // layer. Trusted ingestion that holds the exact response bytes binds
-  // provenance (see FetchQuotes); until then SourceAdmissible fails closed.
+
   quote.receive_timestamp_ms =
       std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::steady_clock::now().time_since_epoch())
@@ -901,15 +875,14 @@ Quote NormalizeUpstoxQuote(const Json& item,
   } else {
     quote.volume_validity = VolumeValidity::kValid;
   }
-  // Upstox provides distinct feed-update and last-trade times. Keep both.
+
   const Json* update = item.Find("timestamp");
   const Json* trade = item.Find("last_trade_time");
   const int64_t wall_now =
       std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::system_clock::now().time_since_epoch())
           .count();
-  // Independent chronology field. The monotonic receive timestamp above is
-  // for elapsed-time measurement and is never treated as a UTC event time.
+
   quote.receive_wall_clock_ms = wall_now;
   quote.provider_timestamp_ms = ParseProviderMillis(update);
   quote.last_trade_timestamp_ms = ParseProviderMillis(trade);
@@ -956,7 +929,6 @@ Quote NormalizeUpstoxQuote(const Json& item,
     }
   }
   if (quote.quality == "invalid_timestamp") {
-    // Invalid time remains explicit; no depth assessment can repair it.
   } else if (quote.bid <= 0.0 || quote.ask < quote.bid) {
     quote.quality = "missing_depth";
   } else {
@@ -1002,7 +974,6 @@ bool TradeFreshnessUnknown(const Quote& quote) {
 bool IsStaleProviderUpdate(const Quote& quote,
                            int64_t now_ms,
                            int max_age_seconds) {
-  // Missing provider time is UNKNOWN, never silently inferred from last trade.
   if (ProviderFreshnessUnknown(quote))
     return false;
   return now_ms - quote.provider_timestamp_ms >
@@ -1061,9 +1032,6 @@ std::vector<Instrument> ApplyEligibility(
   return instruments;
 }
 
-// ---------------------------------------------------------------------------
-// MarketDataService.
-// ---------------------------------------------------------------------------
 MarketDataService::MarketDataService(Config config, Journal* journal)
     : config_(std::move(config)), journal_(journal) {
 }
@@ -1221,15 +1189,9 @@ bool StrictNumber(const Json& value, double* out) {
   return true;
 }
 
-// Above 2^53 a double cannot represent every integer. A floating-point token
-// is accepted as a count only inside the exactly representable range.
 constexpr double kMaxExactDoubleInteger = 9007199254740992.0;
 constexpr int64_t kMaxExactVolume = 9007199254740992LL;
 
-// Volume is a non-negative count, not a price. Validate the exact integer
-// token before any floating-point conversion. A floating-point token is
-// accepted only strictly inside the exactly representable range, so a value
-// that would be rounded at 2^53 is rejected rather than silently changed.
 bool StrictVolume(const Json& value, double* out) {
   if (out == nullptr)
     return false;
@@ -1259,9 +1221,6 @@ bool StrictVolume(const Json& value, double* out) {
   return false;
 }
 
-// Open interest is a signed count, not a price. Preserve the exact integer
-// token instead of routing it through a double: a JSON UInteger of
-// 9007199254740993 would otherwise be rounded to 9007199254740992.
 bool StrictOpenInterest(const Json& value, int64_t* out) {
   if (out == nullptr)
     return false;
@@ -1291,14 +1250,12 @@ bool StrictOpenInterest(const Json& value, int64_t* out) {
   return false;
 }
 
-}  // namespace
+}
 
 const char* const kUnverifiedCalendarId = "UNVERIFIED_OBSERVED";
 
 std::string ProvisionalPermanentId(const std::string& symbol,
                                    const std::string& provider_key) {
-  // Compatibility alias only. Provider symbols/keys are versioned aliases and
-  // are never primary identity; canonical IDs require ResolveQuoteInstrument.
   if (symbol.empty() && provider_key.empty())
     return "";
   const std::string& anchor = provider_key.empty() ? symbol : provider_key;
@@ -1347,10 +1304,6 @@ bool ResolveQuoteInstrument(const RegistryRevision& revision,
 
 namespace {
 
-// MarketDataService predates the v2 registry and has no bitemporal inputs in
-// its public construction API. Inject one immutable, native resolution context
-// rather than deriving a session or knowledge time from clocks or feed data.
-// The document shape is {revision, market_date, known_at_utc_ns}.
 constexpr const char* kQuoteResolutionContextEnv =
     "NIRNAY_QUOTE_RESOLUTION_CONTEXT";
 
@@ -1404,7 +1357,7 @@ bool LoadQuoteResolutionContext(QuoteResolutionContext* out,
   return true;
 }
 
-}  // namespace
+}
 
 std::string HistoryRequestUrl(const std::string& key,
                               const std::string& to_date,
@@ -1510,7 +1463,7 @@ const Json* RawString(const Json& item, const char* field) {
   return value;
 }
 
-}  // namespace
+}
 
 bool UniverseCensus::ledger_reconciles() const {
   if (dispositions.size() != records_received ||
@@ -1658,8 +1611,7 @@ UniverseCensus BuildRawUniverseCensus(
       continue;
     }
     ++census.records_parsed;
-    // Non-equity segments and instrument types are in scope for the census
-    // but out of scope for cash-equity history acquisition.
+
     if (segment->as_string() != "NSE_EQ" ||
         instrument_type->as_string() != "EQ") {
       ++census.records_out_of_scope;
@@ -1969,8 +1921,6 @@ HistoryParseResult BuildHistoryCsv(const Json& candles,
   return result;
 }
 
-// Reconcile one instrument independently. The observed vector deliberately
-// retains duplicates so overlapping provider batches cannot hide them in a set.
 bool ReconcileHistorySessions(const ExchangeCalendar& calendar,
                               const std::string& symbol,
                               const std::string& requested_from,
@@ -2035,9 +1985,6 @@ bool PublishHistoryFile(const std::string& path,
   if (dir_fd < 0)
     return fail("cannot open history publication directory");
 
-  // A stable sidecar lock serializes both same-process and cross-process
-  // publishers. It is never renamed or unlinked, so lock ownership cannot be
-  // split across different lock inodes.
   const std::string lock_name = "." + final_name + ".publish.lock";
   const int lock_fd =
       openat(dir_fd,
@@ -2121,8 +2068,7 @@ bool PublishHistoryFile(const std::string& path,
     return fail("history staged close failed");
   }
   staged_fd = -1;
-  // Make the staging directory entry durable before it becomes the published
-  // payload, then make the atomic rename itself durable.
+
   if (fsync(dir_fd) != 0) {
     cleanup();
     return fail("history staging directory synchronization failed");
@@ -2131,7 +2077,7 @@ bool PublishHistoryFile(const std::string& path,
     cleanup();
     return fail("history publication rename failed");
   }
-  staging_name.clear();  // The staged inode is now the final published file.
+  staging_name.clear();
   if (fsync(dir_fd) != 0) {
     cleanup();
     return fail("history publication directory synchronization failed");
@@ -2147,8 +2093,7 @@ HistorySyncResult MarketDataService::SyncHistory(
     std::string* error,
     const UniverseCensus* raw_census) const {
   HistorySyncResult sync;
-  // Prefer the census of the raw provider array. The filtered instrument
-  // vector alone cannot account for records dropped before eligibility.
+
   sync.census =
       raw_census == nullptr ? BuildUniverseCensus(instruments) : *raw_census;
   const std::vector<Instrument> targets = HistoryTargets(instruments);
@@ -2320,11 +2265,9 @@ HistorySyncResult MarketDataService::SyncHistory(
     if (!parsed.errors.empty()) {
       for (const std::string& issue : parsed.errors)
         failures.push_back(issue);
-      return false;  // Never publish a partial or coerced series.
+      return false;
     }
-    // Provider rows are observations of sessions, not exchange authority.
-    // Reconcile every instrument independently against the complete artifact
-    // expectation; a mismatch is publishable only as unverified/PARTIAL data.
+
     std::vector<std::string> sessions;
     sessions.reserve(candle_rows.size());
     for (const Json& row : candle_rows)
@@ -2398,7 +2341,7 @@ HistorySyncResult MarketDataService::SyncHistory(
         generation_dir + "/" + contract.storage_keys.at(symbol) + ".csv";
     std::ifstream input(path, std::ios::binary);
     if (!input.is_open())
-      continue;  // Missing required instruments leave the dataset PARTIAL.
+      continue;
     const std::string bytes((std::istreambuf_iterator<char>(input)),
                             std::istreambuf_iterator<char>());
     std::vector<Candle> candles;
@@ -2512,8 +2455,6 @@ bool MarketDataService::FetchQuotes(const std::vector<Instrument>& instruments,
     if (data == nullptr || data->type() != Json::Type::kObject)
       continue;
     for (const auto& [key, item] : data->object()) {
-      // The response object key and trading symbol are display aliases only.
-      // Resolve exclusively through the provider's immutable instrument token.
       std::string symbol = key;
       const size_t colon = symbol.find(':');
       if (colon != std::string::npos)
@@ -2534,13 +2475,9 @@ bool MarketDataService::FetchQuotes(const std::vector<Instrument>& instruments,
                                  &resolution_error)) {
         resolved = &proof;
       }
-      // A failed, ambiguous or stale resolution deliberately stays unknown.
-      // There is no Instrument*, symbol, provider-key or ISIN fallback.
+
       Quote quote = NormalizeUpstoxQuote(item, symbol, provider_key, resolved);
-      // R9-017: bind this observation to the exact raw response bytes and
-      // the configured entitlement reference. With no entitlement configured
-      // the quote stays unbound and inadmissible downstream (fail closed);
-      // the digest alone never asserts entitlement validity.
+
       quote.provenance_capture_sha256 = Sha256Hex(response.body);
       quote.provenance_entitlement_ref = config_.market_data_entitlement_ref;
       quote.provenance_observed_at_ms = quote.receive_wall_clock_ms;
@@ -2632,4 +2569,4 @@ bool MarketDataService::GlobalIndices(std::vector<Quote>* quotes,
   return true;
 }
 
-}  // namespace quant
+}

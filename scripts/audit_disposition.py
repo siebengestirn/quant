@@ -40,7 +40,7 @@ DEFAULT_REVIEW = ROOT / "data" / "assurance" / "audit-disposition-review.json"
 SCHEMA_VERSION = 1
 REVIEW_SCHEMA_VERSION = 1
 BINDING_CATEGORIES = frozenset({"tautology", "audit_ignore"})
-# Shared failure modes for callers validating evidence held in memory.
+
 EVIDENCE_ERRORS = (KeyError, OSError, TypeError, ValueError, UnicodeDecodeError)
 BUNDLE_EVIDENCE_RELATIVE = (
     "evidence/assurance/english-audit.json",
@@ -56,9 +56,9 @@ DISPOSITIONS = (
     "DOCUMENTATION_DEFECT",
 )
 OPEN_OWNER = "maintainer/documentation"
-# Named owner class and explicit resolution state for each disposition
-# category. Only the three resolved classes are closed; open wording needs a
-# documentation maintainer decision and is never presented as accepted.
+
+
+
 DISPOSITION_OWNERS = {
     "ACCEPTED_DOMAIN_TERMINOLOGY": {
         "owner_class": "domain-terminology",
@@ -661,7 +661,7 @@ def verify_payloads(
     validate_report(raw, findings, report)
     if review is not None:
         validate_review_report(review, report, raw)
-    if not isinstance(report, dict):  # pragma: no cover - validated above
+    if not isinstance(report, dict):
         raise ValueError("disposition report must be a JSON object")
     categories = (
         review.get("categories", {}) if isinstance(review, dict) else {}

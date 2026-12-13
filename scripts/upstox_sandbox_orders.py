@@ -332,18 +332,18 @@ def _limit_json_depth(text: bytes | str, maximum: int = 64) -> None:
         if in_string:
             if escaped:
                 escaped = False
-            elif code == 92:  # backslash
+            elif code == 92:
                 escaped = True
-            elif code == 34:  # quote
+            elif code == 34:
                 in_string = False
             continue
         if code == 34:
             in_string = True
-        elif code in (91, 123):  # [ or {
+        elif code in (91, 123):
             depth += 1
             if depth > maximum:
                 raise ValueError("JSON nesting exceeds the configured limit")
-        elif code in (93, 125):  # ] or }
+        elif code in (93, 125):
             depth -= 1
 
 
@@ -817,14 +817,14 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         confirmed = bool(getattr(args, "confirm_sandbox_order", False))
-        # Dry-run order operations do not read Keychain or create an HTTP client.
+
         token = load_sandbox_token() if args.operation == "validate" or confirmed else None
         client_kwargs: dict[str, object] = {}
         if token is not None or confirmed:
             client_kwargs["token"] = token
         else:
             client_kwargs["token"] = None
-            # Avoid constructing a real HTTP client for a dry-run.
+
             class NoHttpClient:
                 follow_redirects = False
 

@@ -196,7 +196,7 @@ def command_text(argv: list[str]) -> str:
     """Render a command as a shell-quoted, reproducible string."""
     text = shlex.join(argv)
     if PYTEST_RESET in argv:
-        # pytest receives an empty option value; show its shell spelling.
+
         text = text.replace(PYTEST_RESET, "addopts=''")
     return text
 
@@ -1276,8 +1276,8 @@ def run_gates(
         run_native_q_checker_tests(allowed),
         run_ci_security_tests(allowed),
         run_audit_disposition_tests(allowed),
-        # Dispositions are rebuilt from the source audit bytes before the
-        # offline verification step, so stale files cannot be recorded.
+
+
         run_audit_disposition_evidence(),
         run_runner_attestation_tests(allowed),
         run_style(),

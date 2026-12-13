@@ -51,7 +51,7 @@ CANONICAL_FIELDS = {
     "gap",
 }
 
-# SYNTHETIC GOLDEN PAYLOADS — schema-shaped examples only, never live data.
+
 GOLDEN_CN: dict[str, object] = {
     "type": "cn",
     "code": 200,
@@ -951,8 +951,8 @@ def test_import_performs_no_network_io():
     )
     assert probe_spec is not None and probe_spec.loader is not None
     probe = importlib.util.module_from_spec(probe_spec)
-    # Python 3.13 dataclass processing resolves annotations through
-    # sys.modules; register before exec_module and remove afterwards.
+
+
     sys.modules[probe_name] = probe
     try:
         with patch.object(
@@ -1156,8 +1156,8 @@ def test_backfill_identity_uses_each_records_historical_cutoff(
         _canonical(SYMBOL), gap.started_wall_clock_ns, gap.ended_wall_clock_ns
     )
 
-    # The alias resolves at the recovery clock, but every record was received
-    # before that knowledge cutoff and must use its own historical resolution.
+
+
     clock.advance(2)
     cutoff_ns = clock.wall_clock_ns()
     assert all(record.receive_timestamp < cutoff_ns for record in records)

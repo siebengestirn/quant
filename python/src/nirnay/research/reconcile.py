@@ -107,9 +107,9 @@ def reconcile_pair(
             None,
             "observations are too far apart in local receive time",
         )
-    # Upstox currentTs is an envelope receive timestamp, whereas FYERS
-    # exch_feed_time is an exchange feed time. Compare last-trade timestamps
-    # only when both adapters expose that same semantic field.
+
+
+
     if a.last_trade_time_ns is None or b.last_trade_time_ns is None:
         return ReconciliationResult(
             a.instrument_id,
@@ -144,8 +144,8 @@ def reconcile_pair(
             None,
             "at least one provider reports a crossed book",
         )
-    # Compare like with like. If both feeds have a two-sided book, use midpoint;
-    # otherwise compare the last-traded price only when both expose it.
+
+
     if (
         a.best_bid is not None
         and a.best_ask is not None

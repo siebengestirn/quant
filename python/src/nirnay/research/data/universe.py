@@ -64,7 +64,7 @@ class UniverseSpec:
         """Return sorted instrument ids known and active at the given time."""
         if type(as_of_ns) is not int or as_of_ns <= 0:
             raise ValueError("as_of_ns must be a positive integer")
-        # A text value is a sequence of characters, never a row sequence.
+
         if not isinstance(memberships, Sequence) or isinstance(memberships, str):
             raise ValueError("memberships must be a sequence of rows")
         visible = [

@@ -51,14 +51,14 @@ from typing import Protocol
 
 PROVIDER = "fyers"
 
-# The only endpoint this adapter may open. The General Socket is recorded as
-# forbidden, so the separation is enforced in code.
+
+
 DATA_SOCKET_ENDPOINT = "wss://datastream.fyers.in/socket/v3/dataSock"
 GENERAL_SOCKET_ENDPOINT = "wss://api.fyers.in/socket/v3/generalSock"
 FORBIDDEN_ENDPOINTS = (GENERAL_SOCKET_ENDPOINT,)
 GENERAL_WEBSOCKET_ENABLED = False
 
-# Official Data Socket message types, from the documented provider schema.
+
 TYPE_CONNECTION = "cn"
 TYPE_SUBSCRIPTION = "sub"
 TYPE_UNSUBSCRIPTION = "unsub"
@@ -94,9 +94,9 @@ ERROR = "ERROR"
 COMPLETE = "COMPLETE"
 INCOMPLETE = "INCOMPLETE"
 
-# Gap classifications. Only an authoritative historical backfill may
-# establish HISTORY_RECOVERED; a current snapshot establishes, at most,
-# STATE_RECONCILED.
+
+
+
 STATE_RECONCILED = "STATE_RECONCILED"
 HISTORY_RECOVERED = "HISTORY_RECOVERED"
 HISTORY_INCOMPLETE = "HISTORY_INCOMPLETE"
@@ -114,7 +114,7 @@ STATUS_HISTORY_INCOMPLETE = HISTORY_INCOMPLETE
 TYPE_SF = TYPE_SYMBOL_UPDATE
 TYPE_IF = TYPE_INDEX_UPDATE
 TYPE_DP = TYPE_DEPTH_UPDATE
-# Legacy names retained so older callers keep reading the same values.
+
 RECOVERABLE = STATE_RECONCILED
 PARTIAL = HISTORY_INCOMPLETE
 
@@ -122,13 +122,13 @@ DEFAULT_MAX_RETRIES = 3
 DEFAULT_MAX_SUBSCRIPTIONS = 64
 DEFAULT_DEDUPE_WINDOW = 4096
 DEFAULT_STALE_AFTER_NS = 30_000_000_000
-# Maximum spacing tolerated between consecutive backfill events for one
-# instrument; a larger spacing is an unexplained internal gap.
+
+
 DEFAULT_MAX_BACKFILL_GAP_NS = 10_000_000_000
 HEARTBEAT_FRAME = '{"action":"heartbeat"}'
 
-# Only these sources may assert complete historical coverage. A current
-# snapshot or an unspecified source can never establish HISTORY_RECOVERED.
+
+
 AUTHORIZED_HISTORY_SOURCES = frozenset(
     {
         "BACKFILL",
@@ -141,7 +141,7 @@ AUTHORIZED_HISTORY_SOURCES = frozenset(
     }
 )
 
-# Bounds are finite and enforced before any value is emitted.
+
 MAX_TOTAL_QUANTITY = 10**18
 MAX_ORDER_COUNT = 10**9
 MAX_PRICE = 10**9
@@ -307,8 +307,8 @@ class BackfillValidation:
     missing: tuple[str, ...]
     reasons: tuple[str, ...]
     complete: bool
-    # Preserve the historically resolved attribution for emission without a
-    # second resolver query that could disagree with the validation decision.
+
+
     _validated: tuple[_ValidatedBackfill, ...] = field(
         default=(), repr=False, compare=False
     )
@@ -799,7 +799,7 @@ def _backfill_candidates(backfill: object) -> tuple[object, ...]:
     return () if backfill is None else (backfill,)
 
 
-class FyersDataSocket:  # pylint: disable=too-many-public-methods
+class FyersDataSocket:
     """Read-only Data Socket lifecycle and canonical event adapter.
 
     ``connection_id`` is an adapter-local correlation identifier; it is not a
@@ -825,7 +825,7 @@ class FyersDataSocket:  # pylint: disable=too-many-public-methods
         self._seen: OrderedDict[str, None] = OrderedDict()
         self._gaps: list[GapRecord] = []
         self._open_gap: GapRecord | None = None
-        # Each timestamp has one meaning; none is inferred from another.
+
         self._last_successful_send_ns: int | None = None
         self._last_inbound_frame_ns: int | None = None
         self._last_server_heartbeat_or_pong_ns: int | None = None
@@ -1754,8 +1754,8 @@ class FyersDataSocket:  # pylint: disable=too-many-public-methods
             default=str,
         ).encode("utf-8")
         mono_ns = self._clock.monotonic_ns()
-        # Identity was resolved at this record's event date and receive
-        # knowledge time during validation; never substitute a current alias.
+
+
         canonical = record.canonical_instrument_id
         event = CanonicalEvent(
             provider=PROVIDER,
@@ -1823,10 +1823,10 @@ class FyersDataSocket:  # pylint: disable=too-many-public-methods
         for symbol, sub in self._subscriptions.items():
             if symbol not in validation.covered:
                 events.append(self._gap_marker(symbol, sub, closed))
-            # Invalid or incomplete history is still emitted as evidence; it
-            # is never collapsed to a single point or silently discarded.
-            # Identity failures were rejected with explicit reasons before
-            # classification, so every retained item is emitted exactly once.
+
+
+
+
             items = (
                 item for item in validation._validated if item.symbol == symbol
             )
@@ -1893,7 +1893,7 @@ class FyersDataSocket:  # pylint: disable=too-many-public-methods
             },
         }
 
-    # Readable aliases; they share the canonical implementations above.
+
     reconcile_snapshot = recover_current_state
     reconcile_gap = recover_current_state
     recover_history = recover_event_history

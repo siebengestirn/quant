@@ -67,8 +67,8 @@ NO_STATUS_HISTORY_FOR_ALIAS = "NO_STATUS_HISTORY"
 DEFAULT_EXCHANGE = "NSE"
 DEFAULT_SEGMENT = "NSE_EQ"
 
-# A resolver accepts (identifier, *, market_date, observed_at) and returns a
-# canonical ID, a W1 InstrumentState, a mapping, or None when unresolved.
+
+
 Resolver = Callable[..., object]
 CalendarArtifact = CalendarDocument | bytes | str | Mapping[str, object] | Path
 

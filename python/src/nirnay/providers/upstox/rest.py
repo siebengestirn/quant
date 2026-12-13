@@ -87,14 +87,14 @@ is_verified_calendar = _verified_calendar.is_verified_calendar
 calendar_disposition = _verified_calendar.calendar_disposition
 VERIFIED_STATUS = _verified_calendar.VERIFIED
 ABSENT_STATUS = _verified_calendar.ABSENT
-# Compatibility alias for callers that compare verifier stamps. Replay never
-# uses this value to construct authority; it re-runs the artifact verifier.
+
+
 VERIFIER_TOKEN = _verified_calendar._stamp_verifier()
 
-# Official V3 hosts: the V3 candle example in the Upstox developer
-# documentation uses https://api.upstox.com/v3; the official Python SDK maps
-# Configuration(sandbox=True) to https://api-sandbox.upstox.com. Both lists
-# are explicit: no wildcard, subdomain, IP or look-alike host is permitted.
+
+
+
+
 PRODUCTION_HOSTS = frozenset({"api.upstox.com"})
 SANDBOX_HOSTS = frozenset({"api-sandbox.upstox.com"})
 ALLOWED_HOSTS = PRODUCTION_HOSTS | SANDBOX_HOSTS
@@ -105,8 +105,8 @@ SANDBOX_BASE_URL = "https://api-sandbox.upstox.com/v3"
 DEFAULT_BASE_URL = PRODUCTION_BASE_URL
 
 HISTORICAL_PATH = "/historical-candle"
-# The official route separates the candle UNIT from the INTERVAL within it:
-# /historical-candle/{instrument_key}/days/1/{to_date}/{from_date}.
+
+
 UNIT = "days"
 INTERVAL = "1"
 DEFAULT_UNIT = UNIT
@@ -115,7 +115,7 @@ DEFAULT_MAX_DAYS = 365
 DEFAULT_TIMEZONE = "Asia/Kolkata"
 DEFAULT_MAX_REQUESTS = 1000
 DEFAULT_ENVIRONMENT = "production"
-# Bounds are conservative and caller-inspectable.
+
 DEFAULT_TIMEOUT_SECONDS = 10.0
 MAX_TIMEOUT_SECONDS = 30.0
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -151,8 +151,8 @@ DIGEST_ALGORITHM = "sha256"
 LEGACY_MANIFEST_VERSION = 1
 MANIFEST_VERSION = 2
 
-# Help text for callers documenting the official route and the separate
-# unit/interval concepts. No command line interface is implemented here.
+
+
 CLI_HELP = (
     "usage: --unit days --interval 1 --to-date YYYY-MM-DD "
     "--from-date YYYY-MM-DD --key INSTRUMENT_KEY\n"
@@ -169,7 +169,7 @@ VALID_INTERVALS = frozenset({"1"})
 RATE_LIMIT_CODES = frozenset(
     {"UDAPI100026", "UDAPI100027", "TOO_MANY_REQUESTS", "RATE_LIMIT_EXCEEDED"}
 )
-# Client failures are sanitised by type; exception text is never retained.
+
 _CLIENT_ERRORS = (
     OSError,
     ValueError,
@@ -656,7 +656,7 @@ def enforce_transport_policy(http_client: object) -> str:
     raise TransportPolicyError(TRANSPORT_POLICY_REASON)
 
 
-# Explicit alias for callers that describe the step as a check.
+
 check_transport_policy = enforce_transport_policy
 
 
@@ -922,8 +922,8 @@ def _request(
         except TransportError:
             raise
         except _CLIENT_ERRORS as exc:
-            # Suppress the original exception: its message may contain the
-            # token or the Authorization header supplied by the caller.
+
+
             raise TransportError(_transport_reason(exc)) from None
         if not 300 <= response.status < 400:
             return response
@@ -1181,8 +1181,8 @@ def _parse_row(
         high,
         low,
         close,
-        volume,  # type: ignore[arg-type]
-        oi,  # type: ignore[arg-type]
+        volume,
+        oi,
         validity,
     )
     return candle, session
@@ -1201,11 +1201,11 @@ def _resolve_expected(
     completeness claim. Weekdays are never inferred.
     """
     if is_verified_calendar(source):
-        low, high = source.market_date_range  # type: ignore[union-attr]
+        low, high = source.market_date_range
         if not low <= start <= end <= high:
             return (), False, ["verified calendar does not cover range"]
         try:
-            sessions = source.sessions_between(  # type: ignore[union-attr]
+            sessions = source.sessions_between(
                 start, end
             )
         except (ValueError, TypeError):
@@ -1388,8 +1388,8 @@ def _assemble_outcome(
     if rejections:
         status = OutcomeStatus.REJECTED.value
     elif not calendar_verified:
-        # A plain list or callable is not a calendar. No weekday or single
-        # date assertion may ever be promoted to COMPLETE or PARTIAL.
+
+
         status = OutcomeStatus.PARSED_NOT_RECONCILED.value
     elif missing:
         status = OutcomeStatus.PARTIAL.value
@@ -1467,24 +1467,24 @@ def _calendar_block(source: CalendarSource, expected: tuple[str, ...]) -> dict:
     if is_verified_calendar(source):
         origin = _verified_calendar.calendar_origin(source)
         return {
-            "calendar_id": source.calendar_id,  # type: ignore[union-attr]
-            "exchange": source.exchange,  # type: ignore[union-attr]
-            "segment": source.segment,  # type: ignore[union-attr]
+            "calendar_id": source.calendar_id,
+            "exchange": source.exchange,
+            "segment": source.segment,
             "source_artifact_digest": (
-                source.source_artifact_digest  # type: ignore[union-attr]
+                source.source_artifact_digest
             ),
             "capture_manifest_digest": (
-                source.capture_manifest_digest  # type: ignore[union-attr]
+                source.capture_manifest_digest
             ),
-            "schema_version": source.schema_version,  # type: ignore[union-attr]
+            "schema_version": source.schema_version,
             "effective_version": (
-                source.effective_version  # type: ignore[union-attr]
+                source.effective_version
             ),
             "market_date_range": list(
-                source.market_date_range  # type: ignore[union-attr]
+                source.market_date_range
             ),
-            "timezone": source.timezone,  # type: ignore[union-attr]
-            "sessions": list(source.sessions),  # type: ignore[union-attr]
+            "timezone": source.timezone,
+            "sessions": list(source.sessions),
             "expected_sessions": list(expected),
             "source_manifest_path": str(origin[0]) if origin else None,
             "source_artifact_root": str(origin[1]) if origin else None,
@@ -1771,8 +1771,8 @@ def _replay_calendar(
         elif is_verified_calendar(
             expected_sessions
         ) and _calendar_matches_block(expected_sessions, block):
-            # A v1 manifest has no per-request binding and no artifact origin.
-            # Even an exact independent calendar cannot repair that evidence.
+
+
             calendar = expected_sessions
         elif is_verified_calendar(expected_sessions):
             raise ReplayError("calendar mismatch")
@@ -1784,9 +1784,9 @@ def _replay_calendar(
             ):
                 raise ReplayError("stored calendar does not match replay range")
             if expected_sessions is None:
-                # Origin paths in a mutable manifest are evidence, not an
-                # independent trust anchor. Keep self-contained replay readable
-                # without letting a substituted source mint completeness.
+
+
+
                 return calendar, (evidence[0], False, evidence[2])
             if not is_verified_calendar(expected_sessions):
                 raise ReplayError("calendar mismatch")
@@ -1795,8 +1795,8 @@ def _replay_calendar(
             if version != MANIFEST_VERSION:
                 return calendar, (evidence[0], False, evidence[2])
             return calendar, evidence
-        # Legacy raw responses remain readable, but absent artifact provenance
-        # cannot support a completeness claim without the v2 request binding.
+
+
         legacy_source = (
             expected_sessions
             if expected_sessions is not None

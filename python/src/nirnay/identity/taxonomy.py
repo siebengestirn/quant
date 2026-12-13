@@ -149,8 +149,8 @@ IDENTITY_FIELDS: dict[InstrumentClass, tuple[str, ...]] = {
     ),
 }
 
-# An ETF series discriminator reaches different providers under either name.
-# Both names belong to the ETF schema; validation accepts either one.
+
+
 IDENTITY_ALTERNATIVES: dict[InstrumentClass, tuple[tuple[str, ...], ...]] = {
     InstrumentClass.ETF: (("ets", "series"),),
 }

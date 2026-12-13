@@ -19,8 +19,6 @@ bool SafeServiceName(std::string_view service) {
   return true;
 }
 
-// Reads a single Keychain generic password. The value never enters logs,
-// exceptions, configuration, journal events or report files.
 std::string ReadKeychainValue(const std::string& service, bool include_value) {
   if (!SafeServiceName(service))
     return "";
@@ -44,7 +42,7 @@ std::string ReadKeychainValue(const std::string& service, bool include_value) {
   return output;
 }
 
-}  // namespace
+}
 
 Secret ResolveSecret(const Config& config, const std::string& suffix) {
   Secret secret;
@@ -78,9 +76,6 @@ std::vector<CredentialStatus> InspectCredentials(const Config& config) {
   return statuses;
 }
 
-// ---------------------------------------------------------------------------
-// Order state machine. Fail-closed around ambiguous submissions.
-// ---------------------------------------------------------------------------
 bool OrderStateMachine::IsValidTransition(OrderState from, OrderState to) {
   switch (from) {
     case OrderState::kNew:
@@ -97,7 +92,7 @@ bool OrderStateMachine::IsValidTransition(OrderState from, OrderState to) {
     case OrderState::kPartiallyFilled:
       return to == OrderState::kFilled || to == OrderState::kCancelled ||
              to == OrderState::kAmbiguous;
-    // An ambiguous outcome must be resolved out of band, never guessed.
+
     case OrderState::kAmbiguous:
     case OrderState::kFilled:
     case OrderState::kRejected:
@@ -115,9 +110,6 @@ bool OrderStateMachine::Transition(OrderState to) {
   return true;
 }
 
-// ---------------------------------------------------------------------------
-// Zerodha gateway.
-// ---------------------------------------------------------------------------
 ZerodhaGateway::ZerodhaGateway(Config config, Journal* journal)
     : config_(std::move(config)) {
   (void)journal;
@@ -179,4 +171,4 @@ std::string ZerodhaGateway::ComplianceGate() const {
   return oss.str();
 }
 
-}  // namespace quant
+}

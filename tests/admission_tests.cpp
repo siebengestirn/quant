@@ -133,8 +133,7 @@ std::unique_ptr<nirnay::SignedOrderAdmissionVerifier> Admission(
   auto risk_context = Context(snapshot,
                               Vector(vectors, "valid_risk_authorization"),
                               ArtifactType::kRiskAuthorization);
-  // Production order-specific risk payloads are verified by signature and
-  // semantic recomputation, not pinned to one test order's payload hash.
+
   risk_context.expected_payload_sha256.clear();
   return std::make_unique<nirnay::SignedOrderAdmissionVerifier>(
       Artifact(vectors, "valid_route_permission"),
@@ -501,7 +500,7 @@ void PostgresChecks(const Json& vectors,
         true);
 }
 
-}  // namespace
+}
 
 int main() {
   try {
@@ -594,9 +593,6 @@ int main() {
               nirnay::OrderProposalDigest(changed),
           "command V2 digest binds every full-proof field");
 
-    // The signed vector's working order has quantity 1 and cash 10000. Model a
-    // two-unit order after its first fill: those values are the remaining hold,
-    // not the original full-order reservation.
     auto partial_proposal = proposal;
     partial_proposal.quantity = 2;
     partial_proposal.max_notional_paise = 20000;

@@ -126,13 +126,13 @@ QuarantineReport = _support.QuarantineReport
 SnapshotContext = _support.SnapshotContext
 SnapshotMeta = _support.SnapshotMeta
 UpstoxRecord = _support.UpstoxRecord
-# These two typing helpers were visible at module scope before the extraction.
+
 NamedTuple = _support.NamedTuple
 dataclass = _support.dataclass
 
-# Status vocabulary retained for consumers even when the registry itself
-# never consults a value directly. Binding it here keeps this module's public
-# API unchanged after the contracts moved to the support module.
+
+
+
 _PUBLIC_VOCABULARY = (
     PREOPEN,
     DISALLOWED,
@@ -1039,10 +1039,10 @@ def _identity_reason(record: ProviderInstrument) -> str | None:
         return MISSING_ISIN
     if not record.trading_series:
         return MISSING_SERIES
-    # R9-023: production admission also enforces the taxonomy identity
-    # schema. The checks above keep their historical reason codes; the
-    # taxonomy validator additionally rejects blank or malformed text that
-    # the presence checks would wave through.
+
+
+
+
     taxonomy_errors = _taxonomy.validate_identity(
         _taxonomy.InstrumentClass.CASH_EQUITY,
         {
@@ -1317,7 +1317,7 @@ def _conformance_value(item: ProviderInstrument, field: str) -> object:
     """Return a comparable field value, normalising the tick-size unit."""
     value = getattr(item, field)
     if field == "tick_size" and item.provider == PROVIDER_UPSTOX:
-        # Upstox reports paise and FYERS rupees; rescale for comparison only.
+
         if value is not None:
             return float(value) / 100
     return value
@@ -1420,9 +1420,9 @@ def _build_canonical(
     eligibility = eligibility_status(
         identity_status, conformance.status, trading_status
     )
-    # R9-023: a class whose taxonomy volume disposition is not SUPPORTED can
-    # never be quant-eligible. CASH_EQUITY is SUPPORTED, so admitted cash
-    # records are unchanged; the gate binds any future derivative admission.
+
+
+
     if (
         analytics_dispositions(CASH_EQUITY)["volume"]
         != _taxonomy.FieldDisposition.SUPPORTED.value
@@ -1443,14 +1443,14 @@ def _build_canonical(
         tick_size=tick_size,
         lot_size=_first_value(group, "lot_size"),
         contract_multiplier=_first_value(group, "contract_multiplier"),
-        # W1 identity is cash-only; derivative records stay quarantined, so
-        # these contract terms remain unset instead of being inferred.
+
+
         expiry=None,
         strike=None,
         option_type=None,
-        # Legacy crosswalk field only: this is the snapshot observation date,
-        # not an asserted contract validity start. The bitemporal registry
-        # keeps unknown effective dates unknown instead of inferring them.
+
+
+
         effective_from=min(item.market_date for item in group),
         effective_to=None,
         first_observed_at=min(item.observed_at_utc for item in group),

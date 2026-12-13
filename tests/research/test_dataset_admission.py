@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+
 """Dataset-admission gate tests using abstract scalars and no market data."""
 
 from __future__ import annotations
@@ -654,7 +654,7 @@ def test_cli_admit_dataset_refuses_unreadable_record(
     assert "admission record is missing" in capsys.readouterr().err
 
 
-# --- C4 typed retention containment (abstract policy objects) ----------------
+
 
 
 @pytest.mark.parametrize(
@@ -725,7 +725,7 @@ def test_shorter_duration_with_weaker_purge_is_rejected() -> None:
 
 def test_none_is_not_an_absent_or_unlimited_policy() -> None:
     """An untyped None never stands in for no-retention or indefinite."""
-    untyped = RetentionPolicy(None, DeleteOnExpiry())  # type: ignore[arg-type]
+    untyped = RetentionPolicy(None, DeleteOnExpiry())
     unlimited = RetentionPolicy(Indefinite(), DeleteOnExpiry())
     bounded = RetentionPolicy(Bounded(30), DeleteOnExpiry())
     assert retention_covered(untyped, unlimited) is False

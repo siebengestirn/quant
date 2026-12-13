@@ -74,11 +74,11 @@ SAFE_PROVIDER_RE = re.compile(r"[a-z][a-z0-9_-]*")
 SAFE_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 SAFE_FILENAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 DIGEST_RE = re.compile(r"[0-9a-f]{64}")
-# Declared media types accepted per pinned snapshot suffix. Upstox (.gz)
-# stays gzip/binary. FYERS (.json) additionally accepts text/plain because
-# public.fyers.in serves its NSE_CM symbol-master JSON under that label
-# (observed 2026-11-27). Every accepted body is still parsed as JSON below,
-# so text/html and other declared types remain strictly rejected.
+
+
+
+
+
 CONTENT_TYPES = {
     ".gz": frozenset(
         {"application/gzip", "application/x-gzip", "application/octet-stream"}
@@ -883,8 +883,8 @@ def update_provenance(
                 decoded_sha256=decoded_digest,
                 schema_version=meta.schema_version,
                 fetcher_commit=commit,
-                # Transformation, parent digests and retention are not
-                # observed here, so the builder leaves them UNKNOWN.
+
+
             )
             record.update(
                 provider=meta.provider,
@@ -1182,8 +1182,8 @@ def build_evidence_report(source: EvidenceSource, provenance: Path) -> dict:
             if located is None:
                 raise ValueError(f"{meta.provider}: no tracked reference bytes")
             spec = reference_specs(provenance)[meta.provider]
-            # An Upstox original is the raw gzip wire bytes; unwrapping it
-            # yields the decoded JSON, so compare against the decoded pin.
+
+
             if meta.original_filename.endswith(".gz"):
                 wire_size, wire_digest = (
                     meta.decoded_bytes,

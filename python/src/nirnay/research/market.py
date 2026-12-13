@@ -118,8 +118,8 @@ class MarketEvent:
     asks: tuple[BookLevel, ...]
     raw_sha256: str
     quality_flags: tuple[str, ...] = ()
-    # SHA-256 of the durable capture-journal record when one is available.
-    # raw_sha256 above remains the hash of the provider payload represented here.
+
+
     source_frame_sha256: str | None = None
 
     def __post_init__(self) -> None:
@@ -252,7 +252,7 @@ def market_event_from_dict(value: dict[str, Any]) -> MarketEvent:
     expected = set(MarketEvent.__dataclass_fields__)
     required = expected - {
         "source_frame_sha256"
-    }  # optional v1 extension for capture-journal linkage
+    }
     if not required.issubset(value) or set(value) - expected:
         raise ValueError(
             f"market event fields differ: missing={sorted(required - set(value))}, unknown={sorted(set(value) - expected)}"

@@ -39,7 +39,7 @@ namespace {
 
 #ifdef QUANT_HAS_KDBX
 
-const int64_t kKxEpochOffsetMs = 946684800000LL;  // 2000-01-01 UTC.
+const int64_t kKxEpochOffsetMs = 946684800000LL;
 
 int64_t UnixMsToKxNs(int64_t ms) {
   return (ms - kKxEpochOffsetMs) * 1000000LL;
@@ -54,7 +54,7 @@ int DateToKxDays(const std::string& date) {
   return static_cast<int>((timegm(&tm) - 946684800) / 86400);
 }
 
-#endif  // QUANT_HAS_KDBX
+#endif
 
 bool FileExists(const std::string& path) {
   return std::fopen(path.c_str(), "r") != nullptr;
@@ -121,15 +121,14 @@ double Percentile(std::vector<double> values, double fraction) {
   return values[index];
 }
 
-}  // namespace
+}
 
 struct KdbxClient::Impl {
   KdbxConfig config;
   int handle = -1;
   bool connected = false;
   KdbxWriteStatus last_write_status = KdbxWriteStatus::kNotAttempted;
-  // Narrow, private state. Only a verified isolated q instance in test mode
-  // may set this; it never becomes a production admission path.
+
   bool isolated_test_admission_ = false;
 
   explicit Impl(KdbxConfig cfg) : config(std::move(cfg)) {
@@ -139,8 +138,7 @@ struct KdbxClient::Impl {
   K Call(const std::string& function, K argument) {
     if (!connected)
       return static_cast<K>(0);
-    // Over IPC a bare function name returns the function value; "[]" invokes
-    // it.
+
     const std::string expression =
         argument == static_cast<K>(0) ? function + "[]" : function;
     K result = argument == static_cast<K>(0)
@@ -203,7 +201,7 @@ struct KdbxClient::Impl {
         *error = "no IPC response from q for " + function;
       return false;
     }
-    // IPC error responses carry type 104 in the KX protocol.
+
     if (result->t == 104 || result->t == -128) {
       if (error)
         *error = "q error in " + function;
@@ -253,7 +251,7 @@ KdbxStatus KdbxClient::Detect() {
       (qhome != nullptr ? std::string(qhome) + "/kc.lic" : std::string());
   status.license_present = !license.empty() && FileExists(license);
 #ifdef QUANT_PYKX_DIR
-  // Filesystem check avoids a ~20 s PyKX import on every doctor/validate run.
+
   status.pykx_present =
       FileExists(std::string(QUANT_PYKX_DIR) + "/__init__.py");
 #else
@@ -392,8 +390,7 @@ bool KdbxClient::IngestQuote(const Quote& quote,
                              const std::string& event_id,
                              std::string* error) {
   impl_->last_write_status = KdbxWriteStatus::kRejected;
-  // This client is a public write boundary: the authoritative gate runs before
-  // any connection attempt, in both KDBX and non-KDBX builds.
+
   std::string admissibility_error;
   if (!SourceAdmissible(
           quote, &admissibility_error, impl_->isolated_test_admission_)) {
@@ -402,13 +399,10 @@ bool KdbxClient::IngestQuote(const Quote& quote,
     return false;
   }
 #ifdef QUANT_HAS_KDBX
-  // q has no volume-validity column. Only a proven count may enter its
-  // volume-dependent tables and features; do not rely on the pipeline guard
-  // because callers can also reach this client directly.
+
   if (!Connect(error))
     return false;
-  // Typed KX IPC: 64-bit sequences and nanosecond timestamps remain integers.
-  // The JSON path is retained only for diagnostics and compatibility.
+
   K args = knk(
       14,
       kj(static_cast<long long>(sequence)),
@@ -446,9 +440,7 @@ bool KdbxClient::IngestBar(const Candle& candle,
                            const std::string& canonical_instrument_id,
                            std::string* error) {
   impl_->last_write_status = KdbxWriteStatus::kRejected;
-  // R9-017: bars crossing this public write boundary must carry bound
-  // capture provenance before any connection attempt, exactly as quotes do.
-  // The isolated-test exception applies only to the synthetic self-tests.
+
   std::string provenance_error;
   if (!ValidateCaptureProvenance(candle.provenance_capture_sha256,
                                  candle.provenance_entitlement_ref,
@@ -553,12 +545,10 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
     return false;
   if (!Reset(error))
     return false;
-  // Reset clears client-side admission; restore it only after the isolated
-  // instance has already passed the pre-reset identity check.
+
   if (!EnableIsolatedTestMode(error))
     return false;
-  // Artificial quotes are explicitly synthetic and carry a SELFTEST marker.
-  // They are admitted only by the isolated q instance with test mode enabled.
+
   const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::system_clock::now().time_since_epoch())
                           .count();
@@ -578,23 +568,21 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
     quote.quality = "SELFTEST";
     return quote;
   };
-  // q rejects non-positive sequences. Exercise out-of-order with a positive
-  // sequence below the established watermark (2), then replay the duplicate.
+
   KdbxMarketDataPublisher publisher(*this);
   if (!publisher.PublishQuote(make_quote(2, 101.0), 2, "evt-2", error) ||
       last_write_status() != KdbxWriteStatus::kApplied)
     return false;
   if (!IngestQuote(make_quote(1, 100.0), 1, "evt-1", error) ||
       last_write_status() != KdbxWriteStatus::kApplied)
-    return false;  // out of order.
+    return false;
   if (!IngestQuote(make_quote(2, 101.0), 2, "evt-2", error) ||
       last_write_status() != KdbxWriteStatus::kDuplicateIdentical)
-    return false;  // duplicate.
+    return false;
   if (IngestQuote(make_quote(2, 102.0), 2, "evt-2", error) ||
       last_write_status() != KdbxWriteStatus::kRejected ||
       error->find("sequence_conflict") == std::string::npos)
-    return false;  // Same source sequence with different content is not
-                   // success.
+    return false;
 
   std::string counts;
   std::string state;
@@ -668,8 +656,7 @@ bool KdbxClient::Benchmark(std::string* report, std::string* error) {
     return false;
   if (!EnableIsolatedTestMode(error))
     return false;
-  // Benchmark fixtures are synthetic only inside the isolated test-mode q
-  // instance; production ingestion never accepts them.
+
   const size_t count = 1000;
   const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::system_clock::now().time_since_epoch())
@@ -679,8 +666,7 @@ bool KdbxClient::Benchmark(std::string* report, std::string* error) {
   for (size_t i = 0; i < count; ++i) {
     Quote quote;
     quote.symbol = "BENCH";
-    // Synthetic benchmark fixture: explicitly attributed and admitted only by
-    // test-mode q, never posing as a provider-sourced observation.
+
     quote.canonical_instrument_id = "NSE-CASH-BENCHMARK";
     quote.source = Provider::kSynthetic;
     quote.last = 100.0 + static_cast<double>(i % 100) * 0.01;
@@ -732,4 +718,4 @@ bool KdbxClient::Benchmark(std::string* report, std::string* error) {
   return true;
 }
 
-}  // namespace quant
+}

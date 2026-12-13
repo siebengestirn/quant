@@ -22,8 +22,8 @@ import nirnay.providers.fyers.history as fyers
 from nirnay.data import verified_calendar as vc
 
 ROOT = Path(__file__).resolve().parent.parent
-# Same module identity as the adapter's sibling import, so calendar objects
-# built here pass the adapter's isinstance checks.
+
+
 
 CANONICAL_ID = "INE002A01018"
 SYMBOL = "NSE:SBIN-EQ"
@@ -32,8 +32,8 @@ TOKEN = "unit-test-token"
 NO_OI = object()
 DEFAULT_EPOCH = object()
 
-# Public aliases keep the contract tests explicit without reaching into
-# protected module internals.
+
+
 VALIDATE_BASE_URL = vars(fyers)["_validate_base_url"]
 VALIDATE_REDIRECT = vars(fyers)["_validate_redirect"]
 BUILD_URL = vars(fyers)["_build_url"]
@@ -587,7 +587,7 @@ def test_raw_persistence_and_replay_parity(tmp_path: Path) -> None:
     fetched = _fetch(client=FakeClient([response]), config=config)
     replayed = fyers.replay_daily(tmp_path, canonical_id=CANONICAL_ID)
     assert fetched == replayed
-    # A plain list is not a verified calendar, even though it is recorded.
+
     assert fetched.status == "PARSED_NOT_RECONCILED"
 
     raw_path = tmp_path / fetched.batches[0].file_name
@@ -1296,7 +1296,7 @@ def test_completeness_statuses_are_explicit_and_never_inferred() -> None:
     assert rejected.status == "REJECTED"
     assert rejected.rejections[0].reason == "invalid volume"
 
-    # An invalid calendar is a rejection, never a fabricated completion.
+
     invalid = _fetch(
         client=FakeClient([_success([_row()])]),
         config=fyers.FetchConfig(expected_sessions=["not-a-date"]),
@@ -1343,7 +1343,7 @@ def test_out_of_range_candles_are_rejected_with_zero_records() -> None:
     """Candles outside the request window, including a Saturday, are rejected."""
     rows = [
         _row(epoch=_epoch("2024-01-03")),
-        _row(epoch=_epoch("2024-01-06")),  # 2024-01-06 is a Saturday.
+        _row(epoch=_epoch("2024-01-06")),
     ]
     outcome = _fetch(client=FakeClient([_success(rows)]))
     assert outcome.status == "REJECTED"
@@ -1488,7 +1488,7 @@ def test_forged_calendar_never_completes(tmp_path: Path) -> None:
     try:
         outcome = _fetch(client=FakeClient([_success([_row()])]), config=config)
     except fyers.ConfigError:
-        pass  # Fail-closed configuration rejection is also an acceptable gate.
+        pass
     else:
         assert outcome.status != "COMPLETE"
 
@@ -1747,7 +1747,7 @@ def test_legacy_fyers_manifest_requires_independent_calendar_authority(
     )
     assert bound.status == "COMPLETE"
 
-    # Downgrading the manifest version cannot bypass artifact verification.
+
     origin = vc.calendar_origin(calendar)
     assert origin is not None
     (origin[1] / "sessions.json").write_bytes(b'["2024-01-02"]')

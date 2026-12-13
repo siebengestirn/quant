@@ -20,8 +20,8 @@ _SPEC = importlib.util.spec_from_file_location(
 )
 assert _SPEC is not None and _SPEC.loader is not None
 AUDIT_DISPOSITION = importlib.util.module_from_spec(_SPEC)
-# Python 3.13+ resolves dataclass annotations through sys.modules; the module
-# must be registered before exec_module or class creation fails.
+
+
 sys.modules["audit_disposition"] = AUDIT_DISPOSITION
 _SPEC.loader.exec_module(AUDIT_DISPOSITION)
 

@@ -13,7 +13,7 @@ bool Reject(std::string* error, const std::string& reason) {
   return false;
 }
 
-}  // namespace
+}
 
 SignedOrderAdmissionVerifier::SignedOrderAdmissionVerifier(
     SignedArtifact route_artifact,
@@ -128,8 +128,7 @@ bool SignedOrderAdmissionVerifier::AuthorizeAccountSnapshot(
         return Reject(error, "active database fill quantity is invalid");
       const int64_t remaining =
           active.proposal.quantity - active.filled_quantity;
-      // For BUY, max_notional_paise is the remaining all-in cash hold. For
-      // SELL it remains the declared order bound; quantity is the actual hold.
+
       const int64_t expected_cash = active.proposal.side == "BUY"
                                         ? active.remaining_cash_paise
                                         : active.proposal.max_notional_paise;
@@ -149,8 +148,7 @@ bool SignedOrderAdmissionVerifier::AuthorizeAccountSnapshot(
         return Reject(error,
                       "active database order disagrees with signed census");
     }
-    // The new proposal must not already be represented as another working
-    // order.
+
     if (working.count(proposal.proposal_id) != 0)
       return Reject(error,
                     "new proposal is duplicated in signed working census");
@@ -163,4 +161,4 @@ bool SignedOrderAdmissionVerifier::AuthorizeAccountSnapshot(
   }
 }
 
-}  // namespace nirnay
+}

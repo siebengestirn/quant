@@ -176,7 +176,7 @@ def _assert_no_secret_outside_header(text: str) -> None:
     assert "provider-private-detail" not in text
 
 
-# Credential loading
+
 
 
 def test_keychain_command_is_exact_and_token_is_trimmed() -> None:
@@ -243,7 +243,7 @@ def test_keychain_is_only_used_on_darwin(platform: str) -> None:
         module.load_sandbox_token(run=unexpected_run, platform=platform)
 
 
-# Construction, endpoint, payload, and success parsing contracts
+
 
 
 def test_constants_construction_and_connectivity_are_offline() -> None:
@@ -358,7 +358,7 @@ def test_order_id_tracking_covers_each_successful_operation_in_order() -> None:
     assert len(transport.calls) == 3
 
 
-# Confirmation and local safety
+
 
 
 @pytest.mark.parametrize(
@@ -420,7 +420,7 @@ def test_cancel_order_id_cannot_change_request_host() -> None:
     assert transport.calls == []
 
 
-# Ambiguous responses and bounded failure behavior
+
 
 
 def test_timeout_is_unknown_with_exactly_one_call_and_no_retry() -> None:
@@ -550,7 +550,7 @@ def test_provider_errors_are_rejected_and_sanitized(status_code: int) -> None:
     assert list(client.order_ids) == []
 
 
-# CLI opt-in behavior, with both credentials and client replaced by fakes
+
 
 
 class FakeCLIClient:

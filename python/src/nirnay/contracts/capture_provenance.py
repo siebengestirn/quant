@@ -21,8 +21,8 @@ UNKNOWN = _provenance.UNKNOWN
 SCHEMA_VERSION = "capture-attestation-v1"
 ARTIFACT_VERSION = "capture-artifact-v1"
 
-# One canonical vocabulary: capture attestations and research provenance
-# must never drift into different mandatory field sets.
+
+
 CAPTURE_FIELDS = _provenance.MANDATORY_PROVENANCE_FIELDS
 FEED_FIELDS = (
     "connection_id",

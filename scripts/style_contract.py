@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import pathlib
 import re
 import subprocess
 import sys
+import tokenize
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -362,7 +364,7 @@ def check_shell() -> list[str]:
     """Validate shell script syntax and style."""
     errors: list[str] = []
     shell = pathlib.Path("/usr/bin/env")
-    del shell  # Shell sources are checked by shellcheck in CI when present.
+    del shell
     for rel in git("ls-files", "*.sh"):
         path = ROOT / rel
         if not path.is_file():
@@ -376,6 +378,192 @@ def check_shell() -> list[str]:
         )
         if result.returncode != 0:
             errors.append(f"{rel}: shellcheck failed")
+    return errors
+
+
+def _cpp_comment_lines(text: str) -> list[int]:
+    lines: list[int] = []
+    i = 0
+    n = len(text)
+    line = 1
+    while i < n:
+        ch = text[i]
+        if ch == "\n":
+            line += 1
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] in "/*":
+            lines.append(line)
+            if text[i + 1] == "/":
+                while i < n and text[i] != "\n":
+                    i += 1
+            else:
+                i += 2
+                while i < n and text[i : i + 2] != "*/":
+                    if text[i] == "\n":
+                        line += 1
+                    i += 1
+                i = min(i + 2, n)
+            continue
+        if ch == "R" and i + 1 < n and text[i + 1] == '"':
+            j = i + 2
+            delim = ""
+            while j < n and text[j] != "(" and len(delim) <= 16:
+                delim += text[j]
+                j += 1
+            if j < n:
+                terminator = ")" + delim + '"'
+                end = text.find(terminator, j)
+                end = n if end == -1 else end + len(terminator)
+                line += text.count("\n", i, end)
+                i = end
+                continue
+        if ch in "\"'":
+            quote = ch
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    i += 1
+                    break
+                if text[i] == "\n":
+                    line += 1
+                i += 1
+            continue
+        i += 1
+    return lines
+
+
+def _hash_comment_lines(text: str, *, shell: bool) -> list[int]:
+    lines: list[int] = []
+    for number, line_text in enumerate(text.splitlines(), 1):
+        if number == 1 and line_text.startswith("#!"):
+            continue
+        in_single = False
+        in_double = False
+        i = 0
+        while i < len(line_text):
+            ch = line_text[i]
+            if in_single:
+                if ch == "'":
+                    in_single = False
+            elif in_double:
+                if ch == "\\":
+                    i += 1
+                elif ch == '"':
+                    in_double = False
+            elif ch == "'":
+                in_single = True
+            elif ch == '"':
+                in_double = True
+            elif ch == "#" and (
+                not shell or i == 0 or line_text[i - 1] in " \t;|&("
+            ):
+                lines.append(number)
+                break
+            i += 1
+    return lines
+
+
+def _sql_comment_lines(text: str) -> list[int]:
+    lines: list[int] = []
+    i = 0
+    n = len(text)
+    line = 1
+    while i < n:
+        ch = text[i]
+        if ch == "\n":
+            line += 1
+            i += 1
+            continue
+        if ch == "-" and i + 1 < n and text[i + 1] == "-":
+            lines.append(line)
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            lines.append(line)
+            i += 2
+            while i < n and text[i : i + 2] != "*/":
+                if text[i] == "\n":
+                    line += 1
+                i += 1
+            i = min(i + 2, n)
+            continue
+        if ch == "'":
+            i += 1
+            while i < n:
+                if text[i] == "'":
+                    if i + 1 < n and text[i + 1] == "'":
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                if text[i] == "\n":
+                    line += 1
+                i += 1
+            continue
+        i += 1
+    return lines
+
+
+def check_code_comments() -> list[str]:
+    """Enforce the no-comments rule for every tracked code file."""
+    errors: list[str] = []
+    for rel in git("ls-files", "*.py"):
+        path = ROOT / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        try:
+            tokens = tokenize.generate_tokens(io.StringIO(text).readline)
+            for tok in tokens:
+                if tok.type != tokenize.COMMENT:
+                    continue
+                if tok.start == (1, 0) and tok.string.startswith("#!"):
+                    continue
+                errors.append(f"{rel}:{tok.start[0]}: comment forbidden")
+        except (tokenize.TokenError, SyntaxError) as exc:
+            errors.append(f"{rel}: tokenize failed: {exc}")
+    for rel in git("ls-files", "*.cpp", "*.hpp", "*.h"):
+        path = ROOT / rel
+        if not path.is_file():
+            continue
+        for number in _cpp_comment_lines(path.read_text(encoding="utf-8")):
+            errors.append(f"{rel}:{number}: comment forbidden")
+    for rel in git("ls-files", "*.q"):
+        path = ROOT / rel
+        if not path.is_file():
+            continue
+        for number, line_text in enumerate(
+            path.read_text(encoding="utf-8").splitlines(), 1
+        ):
+            if line_text.startswith("/"):
+                errors.append(f"{rel}:{number}: comment forbidden")
+    for rel in git("ls-files", "*.sh"):
+        path = ROOT / rel
+        if not path.is_file():
+            continue
+        for number in _hash_comment_lines(
+            path.read_text(encoding="utf-8"), shell=True
+        ):
+            errors.append(f"{rel}:{number}: comment forbidden")
+    for rel in git("ls-files", "*.sql"):
+        path = ROOT / rel
+        if not path.is_file():
+            continue
+        for number in _sql_comment_lines(path.read_text(encoding="utf-8")):
+            errors.append(f"{rel}:{number}: comment forbidden")
+    for rel in ["CMakeLists.txt", *git("ls-files", "*.cmake")]:
+        path = ROOT / rel
+        if not path.is_file():
+            continue
+        for number in _hash_comment_lines(
+            path.read_text(encoding="utf-8"), shell=False
+        ):
+            errors.append(f"{rel}:{number}: comment forbidden")
     return errors
 
 
@@ -394,6 +582,7 @@ def main() -> int:
         "tool-configs": check_tool_configs,
         "shell": check_shell,
         "q-guide": check_q_guide,
+        "code-comments": check_code_comments,
     }
     report: dict[str, list[str]] = {}
     failures = 0

@@ -118,8 +118,8 @@ def digest(domain: bytes, value: dict, *, nul: bool = True) -> str:
 
 snapshot_digest = digest(b"NIRNAY-ACCOUNT-EXPOSURE-SNAPSHOT-V1", snapshot)
 policy_digest = digest(b"NIRNAY-CUMULATIVE-EXPOSURE-POLICY-V1", policy)
-# Command V2 includes the full proof and has an explicit NUL separator. Route V1
-# retains its historical no-NUL prefix for persisted route-hash compatibility.
+
+
 proposal_digest = digest(b"NIRNAY-ORDER-PROPOSAL-V2", proposal)
 route_digest = digest(b"NIRNAY-ROUTE-PERMISSION-V1", permission, nul=False)
 current_gross = sum(row["quantity"] * row["mark_price_paise"] for row in snapshot["positions"])

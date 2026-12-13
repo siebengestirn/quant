@@ -31,7 +31,7 @@
 #include <sstream>
 #include <thread>
 
-extern char** environ;  // NOLINT: required by posix_spawn.
+extern char** environ;
 
 namespace quant {
 bool SyncParentDirectory(const std::string& path, std::string* error);
@@ -271,10 +271,6 @@ int FreeLoopbackPort() {
 }
 
 bool StartIsolatedQ(const Config& config, IsolatedQ* out, std::string* error) {
-  // This instance is strictly isolated: a fresh loopback port, a private
-  // temporary HDB/log/pid namespace and a unique instance id. No normal q
-  // store path is inherited, so self-test and benchmark writes cannot touch
-  // it. Clients additionally verify the instance id before enabling test mode.
   const int port = FreeLoopbackPort();
   if (port < 1) {
     *error = "cannot allocate a loopback port";
@@ -804,16 +800,12 @@ std::vector<Instrument> LoadUniverse(App& app, std::string* error) {
     instrument.cas_eligible = fields[7] == "true";
     instrument.eligible = fields[8] == "true";
     if (fields.size() > 10) {
-      // Legacy cache ordinals migrate explicitly at this read boundary
-      // (R9-014); aligned ordinals pass through unchanged.
       instrument.instrument_class = MigrateLegacyInstrumentClass(
           static_cast<InstrumentClass>(std::stoi(fields[10])));
     } else {
       instrument.instrument_class = InstrumentClass::kCashEquity;
     }
-    // The canonical ID is written by 'data sync' from the verified W1 tuple.
-    // A legacy cache without the column leaves identity unknown; it is never
-    // reconstructed from a provider symbol or key.
+
     if (fields.size() > 11)
       instrument.canonical_instrument_id = fields[11];
     instruments.push_back(instrument);
@@ -834,7 +826,7 @@ std::map<std::string, std::vector<Candle>> LoadHistory(App& app) {
   const DatasetVerification verification =
       VerifyDataset(app.config.history_dir, &expected, &verification_error);
   app.dataset_status = verification;
-  // Decision-support paths never accept PARTIAL data as if it were complete.
+
   if (verification.status != DatasetStatus::kComplete)
     return history;
   for (const std::string& symbol : expected.symbols) {
@@ -888,7 +880,7 @@ DailyReport BuildReport(App& app, bool* ok) {
     report.data_provenance = "none";
     return report;
   }
-  // Full eligible universe drives acquisition and decision inputs.
+
   std::vector<Instrument> candidates;
   for (const Instrument& instrument : universe) {
     if (instrument.eligible)
@@ -979,8 +971,7 @@ DailyReport BuildReport(App& app, bool* ok) {
       continue;
     }
     const Quote& quote = quote_it->second;
-    // Primary identity must be known and agree end to end. Provider aliases
-    // are not sufficient authority to form a signal.
+
     if (instrument.canonical_instrument_id.empty() ||
         quote.canonical_instrument_id.empty() ||
         instrument.canonical_instrument_id != quote.canonical_instrument_id) {
@@ -1210,10 +1201,8 @@ int CommandReport(App& app) {
   return 0;
 }
 
-}  // namespace
+}
 
-// Filesystem primitives used by the q persistence layer. They replace
-// unchecked shell interpolation with explicit, checked operations.
 int CommandDigest(const std::string& path) {
   if (path.empty())
     return 2;
@@ -1392,7 +1381,7 @@ int RunCli(int argc, char** argv) {
   return 1;
 }
 
-}  // namespace quant
+}
 
 int main(int argc, char** argv) {
   return quant::RunCli(argc, argv);
