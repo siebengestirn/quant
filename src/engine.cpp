@@ -1701,6 +1701,10 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
         const Json* observed_at = payload.Find("provenance_observed_at_ms");
         observed.provenance_observed_at_ms =
             observed_at == nullptr ? 0 : observed_at->as_int(0);
+        candle.timestamp_ms = observed_time;
+        candle.provenance_capture_sha256 = observed.provenance_capture_sha256;
+        candle.provenance_entitlement_ref = observed.provenance_entitlement_ref;
+        candle.provenance_observed_at_ms = observed.provenance_observed_at_ms;
         std::string admissibility_error;
         if (!SourceAdmissible(observed, &admissibility_error)) {
           result.status = PipelineStatus::kFailed;
