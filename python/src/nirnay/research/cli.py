@@ -24,6 +24,7 @@ from nirnay.research.dataset_admission import (
 from nirnay.research.experiments.registry import ExperimentRegistry
 from nirnay.research.experiments.schema import load_experiment
 from nirnay.research.experiments.search_adapter import run_registered_search
+from nirnay.research.features.registry import feature_specs_as_dicts
 from nirnay.research.market import (
     MarketEvent,
     canonical_bytes,
@@ -838,6 +839,13 @@ def _cmd_list_experiments(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_list_features(args: argparse.Namespace) -> int:
+    specs = feature_specs_as_dicts()
+    payload = {"status": "listed", "count": len(specs), "features": specs}
+    print(json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="quantlab", description="Nirnay deterministic quantitative research tools"
@@ -1061,6 +1069,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     listing.add_argument("--registry", type=Path, required=True)
     listing.set_defaults(handler=_cmd_list_experiments)
+
+    features = sub.add_parser("list-features", help="list registered feature specs")
+    features.set_defaults(handler=_cmd_list_features)
     return parser
 
 
