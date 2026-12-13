@@ -32,7 +32,9 @@
 #include <sstream>
 #include <thread>
 
+#if defined(__APPLE__)
 extern char** environ;
+#endif
 
 namespace quant {
 bool SyncParentDirectory(const std::string& path, std::string* error);
