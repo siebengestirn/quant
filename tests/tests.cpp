@@ -39,13 +39,12 @@ std::vector<std::pair<std::string, std::string>> HistoryRequestBatches(
 std::string HistoryRawResponsePath(const std::string& directory,
                                    const std::string& symbol,
                                    const std::string& content);
-bool ReconcileHistorySessions(
-    const ExchangeCalendar& calendar,
-    const std::string& symbol,
-    const std::string& requested_from,
-    const std::string& requested_to,
-    const std::vector<std::string>& observed_dates,
-    std::vector<std::string>* failures);
+bool ReconcileHistorySessions(const ExchangeCalendar& calendar,
+                              const std::string& symbol,
+                              const std::string& requested_from,
+                              const std::string& requested_to,
+                              const std::vector<std::string>& observed_dates,
+                              std::vector<std::string>* failures);
 
 namespace {
 
@@ -1128,26 +1127,26 @@ void TestProviderHistoryValidation() {
       BuildHistoryCsv(valid, "AAA", "2026-01-01", "2026-01-02");
   Check(bounded.errors.empty() && bounded.accepted == 2,
         "inclusive requested history window accepts both boundary dates");
-  const HistoryParseResult before_window = BuildHistoryCsv(
-      Json::Array({ValidCandleRow("2025-12-31")}),
-      "AAA",
-      "2026-01-01",
-      "2026-01-02");
+  const HistoryParseResult before_window =
+      BuildHistoryCsv(Json::Array({ValidCandleRow("2025-12-31")}),
+                      "AAA",
+                      "2026-01-01",
+                      "2026-01-02");
   Check(!before_window.errors.empty() &&
             before_window.errors.front().find("outside requested window") !=
                 std::string::npos,
         "candle before the requested window is rejected");
-  const HistoryParseResult after_window = BuildHistoryCsv(
-      Json::Array({ValidCandleRow("2026-01-03")}),
-      "AAA",
-      "2026-01-01",
-      "2026-01-02");
+  const HistoryParseResult after_window =
+      BuildHistoryCsv(Json::Array({ValidCandleRow("2026-01-03")}),
+                      "AAA",
+                      "2026-01-01",
+                      "2026-01-02");
   Check(!after_window.errors.empty() &&
             after_window.errors.front().find("outside requested window") !=
                 std::string::npos,
         "candle after the requested window is rejected");
-  const HistoryParseResult invalid_window = BuildHistoryCsv(
-      valid, "AAA", "2026-01-03", "2026-01-02");
+  const HistoryParseResult invalid_window =
+      BuildHistoryCsv(valid, "AAA", "2026-01-03", "2026-01-02");
   Check(!invalid_window.errors.empty() && invalid_window.accepted == 0,
         "reversed requested history window fails closed");
 
@@ -1405,29 +1404,29 @@ void TestHistoryCalendarReconciliation() {
 
   auto contains_failure = [](const std::vector<std::string>& failures,
                              const std::string& text) {
-    return std::any_of(failures.begin(),
-                       failures.end(),
-                       [&](const std::string& failure) {
-                         return failure.find(text) != std::string::npos;
-                       });
+    return std::any_of(
+        failures.begin(), failures.end(), [&](const std::string& failure) {
+          return failure.find(text) != std::string::npos;
+        });
   };
   std::vector<std::string> failures;
   const bool outside_artifact = ReconcileHistorySessions(
       *calendar, "AAA", "2026-01-01", "2026-01-10", artifact_dates, &failures);
-  Check(!outside_artifact &&
-            contains_failure(failures,
-                             "calendar artifact does not cover requested window"),
-        "calendar coverage outside the artifact fails even with known sessions");
+  Check(
+      !outside_artifact &&
+          contains_failure(failures,
+                           "calendar artifact does not cover requested window"),
+      "calendar coverage outside the artifact fails even with known sessions");
   failures.clear();
   const bool aaa_reconciled = ReconcileHistorySessions(
       *calendar, "AAA", "2026-01-03", "2026-01-07", artifact_dates, &failures);
-  const bool bbb_reconciled = ReconcileHistorySessions(
-      *calendar,
-      "BBB",
-      "2026-01-03",
-      "2026-01-07",
-      {"2026-01-03", "2026-01-07"},
-      &failures);
+  const bool bbb_reconciled =
+      ReconcileHistorySessions(*calendar,
+                               "BBB",
+                               "2026-01-03",
+                               "2026-01-07",
+                               {"2026-01-03", "2026-01-07"},
+                               &failures);
   Check(aaa_reconciled && !bbb_reconciled &&
             contains_failure(failures,
                              "BBB: missing expected session 2026-01-05"),
@@ -1441,27 +1440,25 @@ void TestHistoryCalendarReconciliation() {
       "2026-01-07",
       {"2026-01-03", "2026-01-05", "2026-01-06", "2026-01-07"},
       &failures);
-  Check(!unexpected &&
-            contains_failure(failures,
-                             "unexpected returned session 2026-01-06"),
+  Check(!unexpected && contains_failure(
+                           failures, "unexpected returned session 2026-01-06"),
         "returned weekday absent from the artifact is an unexpected session");
 
   // Simulate two provider responses that each parse independently but overlap.
   // The aggregate parser and reconciliation both retain duplicate evidence.
-  const Json batch_one = Json::Array(
-      {ValidCandleRow("2026-01-03"), ValidCandleRow("2026-01-05")});
-  const Json batch_two = Json::Array(
-      {ValidCandleRow("2026-01-05"), ValidCandleRow("2026-01-07")});
-  const HistoryParseResult first_batch = BuildHistoryCsv(
-      batch_one, "AAA", "2026-01-03", "2026-01-05");
-  const HistoryParseResult second_batch = BuildHistoryCsv(
-      batch_two, "AAA", "2026-01-05", "2026-01-07");
+  const Json batch_one =
+      Json::Array({ValidCandleRow("2026-01-03"), ValidCandleRow("2026-01-05")});
+  const Json batch_two =
+      Json::Array({ValidCandleRow("2026-01-05"), ValidCandleRow("2026-01-07")});
+  const HistoryParseResult first_batch =
+      BuildHistoryCsv(batch_one, "AAA", "2026-01-03", "2026-01-05");
+  const HistoryParseResult second_batch =
+      BuildHistoryCsv(batch_two, "AAA", "2026-01-05", "2026-01-07");
   Check(first_batch.errors.empty() && second_batch.errors.empty(),
         "overlapping provider batches are independently well formed");
   std::vector<Json> aggregate_rows = batch_one.array();
-  aggregate_rows.insert(aggregate_rows.end(),
-                        batch_two.array().begin(),
-                        batch_two.array().end());
+  aggregate_rows.insert(
+      aggregate_rows.end(), batch_two.array().begin(), batch_two.array().end());
   const HistoryParseResult aggregate = BuildHistoryCsv(
       Json::Array(aggregate_rows), "AAA", "2026-01-03", "2026-01-07");
   Check(!aggregate.errors.empty() &&
@@ -1475,15 +1472,15 @@ void TestHistoryCalendarReconciliation() {
       "2026-01-07",
       {"2026-01-03", "2026-01-05", "2026-01-05", "2026-01-07"},
       &failures);
-  Check(!duplicates &&
-            contains_failure(failures, "duplicate session 2026-01-05"),
-        "duplicate session across batches prevents calendar reconciliation");
+  Check(
+      !duplicates && contains_failure(failures, "duplicate session 2026-01-05"),
+      "duplicate session across batches prevents calendar reconciliation");
 
-  const HistoryParseResult batch_violation = BuildHistoryCsv(
-      Json::Array({ValidCandleRow("2026-01-07")}),
-      "AAA",
-      "2026-01-03",
-      "2026-01-05");
+  const HistoryParseResult batch_violation =
+      BuildHistoryCsv(Json::Array({ValidCandleRow("2026-01-07")}),
+                      "AAA",
+                      "2026-01-03",
+                      "2026-01-05");
   Check(!batch_violation.errors.empty() &&
             contains_failure(batch_violation.errors,
                              "outside requested window 2026-01-03..2026-01-05"),
@@ -2421,8 +2418,7 @@ void TestCanonicalIdentityContract() {
                                      &proof);
   // Simulate the trusted raw-byte ingestion binding (FetchQuotes) with
   // explicit test-only fixture provenance (R9-017).
-  quote.provenance_capture_sha256 =
-      Sha256Hex(Json::ObjectValue(item).Dump());
+  quote.provenance_capture_sha256 = Sha256Hex(Json::ObjectValue(item).Dump());
   quote.provenance_entitlement_ref = "TEST-ONLY-FIXTURE-ENTITLEMENT";
   quote.provenance_observed_at_ms = now;
   Signal signal;
@@ -2840,20 +2836,20 @@ void TestMarketDataSourceAdmissibility() {
         "synthetic market snapshot cannot satisfy authorization");
   Quote unbound_snapshot = verified;
   unbound_snapshot.provenance_entitlement_ref.clear();
-  Check(!authority.Authorize(signal, unbound_snapshot, deep, order, now)
-             .valid(),
-        "authorization from unbound-provenance quote is refused (R9-017)");
+  Check(
+      !authority.Authorize(signal, unbound_snapshot, deep, order, now).valid(),
+      "authorization from unbound-provenance quote is refused (R9-017)");
   Quote tampered_provenance = verified;
   tampered_provenance.provenance_capture_sha256 =
       Sha256Hex("TEST-ONLY-TAMPERED-FIXTURE");
-  Check(!approved.VerifyMarketDataSnapshot(tampered_provenance,
-                                           &snapshot_error),
-        "tampered capture digest cannot satisfy authorization (R9-017)");
+  Check(
+      !approved.VerifyMarketDataSnapshot(tampered_provenance, &snapshot_error),
+      "tampered capture digest cannot satisfy authorization (R9-017)");
   Quote swapped_entitlement = verified;
   swapped_entitlement.provenance_entitlement_ref = "OTHER-ENTITLEMENT";
-  Check(!approved.VerifyMarketDataSnapshot(swapped_entitlement,
-                                           &snapshot_error),
-        "swapped entitlement cannot satisfy authorization (R9-017)");
+  Check(
+      !approved.VerifyMarketDataSnapshot(swapped_entitlement, &snapshot_error),
+      "swapped entitlement cannot satisfy authorization (R9-017)");
   Check(!authority.Authorize(signal, synthetic, deep, order, now).valid(),
         "authorization built from a synthetic quote is refused");
 
@@ -4215,11 +4211,11 @@ void TestMarketDataPipeline() {
   candle.provenance_observed_at_ms = candle.timestamp_ms;
   Candle unbound_bar = candle;
   unbound_bar.provenance_capture_sha256.clear();
-  Check(!pipeline.IngestBar(
-            unbound_bar, "AAA", kFixtureCanonicalId, Provider::kUpstox,
-            &error) &&
-            error.find("provenance is unbound") != std::string::npos,
-        "bar without bound provenance cannot enter the pipeline (R9-017)");
+  Check(
+      !pipeline.IngestBar(
+          unbound_bar, "AAA", kFixtureCanonicalId, Provider::kUpstox, &error) &&
+          error.find("provenance is unbound") != std::string::npos,
+      "bar without bound provenance cannot enter the pipeline (R9-017)");
   Check(pipeline.IngestBar(
             candle, "AAA", kFixtureCanonicalId, Provider::kUpstox, &error),
         "canonical bar journalled");
@@ -4607,10 +4603,9 @@ void TestTaxonomyAlignment() {
             ApplicableFieldDisposition(InstrumentClass::kCashEquity,
                                        "volume") == FD::kSupported &&
             ApplicableFieldDisposition(InstrumentClass::kCashEquity,
-                                       "open_interest") ==
-                FD::kNotApplicable &&
-            ApplicableFieldDisposition(InstrumentClass::kCashEquity,
-                                       "delta") == FD::kNotApplicable,
+                                       "open_interest") == FD::kNotApplicable &&
+            ApplicableFieldDisposition(InstrumentClass::kCashEquity, "delta") ==
+                FD::kNotApplicable,
         "cash disposition matrix matches python applicable_fields");
   Check(ApplicableFieldDisposition(InstrumentClass::kIndex, "volume") ==
             FD::kUnknown,
@@ -4625,8 +4620,8 @@ void TestTaxonomyAlignment() {
             ApplicableFieldDisposition(InstrumentClass::kCurrencyOption,
                                        "rho") == FD::kSupported,
         "option Greek dispositions match python");
-  Check(ApplicableFieldDisposition(InstrumentClass::kOtherApproved,
-                                   "close") == FD::kUnknown &&
+  Check(ApplicableFieldDisposition(InstrumentClass::kOtherApproved, "close") ==
+                FD::kUnknown &&
             ApplicableFieldDisposition(InstrumentClass::kEquity, "close") ==
                 FD::kUnknown &&
             ApplicableFieldDisposition(InstrumentClass::kCashEquity,
@@ -5269,8 +5264,9 @@ void TestRiskPersistenceFailurePoisonsAuthority() {
 }
 
 void TestFeatureCrossLanguage() {
-  // Independent reference values produced by python/src/nirnay/research/legacy.py on this exact
-  // unequal-volume fixture. Tolerance-based equivalence is required.
+  // Independent reference values produced by
+  // python/src/nirnay/research/legacy.py on this exact unequal-volume fixture.
+  // Tolerance-based equivalence is required.
   std::vector<Candle> candles;
   for (int i = 0; i < 25; ++i) {
     const double close = 100.0 + 0.7 * i + 2.0 * std::sin(i);

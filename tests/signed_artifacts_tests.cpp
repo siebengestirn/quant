@@ -45,19 +45,23 @@ uint64_t UInteger(const Json& object, const char* key) {
 }
 
 ArtifactType Type(const std::string& name) {
-  if (name == "ROUTE_PERMISSION") return ArtifactType::kRoutePermission;
+  if (name == "ROUTE_PERMISSION")
+    return ArtifactType::kRoutePermission;
   if (name == "INSTRUMENT_REGISTRY_RELEASE")
     return ArtifactType::kInstrumentRegistryRelease;
-  if (name == "RISK_AUTHORIZATION") return ArtifactType::kRiskAuthorization;
+  if (name == "RISK_AUTHORIZATION")
+    return ArtifactType::kRiskAuthorization;
   throw std::runtime_error("unknown artefact type in vector");
 }
 
 std::string BytesFromHex(const std::string& value) {
-  if (value.size() % 2 != 0) throw std::runtime_error("invalid hex byte count");
+  if (value.size() % 2 != 0)
+    throw std::runtime_error("invalid hex byte count");
   std::string out;
   out.reserve(value.size() / 2);
   for (size_t i = 0; i < value.size(); i += 2)
-    out.push_back(static_cast<char>(std::stoi(value.substr(i, 2), nullptr, 16)));
+    out.push_back(
+        static_cast<char>(std::stoi(value.substr(i, 2), nullptr, 16)));
   return out;
 }
 
@@ -97,7 +101,8 @@ ArtifactVerificationContext ReadContext(const Json& value) {
   context.expected_policy_revision = Text(value, "expected_policy_revision");
   context.expected_payload_sha256 = Text(value, "expected_payload_sha256");
   context.max_validity_ns = UInteger(value, "max_validity_ns");
-  context.current_revocation_epoch = UInteger(value, "current_revocation_epoch");
+  context.current_revocation_epoch =
+      UInteger(value, "current_revocation_epoch");
   context.now_utc_ns = Integer(value, "now_utc_ns");
   for (const auto& nonce : value.Find("consumed_nonces")->array())
     context.consumed_nonces.insert(nonce.as_string());
@@ -124,18 +129,22 @@ int main() {
     std::string error;
     if (!Json::Parse(std::string(std::istreambuf_iterator<char>(input),
                                  std::istreambuf_iterator<char>()),
-                     &document, &error))
-      throw std::runtime_error("cannot parse signed-artefact vectors: " + error);
+                     &document,
+                     &error))
+      throw std::runtime_error("cannot parse signed-artefact vectors: " +
+                               error);
     for (const auto& vector : document.Find("vectors")->array()) {
       const std::string name = Text(vector, "name");
       const auto artifact = ReadArtifact(*vector.Find("artifact"));
       const auto context = ReadContext(*vector.Find("context"));
       const bool expected = vector.Find("expected")->as_bool();
       std::string verification_error;
-      const bool actual = nirnay::VerifySignedArtifact(artifact, context, &verification_error);
+      const bool actual =
+          nirnay::VerifySignedArtifact(artifact, context, &verification_error);
       Check(actual == expected,
             name + " expected=" + (expected ? "VERIFY" : "REJECT") +
-                (actual ? " VERIFY" : " REJECT") + " error=" + verification_error);
+                (actual ? " VERIFY" : " REJECT") +
+                " error=" + verification_error);
       Check(Hex(nirnay::CanonicalArtifactPayloadCbor(artifact)) ==
                 Text(vector, "payload_cbor_hex"),
             name + " canonical payload bytes match independent vector");
@@ -148,8 +157,10 @@ int main() {
     }
   } catch (const std::exception& error) {
     ++failures;
-    std::cout << "FAIL: signed-artefact test exception: " << error.what() << "\n";
+    std::cout << "FAIL: signed-artefact test exception: " << error.what()
+              << "\n";
   }
-  std::cout << "signed_artifact_checks=" << checks << " failures=" << failures << "\n";
+  std::cout << "signed_artifact_checks=" << checks << " failures=" << failures
+            << "\n";
   return failures == 0 ? 0 : 1;
 }

@@ -55,12 +55,14 @@ void Encode(const Json& value, std::string* out);
 void EncodeObject(const Json::Object& object, std::string* out) {
   std::vector<std::pair<std::string, const Json*>> fields;
   fields.reserve(object.size());
-  for (const auto& [key, value] : object) fields.emplace_back(key, &value);
-  std::sort(fields.begin(), fields.end(), [](const auto& left, const auto& right) {
-    if (left.first.size() != right.first.size())
-      return left.first.size() < right.first.size();
-    return left.first < right.first;
-  });
+  for (const auto& [key, value] : object)
+    fields.emplace_back(key, &value);
+  std::sort(
+      fields.begin(), fields.end(), [](const auto& left, const auto& right) {
+        if (left.first.size() != right.first.size())
+          return left.first.size() < right.first.size();
+        return left.first < right.first;
+      });
   TypeArgument(5, fields.size(), out);
   for (const auto& [key, value] : fields) {
     Text(key, out);
@@ -86,7 +88,8 @@ void Encode(const Json& value, std::string* out) {
     }
     case Json::Type::kUInteger: {
       uint64_t number = 0;
-      if (!value.as_uinteger(&number)) Fail("invalid unsigned integer in signed artefact");
+      if (!value.as_uinteger(&number))
+        Fail("invalid unsigned integer in signed artefact");
       TypeArgument(0, number, out);
       return;
     }
@@ -96,7 +99,8 @@ void Encode(const Json& value, std::string* out) {
     case Json::Type::kArray: {
       const auto& array = value.array();
       TypeArgument(4, array.size(), out);
-      for (const auto& item : array) Encode(item, out);
+      for (const auto& item : array)
+        Encode(item, out);
       return;
     }
     case Json::Type::kObject:
@@ -123,19 +127,24 @@ bool LowerHex(const std::string& value, size_t size) {
 }
 
 std::vector<uint8_t> FromHex(const std::string& value) {
-  if (value.size() % 2 != 0) Fail("hex value has odd length");
+  if (value.size() % 2 != 0)
+    Fail("hex value has odd length");
   std::vector<uint8_t> out;
   out.reserve(value.size() / 2);
   for (size_t i = 0; i < value.size(); i += 2) {
     const auto nibble = [](char c) -> int {
-      if (c >= '0' && c <= '9') return c - '0';
-      if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-      if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+      if (c >= '0' && c <= '9')
+        return c - '0';
+      if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+      if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
       return -1;
     };
     const int high = nibble(value[i]);
     const int low = nibble(value[i + 1]);
-    if (high < 0 || low < 0) Fail("hex value is invalid");
+    if (high < 0 || low < 0)
+      Fail("hex value is invalid");
     out.push_back(static_cast<uint8_t>((high << 4) | low));
   }
   return out;
@@ -167,9 +176,10 @@ bool VerifyEd25519(const std::string& public_key_hex,
   const auto signature = FromHex(signature_hex);
   if (public_key.size() != 32 || signature.size() != 64)
     Fail("Ed25519 key or signature length is invalid");
-  EVP_PKEY* raw_key = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nullptr,
-                                                  public_key.data(), public_key.size());
-  if (raw_key == nullptr) return false;
+  EVP_PKEY* raw_key = EVP_PKEY_new_raw_public_key(
+      EVP_PKEY_ED25519, nullptr, public_key.data(), public_key.size());
+  if (raw_key == nullptr)
+    return false;
   EVP_MD_CTX* context = EVP_MD_CTX_new();
   if (context == nullptr) {
     EVP_PKEY_free(raw_key);
@@ -177,9 +187,12 @@ bool VerifyEd25519(const std::string& public_key_hex,
   }
   bool valid = false;
   if (EVP_DigestVerifyInit(context, nullptr, nullptr, nullptr, raw_key) == 1) {
-    valid = EVP_DigestVerify(context, signature.data(), signature.size(),
-                             reinterpret_cast<const unsigned char*>(message.data()),
-                             message.size()) == 1;
+    valid =
+        EVP_DigestVerify(context,
+                         signature.data(),
+                         signature.size(),
+                         reinterpret_cast<const unsigned char*>(message.data()),
+                         message.size()) == 1;
   }
   EVP_MD_CTX_free(context);
   EVP_PKEY_free(raw_key);
@@ -222,18 +235,30 @@ bool ParseSignedArtifact(const quant::Json& document,
                          SignedArtifact* out,
                          std::string* error) {
   if (out == nullptr) {
-    if (error != nullptr) *error = "signed artifact output is required";
+    if (error != nullptr)
+      *error = "signed artifact output is required";
     return false;
   }
   try {
-    static const std::set<std::string> keys = {
-        "artifact_type", "schema_version", "issuer", "key_id", "audience",
-        "issued_at_ns", "not_before_ns", "expires_at_ns", "nonce_hex",
-        "policy_revision", "revocation_epoch", "payload", "signature_hex"};
-    if (document.type() != Json::Type::kObject || document.object().size() != keys.size())
+    static const std::set<std::string> keys = {"artifact_type",
+                                               "schema_version",
+                                               "issuer",
+                                               "key_id",
+                                               "audience",
+                                               "issued_at_ns",
+                                               "not_before_ns",
+                                               "expires_at_ns",
+                                               "nonce_hex",
+                                               "policy_revision",
+                                               "revocation_epoch",
+                                               "payload",
+                                               "signature_hex"};
+    if (document.type() != Json::Type::kObject ||
+        document.object().size() != keys.size())
       Fail("stored signed artifact is incomplete or has extras");
     for (const auto& [key, value] : document.object())
-      if (keys.count(key) == 0) Fail("unknown stored signed artifact field");
+      if (keys.count(key) == 0)
+        Fail("unknown stored signed artifact field");
     const auto& object = document.object();
     const auto text = [&](const char* key) {
       const auto found = object.find(key);
@@ -250,7 +275,8 @@ bool ParseSignedArtifact(const quant::Json& document,
     };
     SignedArtifact candidate;
     const std::string type = text("artifact_type");
-    if (type == "ROUTE_PERMISSION") candidate.type = ArtifactType::kRoutePermission;
+    if (type == "ROUTE_PERMISSION")
+      candidate.type = ArtifactType::kRoutePermission;
     else if (type == "INSTRUMENT_REGISTRY_RELEASE")
       candidate.type = ArtifactType::kInstrumentRegistryRelease;
     else if (type == "RISK_AUTHORIZATION")
@@ -258,7 +284,8 @@ bool ParseSignedArtifact(const quant::Json& document,
     else
       Fail("stored signed artifact type is unsupported");
     const int64_t schema = integer("schema_version");
-    if (schema != 1) Fail("stored signed artifact schema is unsupported");
+    if (schema != 1)
+      Fail("stored signed artifact schema is unsupported");
     candidate.schema_version = static_cast<uint64_t>(schema);
     candidate.issuer = text("issuer");
     candidate.key_id = text("key_id");
@@ -271,27 +298,32 @@ bool ParseSignedArtifact(const quant::Json& document,
     candidate.issued_at_ns = integer("issued_at_ns");
     candidate.not_before_ns = integer("not_before_ns");
     candidate.expires_at_ns = integer("expires_at_ns");
-    if (candidate.issued_at_ns <= 0 || candidate.not_before_ns < candidate.issued_at_ns ||
+    if (candidate.issued_at_ns <= 0 ||
+        candidate.not_before_ns < candidate.issued_at_ns ||
         candidate.expires_at_ns <= candidate.not_before_ns)
       Fail("stored signed artifact validity is invalid");
     const int64_t epoch = integer("revocation_epoch");
-    if (epoch < 0) Fail("stored signed artifact revocation epoch is negative");
+    if (epoch < 0)
+      Fail("stored signed artifact revocation epoch is negative");
     candidate.revocation_epoch = static_cast<uint64_t>(epoch);
     const std::string nonce = text("nonce_hex");
-    if (!LowerHex(nonce, 32)) Fail("stored signed artifact nonce encoding is invalid");
+    if (!LowerHex(nonce, 32))
+      Fail("stored signed artifact nonce encoding is invalid");
     const auto nonce_bytes = FromHex(nonce);
     candidate.nonce.assign(nonce_bytes.begin(), nonce_bytes.end());
     candidate.signature_hex = text("signature_hex");
     if (!LowerHex(candidate.signature_hex, 128))
       Fail("stored signed artifact signature encoding is invalid");
     const auto payload = object.find("payload");
-    if (payload == object.end() || payload->second.type() != Json::Type::kObject)
+    if (payload == object.end() ||
+        payload->second.type() != Json::Type::kObject)
       Fail("stored signed artifact payload must be an object");
     candidate.payload = payload->second.object();
     *out = std::move(candidate);
     return true;
   } catch (const std::exception& exception) {
-    if (error != nullptr) *error = exception.what();
+    if (error != nullptr)
+      *error = exception.what();
     return false;
   }
 }
@@ -301,12 +333,14 @@ void EncodeArtifactObject(const Json::Object& object,
                           std::string* out) {
   std::vector<std::pair<std::string, const Json*>> fields;
   fields.reserve(object.size());
-  for (const auto& [key, value] : object) fields.emplace_back(key, &value);
-  std::sort(fields.begin(), fields.end(), [](const auto& left, const auto& right) {
-    if (left.first.size() != right.first.size())
-      return left.first.size() < right.first.size();
-    return left.first < right.first;
-  });
+  for (const auto& [key, value] : object)
+    fields.emplace_back(key, &value);
+  std::sort(
+      fields.begin(), fields.end(), [](const auto& left, const auto& right) {
+        if (left.first.size() != right.first.size())
+          return left.first.size() < right.first.size();
+        return left.first < right.first;
+      });
   TypeArgument(5, fields.size(), out);
   for (const auto& [key, value] : fields) {
     Text(key, out);
@@ -350,7 +384,8 @@ std::string CoseSign1SigningPayload(const SignedArtifact& artifact) {
 }
 
 std::string RiskAuthorizationReplayScope(const SignedArtifact& artifact) {
-  if (artifact.type != ArtifactType::kRiskAuthorization || artifact.nonce.size() != 16)
+  if (artifact.type != ArtifactType::kRiskAuthorization ||
+      artifact.nonce.size() != 16)
     Fail("risk replay scope requires a valid risk artifact nonce");
   return ArtifactTypeName(artifact.type) + "|" + artifact.issuer + "|" +
          artifact.audience + "|" + HexEncode(artifact.nonce);
@@ -373,12 +408,15 @@ bool VerifySignedArtifact(const SignedArtifact& artifact,
                           const ArtifactVerificationContext& context,
                           std::string* error) {
   try {
-    if (artifact.schema_version != 1) Fail("unsupported signed-artefact schema");
-    if (artifact.type != context.expected_type) Fail("signed artefact type mismatch");
+    if (artifact.schema_version != 1)
+      Fail("unsupported signed-artefact schema");
+    if (artifact.type != context.expected_type)
+      Fail("signed artefact type mismatch");
     ValidateText(artifact.issuer, "issuer");
     ValidateText(artifact.key_id, "key_id");
     ValidateText(artifact.audience, "audience");
-    if (artifact.nonce.size() != 16) Fail("signed artefact nonce must be 16 bytes");
+    if (artifact.nonce.size() != 16)
+      Fail("signed artefact nonce must be 16 bytes");
     ValidateText(artifact.policy_revision, "policy_revision");
     if (artifact.issuer != context.expected_issuer)
       Fail("signed artefact issuer is not expected by this verifier");
@@ -407,12 +445,15 @@ bool VerifySignedArtifact(const SignedArtifact& artifact,
     if (artifact.revocation_epoch != context.current_revocation_epoch)
       Fail("revocation snapshot epoch mismatch");
     if (artifact.type == ArtifactType::kRiskAuthorization &&
-        context.consumed_nonces.count(RiskAuthorizationReplayScope(artifact)) != 0)
+        context.consumed_nonces.count(RiskAuthorizationReplayScope(artifact)) !=
+            0)
       Fail("risk authorization nonce was already consumed");
-    auto key = context.trusted_keys.find(artifact.issuer + "|" + artifact.key_id);
+    auto key =
+        context.trusted_keys.find(artifact.issuer + "|" + artifact.key_id);
     if (key == context.trusted_keys.end())
       key = context.trusted_keys.find(artifact.key_id);
-    if (key == context.trusted_keys.end()) Fail("unknown signing key");
+    if (key == context.trusted_keys.end())
+      Fail("unknown signing key");
     if (key->second.issuer != artifact.issuer)
       Fail("signed artefact issuer mismatch");
     if (key->second.purpose != ArtifactTypeName(artifact.type))
@@ -425,12 +466,14 @@ bool VerifySignedArtifact(const SignedArtifact& artifact,
     if (!LowerHex(key->second.public_key_hex, 64) ||
         !LowerHex(artifact.signature_hex, 128))
       Fail("artefact key or signature encoding is invalid");
-    if (!VerifyEd25519(key->second.public_key_hex, artifact.signature_hex,
+    if (!VerifyEd25519(key->second.public_key_hex,
+                       artifact.signature_hex,
                        CoseSign1SigningPayload(artifact)))
       Fail("Ed25519 signature verification failed");
     return true;
   } catch (const std::exception& exception) {
-    if (error != nullptr) *error = exception.what();
+    if (error != nullptr)
+      *error = exception.what();
     return false;
   }
 }

@@ -1,5 +1,6 @@
 // Generated from contracts/instrument-identity-v1.schema.json.
-#pragma once
+#ifndef NIRNAY_QUANT_INSTRUMENT_IDENTITY_RULES_HPP_
+#define NIRNAY_QUANT_INSTRUMENT_IDENTITY_RULES_HPP_
 
 #include <map>
 #include <string>
@@ -127,3 +128,5 @@ ReferenceFields() {
 }
 
 }  // namespace quant::instrument_rules
+
+#endif  // NIRNAY_QUANT_INSTRUMENT_IDENTITY_RULES_HPP_

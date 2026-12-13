@@ -41,10 +41,12 @@ void ValidateText(const std::string& value, const char* field) {
 }
 
 ArtifactType Purpose(const std::string& value) {
-  if (value == "ROUTE_PERMISSION") return ArtifactType::kRoutePermission;
+  if (value == "ROUTE_PERMISSION")
+    return ArtifactType::kRoutePermission;
   if (value == "INSTRUMENT_REGISTRY_RELEASE")
     return ArtifactType::kInstrumentRegistryRelease;
-  if (value == "RISK_AUTHORIZATION") return ArtifactType::kRiskAuthorization;
+  if (value == "RISK_AUTHORIZATION")
+    return ArtifactType::kRiskAuthorization;
   Fail("unsupported trusted-key purpose");
 }
 
@@ -60,27 +62,36 @@ TrustedSnapshot ReadTrustedSnapshot(const quant::Json& document,
                                     std::optional<uint64_t> previous_epoch) {
   static const std::set<std::string> allowed_top = {
       "schema_version", "epoch", "keys", "snapshot_digest"};
-  if (document.type() != Json::Type::kObject) Fail("trust snapshot must be an object");
+  if (document.type() != Json::Type::kObject)
+    Fail("trust snapshot must be an object");
   for (const auto& [key, value] : document.object())
-    if (allowed_top.count(key) == 0) Fail("unknown trust snapshot field");
+    if (allowed_top.count(key) == 0)
+      Fail("unknown trust snapshot field");
   if (Integer(document, "schema_version") != 1)
     Fail("unsupported trust snapshot schema");
   if (Text(document, "snapshot_digest") != SnapshotDigest(document))
     Fail("trust snapshot digest mismatch");
   TrustedSnapshot snapshot;
   snapshot.epoch = Integer(document, "epoch");
-  if (snapshot.epoch == 0) Fail("trust snapshot epoch must be positive");
+  if (snapshot.epoch == 0)
+    Fail("trust snapshot epoch must be positive");
   if (previous_epoch.has_value() && snapshot.epoch <= *previous_epoch)
     Fail("trust snapshot epoch rollback");
   const Json* keys = document.Find("keys");
   if (keys == nullptr || keys->type() != Json::Type::kArray)
     Fail("trust snapshot keys must be an array");
   for (const auto& key : keys->array()) {
-    static const std::set<std::string> allowed = {
-        "issuer", "key_id", "public_key_hex", "purpose", "audiences", "revoked_at_epoch"};
-    if (key.type() != Json::Type::kObject) Fail("trusted key must be an object");
+    static const std::set<std::string> allowed = {"issuer",
+                                                  "key_id",
+                                                  "public_key_hex",
+                                                  "purpose",
+                                                  "audiences",
+                                                  "revoked_at_epoch"};
+    if (key.type() != Json::Type::kObject)
+      Fail("trusted key must be an object");
     for (const auto& [name, value] : key.object())
-      if (allowed.count(name) == 0) Fail("unknown trusted key field");
+      if (allowed.count(name) == 0)
+        Fail("unknown trusted key field");
     const std::string issuer = Text(key, "issuer");
     const std::string key_id = Text(key, "key_id");
     const std::string public_key = Text(key, "public_key_hex");
@@ -88,7 +99,8 @@ TrustedSnapshot ReadTrustedSnapshot(const quant::Json& document,
     ValidateText(issuer, "issuer");
     ValidateText(key_id, "key_id");
     ValidateText(purpose, "purpose");
-    if (!LowerHex64(public_key)) Fail("trusted public key encoding is invalid");
+    if (!LowerHex64(public_key))
+      Fail("trusted public key encoding is invalid");
     TrustedArtifactKey trusted;
     trusted.issuer = issuer;
     trusted.purpose = purpose;

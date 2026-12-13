@@ -16,7 +16,8 @@ using quant::Json;
 }
 
 bool Reject(std::string* error, const std::string& reason) {
-  if (error != nullptr) *error = reason;
+  if (error != nullptr)
+    *error = reason;
   return false;
 }
 
@@ -39,7 +40,8 @@ std::string Text(const Json::Object& object, const char* key) {
   if (found == object.end() || found->second.type() != Json::Type::kString)
     Fail(std::string("missing string: ") + key);
   const std::string result = found->second.as_string();
-  if (!Token(result)) Fail(std::string("invalid route text field: ") + key);
+  if (!Token(result))
+    Fail(std::string("invalid route text field: ") + key);
   return result;
 }
 
@@ -53,7 +55,8 @@ int64_t Integer(const Json::Object& object, const char* key) {
 
 uint64_t UInteger(const Json::Object& object, const char* key) {
   const int64_t result = Integer(object, key);
-  if (result < 0) Fail(std::string("negative unsigned integer: ") + key);
+  if (result < 0)
+    Fail(std::string("negative unsigned integer: ") + key);
   return static_cast<uint64_t>(result);
 }
 
@@ -80,17 +83,31 @@ std::set<std::string> StringSet(const Json::Object& object, const char* key) {
 }
 
 RoutePermission Parse(const Json::Object& payload) {
-  static const std::set<std::string> allowed = {
-      "legal_entity", "account_id", "broker", "venue", "segment",
-      "product", "algorithm_id", "data_rights_id", "approval_id",
-      "approval_bundle_sha256", "trusted_root_revision", "status",
-      "approvers", "instrument_scope", "order_types", "time_in_force",
-      "max_notional_paise", "valid_from_utc_ns", "expires_at_utc_ns",
-      "fencing_epoch"};
+  static const std::set<std::string> allowed = {"legal_entity",
+                                                "account_id",
+                                                "broker",
+                                                "venue",
+                                                "segment",
+                                                "product",
+                                                "algorithm_id",
+                                                "data_rights_id",
+                                                "approval_id",
+                                                "approval_bundle_sha256",
+                                                "trusted_root_revision",
+                                                "status",
+                                                "approvers",
+                                                "instrument_scope",
+                                                "order_types",
+                                                "time_in_force",
+                                                "max_notional_paise",
+                                                "valid_from_utc_ns",
+                                                "expires_at_utc_ns",
+                                                "fencing_epoch"};
   if (payload.size() != allowed.size())
     Fail("signed route payload is incomplete or has extras");
   for (const auto& [key, value] : payload)
-    if (allowed.count(key) == 0) Fail("unknown signed route payload field");
+    if (allowed.count(key) == 0)
+      Fail("unknown signed route payload field");
   RoutePermission permission;
   permission.legal_entity = Text(payload, "legal_entity");
   permission.account_id = Text(payload, "account_id");
@@ -134,9 +151,11 @@ void Validate(const SignedArtifact& artifact,
       permission.max_notional_paise <= 0 || permission.fencing_epoch == 0)
     Fail("signed route product, limit or fencing epoch is invalid");
   for (const auto& value : permission.order_types)
-    if (value != "LIMIT" && value != "MARKET") Fail("unsupported signed order type");
+    if (value != "LIMIT" && value != "MARKET")
+      Fail("unsupported signed order type");
   for (const auto& value : permission.time_in_force)
-    if (value != "DAY" && value != "IOC") Fail("unsupported signed time in force");
+    if (value != "DAY" && value != "IOC")
+      Fail("unsupported signed time in force");
   if (permission.valid_from_utc_ns < artifact.not_before_ns ||
       permission.valid_from_utc_ns < artifact.issued_at_ns ||
       permission.expires_at_utc_ns <= permission.valid_from_utc_ns ||
@@ -154,40 +173,44 @@ bool ReadSignedRoutePermission(const SignedArtifact& artifact,
                                int64_t now_utc_ns,
                                RoutePermission* out,
                                std::string* error) {
-  if (out == nullptr) return Reject(error, "signed route output is required");
+  if (out == nullptr)
+    return Reject(error, "signed route output is required");
   try {
     ArtifactVerificationContext timed = context;
     timed.now_utc_ns = now_utc_ns;
-    if (!VerifySignedArtifact(artifact, timed, error)) return false;
+    if (!VerifySignedArtifact(artifact, timed, error))
+      return false;
     RoutePermission candidate = Parse(artifact.payload);
     Validate(artifact, context, candidate, now_utc_ns);
     *out = std::move(candidate);
     return true;
   } catch (const std::exception& exception) {
-    if (error != nullptr) *error = exception.what();
+    if (error != nullptr)
+      *error = exception.what();
     return false;
   }
 }
 
 SignedRouteAuthorizationVerifier::SignedRouteAuthorizationVerifier(
-    SignedArtifact artifact,
-    ArtifactVerificationContext context)
-    : artifact_(std::move(artifact)), context_(std::move(context)) {}
+    SignedArtifact artifact, ArtifactVerificationContext context)
+    : artifact_(std::move(artifact)), context_(std::move(context)) {
+}
 
-bool SignedRouteAuthorizationVerifier::Verify(
-    const RoutePermission& permission,
-    int64_t now_utc_ns,
-    std::string* error) const {
+bool SignedRouteAuthorizationVerifier::Verify(const RoutePermission& permission,
+                                              int64_t now_utc_ns,
+                                              std::string* error) const {
   try {
     RoutePermission signed_permission;
-    if (!ReadSignedRoutePermission(artifact_, context_, now_utc_ns,
-                                   &signed_permission, error))
+    if (!ReadSignedRoutePermission(
+            artifact_, context_, now_utc_ns, &signed_permission, error))
       return false;
-    if (RoutePermissionDigest(signed_permission) != RoutePermissionDigest(permission))
+    if (RoutePermissionDigest(signed_permission) !=
+        RoutePermissionDigest(permission))
       return Reject(error, "route permission does not match signed payload");
     return true;
   } catch (const std::exception& exception) {
-    if (error != nullptr) *error = exception.what();
+    if (error != nullptr)
+      *error = exception.what();
     return false;
   }
 }
@@ -198,11 +221,13 @@ bool SignedRouteAuthorizationVerifier::VerifyForProposal(
     int64_t now_utc_ns,
     std::string* error) const {
   try {
-    if (!Verify(permission, now_utc_ns, error)) return false;
+    if (!Verify(permission, now_utc_ns, error))
+      return false;
     ValidateOrderProposal(proposal, now_utc_ns);
     if (permission.algorithm_id != proposal.strategy_artifact_sha256)
       Fail("order strategy artifact is outside signed route authority");
-    if (permission.instrument_scope.count(proposal.canonical_instrument_id) == 0 ||
+    if (permission.instrument_scope.count(proposal.canonical_instrument_id) ==
+            0 ||
         permission.order_types.count(proposal.order_type) == 0 ||
         permission.time_in_force.count(proposal.time_in_force) == 0 ||
         permission.product != proposal.product)
@@ -218,7 +243,8 @@ bool SignedRouteAuthorizationVerifier::VerifyForProposal(
       Fail("order lifetime exceeds signed route validity");
     return true;
   } catch (const std::exception& exception) {
-    if (error != nullptr) *error = exception.what();
+    if (error != nullptr)
+      *error = exception.what();
     return false;
   }
 }

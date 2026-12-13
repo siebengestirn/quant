@@ -784,19 +784,31 @@ bool ParseResolutionProof(const Json& document,
                           ResolutionProof* out,
                           std::string* error) {
   static const std::set<std::string> keys = {
-      "canonical_instrument_id", "exchange", "identity_contract_digest",
-      "identity_definition_digest", "identity_resolution_digest",
-      "instrument_class", "known_at_utc_ns", "listing_id",
-      "listing_observation_digest", "market_date", "provider",
-      "provider_instrument_id", "provider_mapping_observation_digest",
-      "registry_revision_digest", "resolution_status", "segment"};
-  if (out == nullptr) return Fail(error, "resolution proof output is required");
+      "canonical_instrument_id",
+      "exchange",
+      "identity_contract_digest",
+      "identity_definition_digest",
+      "identity_resolution_digest",
+      "instrument_class",
+      "known_at_utc_ns",
+      "listing_id",
+      "listing_observation_digest",
+      "market_date",
+      "provider",
+      "provider_instrument_id",
+      "provider_mapping_observation_digest",
+      "registry_revision_digest",
+      "resolution_status",
+      "segment"};
+  if (out == nullptr)
+    return Fail(error, "resolution proof output is required");
   if (document.type() != Json::Type::kObject ||
       !ExactKeys(document.object(), keys))
     return Fail(error, "resolution proof is incomplete or has extras");
   const auto& object = document.object();
   for (const auto& [name, value] : object) {
-    if (name == "known_at_utc_ns") continue;
+    if (name == "known_at_utc_ns")
+      continue;
     if (!StringMember(object, name) || !Token(value.as_string()))
       return Fail(error, "resolution proof text member is invalid");
   }
@@ -815,21 +827,28 @@ bool ParseResolutionProof(const Json& document,
   if (!object.at("known_at_utc_ns").as_integer(&known_at) || known_at <= 0)
     return Fail(error, "resolution proof knowledge time is invalid");
   ResolutionProof parsed;
-  parsed.canonical_instrument_id = object.at("canonical_instrument_id").as_string();
+  parsed.canonical_instrument_id =
+      object.at("canonical_instrument_id").as_string();
   parsed.exchange = object.at("exchange").as_string();
-  parsed.identity_contract_digest = object.at("identity_contract_digest").as_string();
-  parsed.identity_definition_digest = object.at("identity_definition_digest").as_string();
-  parsed.identity_resolution_digest = object.at("identity_resolution_digest").as_string();
+  parsed.identity_contract_digest =
+      object.at("identity_contract_digest").as_string();
+  parsed.identity_definition_digest =
+      object.at("identity_definition_digest").as_string();
+  parsed.identity_resolution_digest =
+      object.at("identity_resolution_digest").as_string();
   parsed.instrument_class = object.at("instrument_class").as_string();
   parsed.known_at_utc_ns = known_at;
   parsed.listing_id = object.at("listing_id").as_string();
-  parsed.listing_observation_digest = object.at("listing_observation_digest").as_string();
+  parsed.listing_observation_digest =
+      object.at("listing_observation_digest").as_string();
   parsed.market_date = object.at("market_date").as_string();
   parsed.provider = object.at("provider").as_string();
-  parsed.provider_instrument_id = object.at("provider_instrument_id").as_string();
+  parsed.provider_instrument_id =
+      object.at("provider_instrument_id").as_string();
   parsed.provider_mapping_observation_digest =
       object.at("provider_mapping_observation_digest").as_string();
-  parsed.registry_revision_digest = object.at("registry_revision_digest").as_string();
+  parsed.registry_revision_digest =
+      object.at("registry_revision_digest").as_string();
   parsed.resolution_status = object.at("resolution_status").as_string();
   parsed.segment = object.at("segment").as_string();
   if (parsed.resolution_status != "RESOLVED")

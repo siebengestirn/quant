@@ -89,6 +89,13 @@ below; production and independent acceptance remain absent.
   against a disposable loopback PostgreSQL cluster created for the test;
   the fixture verifier remains test-only and production trust/broker
   evidence remains open.
+- Style-guide audit (2026-12-13): measured against
+  `docs/engineering/style-guide.md` and its references. Ruff clean; SQL,
+  JSON-fixture, Markdown, and q contracts compliant as recorded in the
+  guide's audit record. Remediated: 581 clang-format violations across
+  22 C++ files (formatting-only, verified on Release/ASan/TSan) and
+  `#pragma once` converted to path-unique `#define` guards including the
+  generator template. clang-tidy is not run anywhere (TD-054).
 - Signed admission on Release and ASan/UBSan: **32 passed, 0 failures** on each
   lane, including 21 PostgreSQL checks.
 - ASan/UBSan component checks: signed artifacts 136, trust root 8,

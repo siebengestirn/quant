@@ -30,7 +30,8 @@ std::string Text(const Json& object, const char* key) {
 int64_t Integer(const Json& object, const char* key) {
   const auto& fields = object.object();
   const auto found = fields.find(key);
-  if (found == fields.end()) throw std::runtime_error(std::string("missing integer: ") + key);
+  if (found == fields.end())
+    throw std::runtime_error(std::string("missing integer: ") + key);
   int64_t result = 0;
   if (!found->second.as_integer(&result))
     throw std::runtime_error(std::string("missing integer: ") + key);
@@ -39,7 +40,8 @@ int64_t Integer(const Json& object, const char* key) {
 
 uint64_t UInteger(const Json& object, const char* key) {
   const int64_t result = Integer(object, key);
-  if (result < 0) throw std::runtime_error(std::string("negative unsigned integer: ") + key);
+  if (result < 0)
+    throw std::runtime_error(std::string("negative unsigned integer: ") + key);
   return static_cast<uint64_t>(result);
 }
 
@@ -49,21 +51,25 @@ Json Load(const std::string& path) {
   std::string error;
   if (!Json::Parse(std::string(std::istreambuf_iterator<char>(input),
                                std::istreambuf_iterator<char>()),
-                   &document, &error))
+                   &document,
+                   &error))
     throw std::runtime_error("cannot parse " + path + ": " + error);
   return document;
 }
 
 std::string BytesFromHex(const std::string& value) {
-  if (value.size() % 2 != 0) throw std::runtime_error("invalid hex byte count");
+  if (value.size() % 2 != 0)
+    throw std::runtime_error("invalid hex byte count");
   std::string out;
   out.reserve(value.size() / 2);
   for (size_t i = 0; i < value.size(); i += 2)
-    out.push_back(static_cast<char>(std::stoi(value.substr(i, 2), nullptr, 16)));
+    out.push_back(
+        static_cast<char>(std::stoi(value.substr(i, 2), nullptr, 16)));
   return out;
 }
 
-SignedArtifact RouteArtifact(const std::string& name = "valid_route_permission") {
+SignedArtifact RouteArtifact(
+    const std::string& name = "valid_route_permission") {
   const Json document = Load("tests/fixtures/signed-artifacts/vectors-v1.json");
   const Json* selected = nullptr;
   for (const auto& candidate : document.Find("vectors")->array()) {
@@ -72,7 +78,8 @@ SignedArtifact RouteArtifact(const std::string& name = "valid_route_permission")
       break;
     }
   }
-  if (selected == nullptr) throw std::runtime_error("missing route vector: " + name);
+  if (selected == nullptr)
+    throw std::runtime_error("missing route vector: " + name);
   const Json& value = *selected;
   SignedArtifact artifact;
   artifact.type = ArtifactType::kRoutePermission;
@@ -106,32 +113,51 @@ int main() {
   try {
     const auto artifact = RouteArtifact();
     const auto rotated_artifact = RouteArtifact("rotated_route_permission");
-    const Json vectors_document = Load("tests/fixtures/signed-artifacts/vectors-v1.json");
-    const auto now = Integer(*vectors_document.Find("vectors")->array()[0].Find("context"), "now_utc_ns");
+    const Json vectors_document =
+        Load("tests/fixtures/signed-artifacts/vectors-v1.json");
+    const auto now =
+        Integer(*vectors_document.Find("vectors")->array()[0].Find("context"),
+                "now_utc_ns");
     const auto snapshot = nirnay::ReadTrustedSnapshot(
         Load("tests/fixtures/trust-root/snapshot-v5.json"), std::nullopt);
-    const auto context = nirnay::TrustVerificationContext(
-        snapshot, ArtifactType::kRoutePermission,
-        "nirnay-test-operations-authority", "nirnay-execution-test",
-        "route-policy-test-v1", now, 300000000000000000ULL, PayloadDigest());
+    const auto context =
+        nirnay::TrustVerificationContext(snapshot,
+                                         ArtifactType::kRoutePermission,
+                                         "nirnay-test-operations-authority",
+                                         "nirnay-execution-test",
+                                         "route-policy-test-v1",
+                                         now,
+                                         300000000000000000ULL,
+                                         PayloadDigest());
     std::string error;
     Check(nirnay::VerifySignedArtifact(artifact, context, &error),
           "valid trust snapshot and route artefact verify");
     const auto rotated = nirnay::ReadTrustedSnapshot(
         Load("tests/fixtures/trust-root/snapshot-v6.json"), snapshot.epoch);
     const auto rotated_context = nirnay::TrustVerificationContext(
-        rotated, ArtifactType::kRoutePermission,
-        "nirnay-test-operations-authority", "nirnay-execution-test",
-        "route-policy-test-v1", now, 300000000000000000ULL,
+        rotated,
+        ArtifactType::kRoutePermission,
+        "nirnay-test-operations-authority",
+        "nirnay-execution-test",
+        "route-policy-test-v1",
+        now,
+        300000000000000000ULL,
         PayloadDigest("rotated_route_permission"));
-    Check(nirnay::VerifySignedArtifact(rotated_artifact, rotated_context, &error),
-          "trust snapshot rotation advances epoch without changing verification");
+    Check(
+        nirnay::VerifySignedArtifact(rotated_artifact, rotated_context, &error),
+        "trust snapshot rotation advances epoch without changing verification");
     const auto revoked = nirnay::ReadTrustedSnapshot(
-        Load("tests/fixtures/trust-root/snapshot-v7-revoked.json"), rotated.epoch);
-    const auto revoked_context = nirnay::TrustVerificationContext(
-        revoked, ArtifactType::kRoutePermission,
-        "nirnay-test-operations-authority", "nirnay-execution-test",
-        "route-policy-test-v1", now, 300000000000000000ULL, PayloadDigest());
+        Load("tests/fixtures/trust-root/snapshot-v7-revoked.json"),
+        rotated.epoch);
+    const auto revoked_context =
+        nirnay::TrustVerificationContext(revoked,
+                                         ArtifactType::kRoutePermission,
+                                         "nirnay-test-operations-authority",
+                                         "nirnay-execution-test",
+                                         "route-policy-test-v1",
+                                         now,
+                                         300000000000000000ULL,
+                                         PayloadDigest());
     Check(!nirnay::VerifySignedArtifact(artifact, revoked_context, &error),
           "revoked signing key is rejected");
     bool rollback = false;
@@ -166,8 +192,11 @@ int main() {
       text.assign(std::istreambuf_iterator<char>(input),
                   std::istreambuf_iterator<char>());
     }
-    const auto original_digest = Text(Load("tests/fixtures/trust-root/snapshot-v5.json"), "snapshot_digest");
-    text.replace(text.find(original_digest), original_digest.size(), std::string(64, '0'));
+    const auto original_digest = Text(
+        Load("tests/fixtures/trust-root/snapshot-v5.json"), "snapshot_digest");
+    text.replace(text.find(original_digest),
+                 original_digest.size(),
+                 std::string(64, '0'));
     Json bad_digest;
     std::string parse_error;
     if (!Json::Parse(text, &bad_digest, &parse_error))
@@ -179,16 +208,23 @@ int main() {
       digest_rejected = true;
     }
     Check(digest_rejected, "snapshot digest substitution is rejected");
-    const auto wrong_audience_context = nirnay::TrustVerificationContext(
-        snapshot, ArtifactType::kRoutePermission,
-        "nirnay-test-operations-authority", "other-audience",
-        "route-policy-test-v1", now, 300000000000000000ULL, PayloadDigest());
-    Check(!nirnay::VerifySignedArtifact(artifact, wrong_audience_context, &error),
-          "key audience restriction is enforced");
+    const auto wrong_audience_context =
+        nirnay::TrustVerificationContext(snapshot,
+                                         ArtifactType::kRoutePermission,
+                                         "nirnay-test-operations-authority",
+                                         "other-audience",
+                                         "route-policy-test-v1",
+                                         now,
+                                         300000000000000000ULL,
+                                         PayloadDigest());
+    Check(
+        !nirnay::VerifySignedArtifact(artifact, wrong_audience_context, &error),
+        "key audience restriction is enforced");
   } catch (const std::exception& error) {
     ++failures;
     std::cout << "FAIL: trust-root test exception: " << error.what() << "\n";
   }
-  std::cout << "trust_root_checks=" << checks << " failures=" << failures << "\n";
+  std::cout << "trust_root_checks=" << checks << " failures=" << failures
+            << "\n";
   return failures == 0 ? 0 : 1;
 }

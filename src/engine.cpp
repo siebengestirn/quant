@@ -1,6 +1,5 @@
 #include "quant.hpp"
 
-
 #include <atomic>
 #include <cerrno>
 #include <charconv>
@@ -167,7 +166,8 @@ bool SourceAdmissible(const Quote& source,
     if (!ValidateCaptureProvenance(source.provenance_capture_sha256,
                                    source.provenance_entitlement_ref,
                                    source.provenance_observed_at_ms,
-                                   !isolated_fixture, &provenance_error))
+                                   !isolated_fixture,
+                                   &provenance_error))
       return fail(provenance_error);
   }
   if (source.canonical_instrument_id.empty())
@@ -1667,9 +1667,8 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
           entitlement == nullptr ? "" : entitlement->as_string();
       const Json* observed_at = payload.Find("provenance_observed_at_ms");
       quote.provenance_observed_at_ms =
-          observed_at == nullptr
-              ? 0
-              : static_cast<int64_t>(observed_at->as_int(0));
+          observed_at == nullptr ? 0
+                                 : static_cast<int64_t>(observed_at->as_int(0));
       std::string admissibility_error;
       if (!SourceAdmissible(quote, &admissibility_error)) {
         result.status = PipelineStatus::kFailed;
@@ -3458,9 +3457,8 @@ bool ExchangeCalendar::CoversMarketDate(const std::string& market_date) const {
       });
 }
 
-bool ExchangeCalendar::CoversMarketDateRange(
-    const std::string& from_date,
-    const std::string& to_date) const {
+bool ExchangeCalendar::CoversMarketDateRange(const std::string& from_date,
+                                             const std::string& to_date) const {
   return !sessions_.empty() && IsCanonicalExchangeDate(from_date) &&
          IsCanonicalExchangeDate(to_date) && from_date <= to_date &&
          sessions_.front().market_date <= from_date &&
@@ -3468,8 +3466,7 @@ bool ExchangeCalendar::CoversMarketDateRange(
 }
 
 std::vector<std::string> ExchangeCalendar::ExpectedMarketDates(
-    const std::string& from_date,
-    const std::string& to_date) const {
+    const std::string& from_date, const std::string& to_date) const {
   std::vector<std::string> expected;
   if (!CoversMarketDateRange(from_date, to_date))
     return expected;

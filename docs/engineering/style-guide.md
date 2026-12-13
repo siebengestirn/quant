@@ -138,3 +138,33 @@ clang-format, clang-tidy, schema tests, and native/database tests complement it.
 No ignore file, per-file waiver, broad suppression, or formatter-generated
 release claim is permitted. Every exception to a style preference must be a
 documented compatibility or correctness requirement owned by a named reviewer.
+
+## Local audit record — 13 December 2026
+
+Measured against this contract and the reference policies above:
+
+- Python: pinned Ruff is clean over the package sources, scripts, and
+  tests.
+  No relative imports, `sys.path` mutation, mutable defaults, or bare
+  `except:` in the package. Production `assert` is confined to the
+  synthetic self-test in `research.legacy`; remaining `except Exception`
+  sites convert at a boundary or roll back and re-raise.
+- JSON: canonical editable files conform and are gated by
+  `scripts/style_contract.py`. The tracked non-canonical files are
+  classified raw fixtures, exempt from rewriting and still parsed and
+  schema-validated.
+- Markdown: lines over 80 columns are link lines only (a Google guide
+  exception).
+- PostgreSQL: no `SELECT *`; values are parameterized through the
+  `PQexecParams` wrapper; literal `PQexec` is limited to COMMIT and
+  ROLLBACK.
+- q: no line exceeds 80 columns (`q/qstyle.toml`). The qbists
+  50-character guidance is not retroactively enforced on existing code.
+- C++: every header compiles standalone; include guards are path-unique
+  `#define` guards (including `include/quant/`); no `.h` files or
+  `using namespace` in headers. The 581 clang-format violations found
+  by audit were remediated in a dedicated formatting-only change,
+  verified by full Release, ASan/UBSan, and TSan rebuilds.
+- clang-tidy: NOT RUN. The binary is unavailable locally and CI does
+  not invoke it, so the "warnings are errors" rule is currently
+  unenforced (TD-054).
