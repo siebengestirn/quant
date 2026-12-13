@@ -557,3 +557,107 @@ def test_missingness_and_duplicate_versions_fail_closed() -> None:
             _bars(),
             (_event(), _event(revision=2)),
         )
+
+
+def test_load_ledger_round_trip_and_rejections(tmp_path):
+    path = tmp_path / "ledger.json"
+    event = _event()
+    path.write_text(
+        __import__("json").dumps({"events": [event._asdict()]}), encoding="utf-8"
+    )
+    loaded = ca.load_ledger(path)
+    assert loaded.events == (event,)
+    bad = tmp_path / "bad-ledger.json"
+    bad.write_text(__import__("json").dumps({"events": [], "extra": 1}), encoding="utf-8")
+    with pytest.raises(ValueError, match="exactly events"):
+        ca.load_ledger(bad)
+    with pytest.raises(ValueError, match="missing or redirected"):
+        ca.load_ledger(tmp_path / "absent.json")
+
+
+def test_row_adapters_apply_adjusted_close():
+    rows = [
+        {"date": JAN1, "close": 100.0},
+        {"session_date": JAN2, "close": 120.0},
+        {"market_date": JAN3, "close": 120.0},
+    ]
+    bars = ca.price_bars_from_rows(rows)
+    assert bars == (
+        ca.PriceBar(JAN1, 100.0),
+        ca.PriceBar(JAN2, 120.0),
+        ca.PriceBar(JAN3, 120.0),
+    )
+    with pytest.raises(ValueError, match="requires close"):
+        ca.price_bars_from_rows([{"date": JAN1}])
+    with pytest.raises(ValueError, match="duplicate"):
+        ca.price_bars_from_rows([{"date": JAN1, "close": 1.0}, {"date": JAN1, "close": 2.0}])
+    ledger = ca.ActionLedger([_event(), _event(corporate_action_id="SYNTHETIC-RIGHTS", action_type=ca.RIGHTS, ratio=None)])
+    series = ca.adjust_series(bars, ledger, VERSION, ID)
+    assert series.unapplied_terms
+    with pytest.raises(ValueError, match="unapplied corporate-action terms"):
+        ca.apply_adjusted_close(rows, series)
+    lenient = ca.apply_adjusted_close(rows, series, require_fully_applied=False)
+    assert [row["adjusted_close"] for row in lenient] == [50.0, 60.0, 120.0]
+    split_only = ca.adjust_series(bars, ca.ActionLedger([_event()]), VERSION, ID)
+    adjusted = ca.apply_adjusted_close(rows, split_only)
+    assert [row["adjusted_close"] for row in adjusted] == [50.0, 60.0, 120.0]
+    assert [row["close"] for row in adjusted] == [100.0, 120.0, 120.0]
+
+
+def test_legacy_history_wiring_applies_adjusted_close(tmp_path):
+    from nirnay.research.legacy_dataset import (
+        canonical_digest,
+        load_history_validated,
+    )
+
+    history_dir = tmp_path / "history"
+    history_dir.mkdir()
+    (history_dir / "AAA.csv").write_text(
+        "date,open,high,low,close,volume\n"
+        f"{JAN1},100,100,100,100,1000\n"
+        f"{JAN2},120,120,120,120,1000\n"
+        f"{JAN3},120,120,120,120,1000\n",
+        encoding="utf-8",
+    )
+    ledger = ca.ActionLedger([_event(canonical_instrument_id="AAA")])
+    dataset = load_history_validated(
+        history_dir,
+        manifest=False,
+        diagnostic=True,
+        corporate_action_ledger=ledger,
+        adjustment_version=VERSION,
+    )
+    rows = dataset.history["AAA"]
+    assert [row["close"] for row in rows] == [100.0, 120.0, 120.0]
+    assert [row["adjusted_close"] for row in rows] == [50.0, 60.0, 120.0]
+    assert dataset.corporate_actions.startswith(f"{VERSION}:")
+    assert dataset.corporate_action_digest != "UNKNOWN"
+    assert len(dataset.corporate_action_digest) == 64
+    series = ca.adjust_series(
+        ca.price_bars_from_rows(rows), ledger, VERSION, "AAA"
+    )
+    assert dataset.corporate_action_digest == canonical_digest({"AAA": series.digest})
+
+    rights = ca.ActionLedger(
+        [
+            _event(
+                canonical_instrument_id="AAA",
+                corporate_action_id="SYNTHETIC-RIGHTS-One",
+                action_type=ca.RIGHTS,
+                ratio=None,
+            )
+        ]
+    )
+    blocked = load_history_validated(
+        history_dir,
+        manifest=False,
+        diagnostic=True,
+        corporate_action_ledger=rights,
+        adjustment_version=VERSION,
+    )
+    assert blocked.corporate_actions == "NOT INCORPORATED"
+    assert any(
+        "corporate-action adjustment refused" in error
+        for error in blocked.status_errors
+    )
+    assert all("adjusted_close" not in row for row in blocked.history["AAA"])
