@@ -49,7 +49,7 @@ Status: APPROVED FOR INCREMENTAL IMPLEMENTATION, not production acceptance.
   as TD-053; no lower layer imports research and research never imports
   providers.
 - C++ external dependencies are confined: curl/zlib only in
-  `src/engine.cpp` (transport extraction tracked by TD-053), libpq only in
+  `src/http_client.cpp` (transport boundary, TD-053), libpq only in
   `src/execution.cpp`, OpenSSL only in `src/signed_artifacts.cpp` and
   `src/execution.cpp`, KDB-X header only in `src/kdbx.cpp`.
   `include/quant.hpp` depends only on the standard library.
