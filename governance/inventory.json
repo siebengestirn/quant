@@ -619,6 +619,13 @@
     {
       "class": "canonical-doc",
       "owner": "architecture lead",
+      "path": "docs/engineering/compliance-map.md",
+      "purpose": "NIST SSDF, SA-11 and EO 14028 mapping with Indian counterparts and gap gates",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "architecture lead",
       "path": "docs/engineering/style-guide.md",
       "purpose": "Canonical C++, Python, JSON, Markdown, PostgreSQL and q style contract",
       "retention": "current"

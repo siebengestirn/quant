@@ -101,6 +101,15 @@ below; production and independent acceptance remain absent.
   by the `code-comments` gate in `scripts/style_contract.py`.
   Docstrings and shebangs remain as non-comment forms; digest-pinned
   SQL inside C++ string literals is schema data and was not stripped.
+- Compliance mapping: NIST SP 800-218 (SSDF), SP 800-53 SA-11
+  independent verification, and EO 14028 software-verification
+  guidance are mapped to repository evidence in
+  `docs/engineering/compliance-map.md`, together with Indian
+  counterparts (CERT-In, MeitY/STQC and empanelled auditors, SEBI
+  algorithmic-trading framework, NCIIPC, NABCB ISO/IEC 27001, DPDP).
+  A CycloneDX SBOM is generated from the pinned constraints by
+  `scripts/generate_sbom.py`; dependency vulnerability scanning is
+  not yet wired (TD-055). Independent acceptance remains external.
 - Signed admission on Release and ASan/UBSan: **32 passed, 0 failures** on each
   lane, including 21 PostgreSQL checks.
 - ASan/UBSan component checks: signed artifacts 136, trust root 8,

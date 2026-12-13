@@ -15,6 +15,12 @@ fragmentation.
   Apter’s “Remarks on Style”
 - [PostgreSQL data definition](https://www.postgresql.org/docs/current/ddl.html)
 - [PostgreSQL transactions](https://www.postgresql.org/docs/current/sql-begin.html)
+- [NIST SP 800-218 SSDF](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf)
+- [NIST SP 800-53 SA-11](https://nist-sp-800-53-r5.bsafes.com/docs/3-17-system-and-service-acquisition/sa-11-developer-testing-and-evaluation/)
+- [EO 14028 software verification](https://www.nist.gov/itl/executive-order-14028-improving-nations-cybersecurity/software-supply-chain-security-guidance-2)
+
+Indian counterparts (CERT-In, MeitY/STQC, SEBI, NCIIPC, NABCB) and the
+control mapping are recorded in `docs/engineering/compliance-map.md`.
 
 These references guide new work and remediation; they do not authorize a change
 to an immutable contract, schema, fixture, or historical evidence record.
