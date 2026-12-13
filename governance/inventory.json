@@ -682,6 +682,13 @@
     {
       "class": "evidence-record",
       "owner": "maintainer",
+      "path": "governance/programme-dashboard.json",
+      "purpose": "Single machine-readable NP-01 to NP-11 programme dashboard linking milestones to implementation, evidence, blockers and business outcomes",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "maintainer",
       "path": "governance/provider-evidence-register.json",
       "purpose": "Generated provider evidence register from pinned snapshots; entries remain UNVERIFIED until entitlement and reconciliation evidence exist",
       "retention": "current"
