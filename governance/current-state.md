@@ -83,7 +83,7 @@ below; production and independent acceptance remain absent.
 - ASan/UBSan component checks: signed artifacts 136, trust root 8,
   authenticated registry 27, route authority 24, exposure 53, accounting 129,
   and financial reservation lifecycle 167, all with zero failures.
-- Complete Python regression: **2,007 passed, 0 runtime-dependent skips, 129
+- Complete Python regression: **2,010 passed, 0 runtime-dependent skips, 129
   deselected, and 2 subtests passed**. Every local runner group passed,
   including all 30 isolated
   native-q integration tests and the migrated canonical package suites.
@@ -103,6 +103,14 @@ below; production and independent acceptance remain absent.
   `logs/tests/exact-head-7b5a736/`. This attestation documents that tested
   commit; it does not attest a later documentation or source commit, create
   a release bundle, or confer independent acceptance.
+- HISTORICAL local verification: exact clean commit
+  `1ce41425a2bc77c2dfa494fe1f7cbd1df1c2d339` passed the full q-enabled suite
+  (2,010 tests, 0 skips, 129 deselections, 2 subtests; native checks 14,883
+  on Release, ASan/UBSan, and TSan). Logs are under
+  `logs/tests/exact-head-1ce4142/`. The recorded release baseline
+  (`2bf62a4`) is intentionally unchanged; this entry attests the later
+  merge commit without rewriting the historical baseline. It does not
+  create a release bundle or confer independent acceptance.
 - Scoped governance closures: **58 scoped closures**;
   `production_qualified=false`.
   These are scoped local engineering records, not independent acceptance.
@@ -122,7 +130,11 @@ below; production and independent acceptance remain absent.
   `2bf62a43830d4096373005325d960d1021c511c8` on a clean tree. PR #105 merged
   at `ad93c57477a18e5397040b59ee990a6b7c8ef115` (head `5789b00`), PR #106
   merged at `2bf62a4` (head `e9f8223`); post-merge main-push CI runs
-  `49092378899` and `49093055725` both succeeded.
+  `49092378899` and `49093055725` both succeeded. The `baseline-20261205`
+  tag ref was missing locally and remotely while its annotated object
+  survived dangling; the identical existing object was re-pointed locally
+  and re-pushed, verified identical on both sides. No tag was recreated
+  with new content and none was deleted.
 - Branch-protection and ruleset APIs return 403 on this private repository
   plan, so protection settings are not re-verified live; the historical
   capture in `governance/branch-protection-capture.json` is unchanged and
@@ -140,16 +152,20 @@ below; production and independent acceptance remain absent.
 - G1 dependency-boundary assessment (from source, this reconciliation):
   the Python `nirnay` module graph is acyclic (enforced by
   `tests/test_build_integrity.py`); package edges are contracts→errors,
-  data→contracts+identity modules, identity→contracts+data capture and
-  top-level `source_control`, providers→contracts+data, and
+  data→contracts+identity modules, identity→contracts and top-level
+  `source_control`, providers→contracts+data, and
   research→contracts+data+identity+errors+`source_control`. No lower layer
-  imports research and research never imports providers. The one
-  package-level mutual edge (data↔identity) is module-acyclic and recorded
-  as TD-053. C++ external dependencies are confined: curl/zlib only in
-  `src/engine.cpp`, libpq only in `src/execution.cpp`, OpenSSL only in
+  imports research and research never imports providers, and no two
+  packages depend on each other mutually (enforced by test). C++ external
+  dependencies are confined: curl/zlib only in `src/http_client.cpp`
+  (extracted from the engine in the TD-053 refactor), libpq only in
+  `src/execution.cpp`, OpenSSL only in
   `src/signed_artifacts.cpp`/`src/execution.cpp`, and the KDB-X header only
   in `src/kdbx.cpp`; `include/quant.hpp` depends only on the standard
-  library. G1 production qualification remains open and is not claimed.
+  library. TD-053 is implemented (transport extracted; provenance
+  vocabulary moved to contracts, eliminating the former data↔identity
+  mutual edge). G1 production qualification remains open and is not
+  claimed.
 
 ## 2026-12-12 G0 correction verification
 

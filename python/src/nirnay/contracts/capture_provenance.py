@@ -15,7 +15,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from nirnay.data import data_provenance as _provenance
+from nirnay.contracts import data_provenance as _provenance
 
 UNKNOWN = _provenance.UNKNOWN
 SCHEMA_VERSION = "capture-attestation-v1"

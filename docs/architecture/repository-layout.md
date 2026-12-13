@@ -20,8 +20,8 @@ Status: APPROVED FOR INCREMENTAL IMPLEMENTATION, not production acceptance.
 | --- | --- |
 | `include/` and `src/` | C++ execution, admission, risk, accounting, provider access, and shared contracts |
 | `q/` | KDB-X/q analytics and recovery functions |
-| `python/src/nirnay/contracts/` | Strict JSON and canonical-encoding primitives |
-| `python/src/nirnay/data/` | Dataset, calendar, corporate-action, and provenance contracts |
+| `python/src/nirnay/contracts/` | Strict JSON and canonical-encoding primitives, data-provenance vocabulary, and capture attestation |
+| `python/src/nirnay/data/` | Dataset, calendar, corporate-action, and point-in-time universe contracts |
 | `python/src/nirnay/identity/` | Instrument identity, registry, aliases, and taxonomy |
 | `python/src/nirnay/providers/` | Broker/provider adapters without financial or execution authority |
 | `python/src/nirnay/research/` | Research runtime, experiments, features, validation, and typed strategy proposals |
@@ -39,15 +39,18 @@ Status: APPROVED FOR INCREMENTAL IMPLEMENTATION, not production acceptance.
 ## Dependency direction
 
 - Providers depend on shared contracts and data contracts (verified
-  calendar, capture provenance), never on research strategies or identity.
-- The Python `nirnay` module graph is acyclic (enforced in
-  `tests/test_build_integrity.py`). Package edges are: contracts→errors,
-  data→contracts and identity modules, identity→contracts, data capture
-  attestation and top-level `source_control`, providers→contracts+data,
-  research→contracts+data+identity+errors+`source_control`. The
-  data↔identity package-level mutual edge is module-acyclic and recorded
-  as TD-053; no lower layer imports research and research never imports
-  providers.
+  calendar), never on research strategies or identity.
+- The Python `nirnay` module graph is acyclic and has no package-level
+  mutual dependencies (both enforced in `tests/test_build_integrity.py`).
+  Package edges are: contracts→errors, data→contracts+identity modules,
+  identity→contracts and top-level `source_control`,
+  providers→contracts+data,
+  research→contracts+data+identity+errors+`source_control`. The only
+  data/identity direction is data→identity (dataset sidecars and the
+  point-in-time registry resolver consume identity proofs); the former
+  identity→data capture-attestation edge was eliminated by moving the
+  provenance vocabulary into contracts (TD-053). No lower layer imports
+  research and research never imports providers.
 - C++ external dependencies are confined: curl/zlib only in
   `src/http_client.cpp` (transport boundary, TD-053), libpq only in
   `src/execution.cpp`, OpenSSL only in `src/signed_artifacts.cpp` and

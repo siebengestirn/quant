@@ -66,10 +66,10 @@
     "python_regression": {
       "constraints_sha256": "e392cf8863470754b8f855c73adf1ad68aa73447115f2d801cca1e1a2be2fcc2",
       "deselected": 129,
-      "exact_head": "7b5a736adb0d5e72ad5800ef633d59937d69c6ac",
-      "exact_head_logs": "logs/tests/exact-head-7b5a736/",
+      "exact_head": "1ce41425a2bc77c2dfa494fe1f7cbd1df1c2d339",
+      "exact_head_logs": "logs/tests/exact-head-1ce4142/",
       "exact_head_status": "PASS",
-      "passed": 2007,
+      "passed": 2010,
       "python_version": "3.12.13",
       "runner": "worktree-local data/venv",
       "selected_ci_runner": "PASS",

@@ -149,7 +149,7 @@ def _master() -> Any:
 @lru_cache(maxsize=1)
 def _capture_provenance() -> Any:
     """Return capture attestation through the data package contract."""
-    from nirnay.data import capture_provenance
+    from nirnay.contracts import capture_provenance
 
     return capture_provenance
 

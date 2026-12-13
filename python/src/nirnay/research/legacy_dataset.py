@@ -19,7 +19,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from nirnay.data import data_provenance as _provenance
+from nirnay.contracts import data_provenance as _provenance
 from nirnay.identity import registry_service as _registry_service
 from nirnay.research import git as _git
 

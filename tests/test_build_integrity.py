@@ -178,6 +178,27 @@ def test_providers_never_import_research_or_identity() -> None:
             ), path.relative_to(ROOT)
 
 
+def test_no_package_level_mutual_dependencies() -> None:
+    """G1/TD-053: no two nirnay packages depend on each other cyclically."""
+    package_root = ROOT / "python" / "src" / "nirnay"
+    packages = {"contracts", "data", "identity", "providers", "research"}
+    edges: set[tuple[str, str]] = set()
+    for path in package_root.rglob("*.py"):
+        parts = path.relative_to(package_root).parts
+        if len(parts) < 2:
+            continue
+        source = parts[0]
+        for module in _nirnay_imports(path):
+            imported_parts = module.split(".")
+            if len(imported_parts) >= 2 and imported_parts[1] in packages:
+                if imported_parts[1] != source:
+                    edges.add((source, imported_parts[1]))
+    for source, target in sorted(edges):
+        assert (target, source) not in edges, (
+            f"mutual package dependency: {source} <-> {target}"
+        )
+
+
 def test_constraints_cover_the_declared_python_312_environment() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     requirements = list(project["dependencies"])

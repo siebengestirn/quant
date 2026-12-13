@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote_plus, urlsplit
 
-from nirnay.data import data_provenance as _provenance
+from nirnay.contracts import data_provenance as _provenance
 
 ROOT = Path(__file__).resolve().parents[4]
 PRODUCTION_TRUST_ROOT = ROOT / "reference-data" / "capture-trust"
