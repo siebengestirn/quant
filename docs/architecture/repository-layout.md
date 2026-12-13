@@ -38,8 +38,21 @@ Status: APPROVED FOR INCREMENTAL IMPLEMENTATION, not production acceptance.
 
 ## Dependency direction
 
-- Providers depend on shared contracts and identity, never on research
-  strategies.
+- Providers depend on shared contracts and data contracts (verified
+  calendar, capture provenance), never on research strategies or identity.
+- The Python `nirnay` module graph is acyclic (enforced in
+  `tests/test_build_integrity.py`). Package edges are: contracts→errors,
+  data→contracts and identity modules, identity→contracts, data capture
+  attestation and top-level `source_control`, providers→contracts+data,
+  research→contracts+data+identity+errors+`source_control`. The
+  data↔identity package-level mutual edge is module-acyclic and recorded
+  as TD-053; no lower layer imports research and research never imports
+  providers.
+- C++ external dependencies are confined: curl/zlib only in
+  `src/engine.cpp` (transport extraction tracked by TD-053), libpq only in
+  `src/execution.cpp`, OpenSSL only in `src/signed_artifacts.cpp` and
+  `src/execution.cpp`, KDB-X header only in `src/kdbx.cpp`.
+  `include/quant.hpp` depends only on the standard library.
 - Research depends on admitted datasets and provider-neutral canonical events.
 - Research produces proposals only; it cannot construct broker orders or mutate
   financial state.

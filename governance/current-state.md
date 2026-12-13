@@ -111,8 +111,45 @@ below; production and independent acceptance remain absent.
   (destructive PostgreSQL lane skipped; no disposable database authorized).
   Logs are under `logs/tests/tsan-lane/`. No hosted ThreadSanitizer result
   is claimed. All 30 local
-  isolated native-q tests passed; hosted qualification remains gated. No current
-  remote CI run or clean exact-commit release bundle binds this working tree.
+  isolated native-q tests passed; hosted qualification remains gated.
+
+## Phase A baseline reconciliation — 13 December 2026
+
+- Baseline snapshot: the canonical clone is this worktree
+  (`siebengestirn/quant`); a source zip
+  without `.git` cannot establish merge history and is not authoritative.
+  After `git fetch --prune origin`, local `main` and `origin/main` are both
+  `2bf62a43830d4096373005325d960d1021c511c8` on a clean tree. PR #105 merged
+  at `ad93c57477a18e5397040b59ee990a6b7c8ef115` (head `5789b00`), PR #106
+  merged at `2bf62a4` (head `e9f8223`); post-merge main-push CI runs
+  `49092378899` and `49093055725` both succeeded.
+- Branch-protection and ruleset APIs return 403 on this private repository
+  plan, so protection settings are not re-verified live; the historical
+  capture in `governance/branch-protection-capture.json` is unchanged and
+  the PR/merge-commit policy was followed procedurally for #105/#106.
+- Reproducible local lanes on the `2bf62a4` tree: Release `build/quant_tests`,
+  ASan/UBSan `build-g2-san/quant_tests`, and TSan `build-tsan/quant_tests`
+  each pass 14,883 checks with 0 failures (TSan concurrency target also
+  passes). The pinned Python suite (`logs/tests/baseline-2bf62a4/`) passes
+  2,007 tests with 0 skips, 129 deselections, and 2 subtests.
+- `release-state.json` `current_development.baseline` is brought forward to
+  `2bf62a4` so `scripts/check_release_state.py check` passes on a clean
+  tree. The top-level HISTORICAL capture (R8.4.3/PR #67 baseline, PR #104
+  inventory) is intentionally unchanged: current evidence lives in
+  `current_development` and this file, historical evidence stays labelled.
+- G1 dependency-boundary assessment (from source, this reconciliation):
+  the Python `nirnay` module graph is acyclic (enforced by
+  `tests/test_build_integrity.py`); package edges are contracts→errors,
+  data→contracts+identity modules, identity→contracts+data capture and
+  top-level `source_control`, providers→contracts+data, and
+  research→contracts+data+identity+errors+`source_control`. No lower layer
+  imports research and research never imports providers. The one
+  package-level mutual edge (data↔identity) is module-acyclic and recorded
+  as TD-053. C++ external dependencies are confined: curl/zlib only in
+  `src/engine.cpp`, libpq only in `src/execution.cpp`, OpenSSL only in
+  `src/signed_artifacts.cpp`/`src/execution.cpp`, and the KDB-X header only
+  in `src/kdbx.cpp`; `include/quant.hpp` depends only on the standard
+  library. G1 production qualification remains open and is not claimed.
 
 ## 2026-12-12 G0 correction verification
 

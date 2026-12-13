@@ -13,7 +13,7 @@
   "capture_mode": "HISTORICAL",
   "captured_state_basis": "Product baseline captured at PR #67; later source inventory captured at PR #104; the two evidence coordinates are distinct",
   "current_development": {
-    "baseline": "7cb246cc06cc8640b290f494cccc70d84346b997 plus current working tree",
+    "baseline": "2bf62a43830d4096373005325d960d1021c511c8",
     "cumulative_exposure": {
       "checks": 53,
       "status": "ATOMIC DELIVERY-LIMIT IMPLEMENTED / BROKER SNAPSHOTS OPEN"
@@ -49,7 +49,7 @@
     },
     "independent_acceptance": "PENDING",
     "local_ci": {
-      "exact_current_full_rerun": "PENDING",
+      "exact_current_full_rerun": "PASS baseline-2bf62a4 (2,007 tests; see current-state.md Phase A section)",
       "previous_core_and_asan_jobs": "PASS",
       "remote_repository": "NOT USED",
       "runner": "Colima act Ubuntu 24.04"
@@ -77,7 +77,7 @@
       "status": "PASS",
       "subtests_passed": 2
     },
-    "remote_ci": "NOT RECORDED",
+    "remote_ci": "PASS (main push runs 49092378899 and 49093055725)",
     "repository_layout": {
       "python_package_version": "0.6.0",
       "research_namespace": "nirnay.research",

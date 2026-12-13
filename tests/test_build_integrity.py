@@ -94,6 +94,90 @@ def test_lower_layers_never_import_research() -> None:
             ), path.relative_to(ROOT)
 
 
+def _nirnay_imports(path: Path) -> list[str]:
+    """Return absolute nirnay.* imports from one module, rejecting relatives."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    imported: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, f"relative import in {path.relative_to(ROOT)}"
+            if node.module:
+                imported.append(node.module)
+                if node.module == "nirnay":
+                    imported.extend(f"nirnay.{alias.name}" for alias in node.names)
+    return [name for name in imported if name == "nirnay" or name.startswith("nirnay.")]
+
+
+def _module_name(path: Path, package_root: Path) -> str:
+    """Return the dotted module name for one nirnay source file."""
+    parts = list(path.relative_to(package_root).with_suffix("").parts)
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def test_python_module_graph_is_acyclic() -> None:
+    """G1: the nirnay module-level import graph has no dependency cycles."""
+    package_root = ROOT / "python" / "src" / "nirnay"
+    modules = {
+        _module_name(path, package_root)
+        for path in package_root.rglob("*.py")
+    }
+    graph: dict[str, set[str]] = {name: set() for name in modules}
+    for path in package_root.rglob("*.py"):
+        source = _module_name(path, package_root)
+        for imported in _nirnay_imports(path):
+            # Resolve to the longest known module prefix.
+            parts = imported.split(".")
+            for end in range(len(parts), 0, -1):
+                candidate = ".".join(parts[:end])
+                if candidate in modules:
+                    if candidate != source:
+                        graph[source].add(candidate)
+                    break
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(node: str) -> None:
+        visiting.add(node)
+        for target in sorted(graph[node]):
+            assert target not in visiting, f"import cycle through {node} -> {target}"
+            if target not in visited:
+                visit(target)
+        visiting.discard(node)
+        visited.add(node)
+
+    for name in sorted(modules):
+        if name not in visited:
+            visit(name)
+
+
+def test_research_never_imports_providers() -> None:
+    """G1: research consumes provider-neutral events, never provider adapters."""
+    package_root = ROOT / "python" / "src" / "nirnay" / "research"
+    for path in package_root.rglob("*.py"):
+        for module in _nirnay_imports(path):
+            assert not (
+                module == "nirnay.providers"
+                or module.startswith("nirnay.providers.")
+            ), path.relative_to(ROOT)
+
+
+def test_providers_never_import_research_or_identity() -> None:
+    """G1: provider adapters depend only on contracts/data, not identity."""
+    package_root = ROOT / "python" / "src" / "nirnay" / "providers"
+    for path in package_root.rglob("*.py"):
+        for module in _nirnay_imports(path):
+            assert not (
+                module == "nirnay.research"
+                or module.startswith("nirnay.research.")
+                or module == "nirnay.identity"
+                or module.startswith("nirnay.identity.")
+            ), path.relative_to(ROOT)
+
+
 def test_constraints_cover_the_declared_python_312_environment() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     requirements = list(project["dependencies"])
