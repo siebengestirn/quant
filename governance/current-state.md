@@ -46,7 +46,16 @@ These are working-tree records, not an exact-commit release attestation. The
 fresh local verification performed for the G0 correction is separately scoped
 below; production and independent acceptance remain absent.
 
-- Native C++ checks under ASan/UBSan: **14,840 passed, 0 failures**.
+- Native C++ checks under ASan/UBSan: **14,883 passed, 0 failures**.
+- Taxonomy alignment (R9-014/R9-023): C++ carries the ten taxonomy-aligned
+  instrument classes with legacy ordinals unchanged, canonical name
+  round-trips, and an `applicable_fields` disposition matrix mirroring
+  Python exactly. Production C++ universe parsing assigns `CASH_EQUITY`
+  (security type still gates eligibility), legacy universe-CSV cash
+  ordinals migrate at the read boundary, and Python snapshot admission
+  enforces `validate_identity` with taxonomy analytics dispositions behind
+  canonical eligibility. Derivative master import remains cash-only
+  quarantined by design; independent acceptance remains pending.
 - Source provenance (R9-017): production quotes and bars must carry a
   capture SHA-256 over the exact raw payload bytes, an entitlement
   reference, and an observed-at time. `SourceAdmissible` fails closed on

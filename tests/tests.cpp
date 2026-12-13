@@ -3582,17 +3582,17 @@ void TestNormalization() {
   std::vector<Instrument> instruments(3);
   instruments[0].symbol = "OK";
   instruments[0].security_type = "NORMAL";
-  instruments[0].instrument_class = InstrumentClass::kEquity;
+  instruments[0].instrument_class = InstrumentClass::kCashEquity;
   instruments[0].tick_size = 0.05;
   instruments[0].isin = "INE1";
   instruments[1].symbol = "SUSP";
   instruments[1].security_type = "NORMAL";
-  instruments[1].instrument_class = InstrumentClass::kEquity;
+  instruments[1].instrument_class = InstrumentClass::kCashEquity;
   instruments[1].tick_size = 0.05;
   instruments[1].isin = "INE2";
   instruments[2].symbol = "SME";
   instruments[2].security_type = "SME";
-  instruments[2].instrument_class = InstrumentClass::kSme;
+  instruments[2].instrument_class = InstrumentClass::kCashEquity;
   instruments[2].tick_size = 0.05;
   std::vector<Instrument> suspended(1);
   suspended[0].isin = "INE2";
@@ -4540,6 +4540,98 @@ void TestRawUniverseCensus() {
         "provider disposition order is part of the evidence contract");
 }
 
+void TestTaxonomyAlignment() {
+  // R9-014/R9-023 conformance matrix against the python taxonomy vocabulary
+  // (nirnay.identity.taxonomy.InstrumentClass / applicable_fields).
+  const std::pair<InstrumentClass, const char*> aligned[] = {
+      {InstrumentClass::kCashEquity, "CASH_EQUITY"},
+      {InstrumentClass::kEtf, "ETF"},
+      {InstrumentClass::kIndex, "INDEX"},
+      {InstrumentClass::kEquityFuture, "EQUITY_FUTURE"},
+      {InstrumentClass::kEquityOption, "EQUITY_OPTION"},
+      {InstrumentClass::kCurrencyFuture, "CURRENCY_FUTURE"},
+      {InstrumentClass::kCurrencyOption, "CURRENCY_OPTION"},
+      {InstrumentClass::kCommodityFuture, "COMMODITY_FUTURE"},
+      {InstrumentClass::kCommodityOption, "COMMODITY_OPTION"},
+      {InstrumentClass::kOtherApproved, "OTHER_APPROVED"},
+  };
+  for (const auto& [value, name] : aligned) {
+    Check(IsTaxonomyAlignedInstrumentClass(value),
+          std::string("aligned class recognised: ") + name);
+    Check(std::string(TaxonomyInstrumentClassName(value)) == name,
+          std::string("canonical taxonomy name matches python: ") + name);
+    InstrumentClass parsed = InstrumentClass::kUnknown;
+    Check(InstrumentClassFromTaxonomyName(name, &parsed) && parsed == value,
+          std::string("taxonomy name round-trips: ") + name);
+  }
+  Check(!IsTaxonomyAlignedInstrumentClass(InstrumentClass::kEquity) &&
+            TaxonomyInstrumentClassName(InstrumentClass::kEquity) == nullptr,
+        "legacy coarse equity has no taxonomy name");
+  Check(!IsTaxonomyAlignedInstrumentClass(InstrumentClass::kDerivative) &&
+            !IsTaxonomyAlignedInstrumentClass(InstrumentClass::kUnknown),
+        "legacy derivative and unknown are not taxonomy-aligned");
+  InstrumentClass parsed = InstrumentClass::kUnknown;
+  Check(!InstrumentClassFromTaxonomyName("EQUITY", &parsed),
+        "legacy coarse name is not a taxonomy name");
+  Check(!InstrumentClassFromTaxonomyName("cash_equity", &parsed),
+        "taxonomy names are strict canonical strings");
+  Check(MigrateLegacyInstrumentClass(InstrumentClass::kEquity) ==
+                InstrumentClass::kCashEquity &&
+            MigrateLegacyInstrumentClass(InstrumentClass::kSme) ==
+                InstrumentClass::kCashEquity &&
+            MigrateLegacyInstrumentClass(InstrumentClass::kOther) ==
+                InstrumentClass::kCashEquity,
+        "legacy cash buckets migrate to CASH_EQUITY");
+  Check(MigrateLegacyInstrumentClass(InstrumentClass::kIndex) ==
+                InstrumentClass::kIndex &&
+            MigrateLegacyInstrumentClass(InstrumentClass::kCashEquity) ==
+                InstrumentClass::kCashEquity &&
+            MigrateLegacyInstrumentClass(InstrumentClass::kUnknown) ==
+                InstrumentClass::kUnknown,
+        "aligned and unknown classes pass migration unchanged");
+  Check(static_cast<int>(InstrumentClass::kEquity) == 1 &&
+            static_cast<int>(InstrumentClass::kIndex) == 2 &&
+            static_cast<int>(InstrumentClass::kOther) == 7 &&
+            static_cast<int>(InstrumentClass::kCashEquity) == 8,
+        "legacy universe-CSV ordinals are unchanged by aligned append");
+  using FD = FieldDisposition;
+  Check(ApplicableFieldDisposition(InstrumentClass::kCashEquity, "close") ==
+                FD::kSupported &&
+            ApplicableFieldDisposition(InstrumentClass::kCashEquity,
+                                       "volume") == FD::kSupported &&
+            ApplicableFieldDisposition(InstrumentClass::kCashEquity,
+                                       "open_interest") ==
+                FD::kNotApplicable &&
+            ApplicableFieldDisposition(InstrumentClass::kCashEquity,
+                                       "delta") == FD::kNotApplicable,
+        "cash disposition matrix matches python applicable_fields");
+  Check(ApplicableFieldDisposition(InstrumentClass::kIndex, "volume") ==
+            FD::kUnknown,
+        "index volume disposition is UNKNOWN in python taxonomy");
+  Check(ApplicableFieldDisposition(InstrumentClass::kEquityFuture,
+                                   "open_interest") == FD::kSupported &&
+            ApplicableFieldDisposition(InstrumentClass::kEquityFuture,
+                                       "delta") == FD::kNotApplicable,
+        "future disposition matrix matches python");
+  Check(ApplicableFieldDisposition(InstrumentClass::kCommodityOption,
+                                   "gamma") == FD::kSupported &&
+            ApplicableFieldDisposition(InstrumentClass::kCurrencyOption,
+                                       "rho") == FD::kSupported,
+        "option Greek dispositions match python");
+  Check(ApplicableFieldDisposition(InstrumentClass::kOtherApproved,
+                                   "close") == FD::kUnknown &&
+            ApplicableFieldDisposition(InstrumentClass::kEquity, "close") ==
+                FD::kUnknown &&
+            ApplicableFieldDisposition(InstrumentClass::kCashEquity,
+                                       "bogus_field") == FD::kUnknown,
+        "unapproved, legacy, and unknown fields fail closed to UNKNOWN");
+  Check(std::string(FieldDispositionName(FD::kSupported)) == "SUPPORTED" &&
+            std::string(FieldDispositionName(FD::kNotApplicable)) ==
+                "NOT_APPLICABLE" &&
+            std::string(FieldDispositionName(FD::kUnknown)) == "UNKNOWN",
+        "disposition names match python vocabulary");
+}
+
 void TestFullUniverseHistory() {
   Config config = TestConfig();
   config.universe_limit = 2;
@@ -4551,7 +4643,7 @@ void TestFullUniverseHistory() {
     instrument.isin = "INE00" + std::to_string(i);
     instrument.exchange = "NSE";
     instrument.security_type = "NORMAL";
-    instrument.instrument_class = InstrumentClass::kEquity;
+    instrument.instrument_class = InstrumentClass::kCashEquity;
     instrument.tick_size = 0.05;
     instrument.eligible = true;
     instruments.push_back(instrument);
@@ -6120,6 +6212,7 @@ int main() {
   TestUniverseSourceEvidence();
   TestRawUniverseCensus();
   TestFullUniverseHistory();
+  TestTaxonomyAlignment();
   TestInstrumentIdentityGoldenContracts();
   TestHistoryIdentityResolution();
   TestInstrumentIdentityCorrectionsAndUnderliers();

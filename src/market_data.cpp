@@ -123,7 +123,7 @@ bool IsHistorySupported(const Instrument& instrument) {
          (!instrument.canonical_instrument_id.empty() ||
           !instrument.isin.empty()) &&
          std::isfinite(instrument.tick_size) && instrument.tick_size > 0.0 &&
-         instrument.instrument_class == InstrumentClass::kEquity &&
+         instrument.instrument_class == InstrumentClass::kCashEquity &&
          instrument.security_type == "NORMAL" &&
          instrument.symbol.find('&') == std::string::npos;
 }
@@ -183,15 +183,16 @@ std::vector<Instrument> ParseInstruments(const Json& root) {
     instrument.security_type = item.Find("security_type") != nullptr
                                    ? item.Find("security_type")->as_string()
                                    : "";
-    if (instrument.security_type == "NORMAL") {
-      instrument.instrument_class = InstrumentClass::kEquity;
-    } else if (instrument.security_type == "SME") {
-      instrument.instrument_class = InstrumentClass::kSme;
-    } else if (item.Find("segment")->as_string().find("INDEX") !=
-               std::string::npos) {
+    // Taxonomy-aligned assignment (R9-014): every NSE_EQ/EQ record is a
+    // cash equity. The provider security_type is preserved separately and
+    // still gates eligibility (only NORMAL is eligible), so SME and other
+    // non-NORMAL cash records keep their explicit ineligibility reason
+    // without inventing a coarse pseudo-class.
+    if (item.Find("segment")->as_string().find("INDEX") !=
+        std::string::npos) {
       instrument.instrument_class = InstrumentClass::kIndex;
     } else {
-      instrument.instrument_class = InstrumentClass::kOther;
+      instrument.instrument_class = InstrumentClass::kCashEquity;
     }
     instrument.tick_size = item.Find("tick_size") != nullptr
                                ? item.Find("tick_size")->as_double(0.0)
@@ -1037,7 +1038,7 @@ std::vector<Instrument> ApplyEligibility(
       eligible = false;
       reason =
           "INELIGIBLE_PENDING_VERIFICATION: surveillance status unavailable";
-    } else if (instrument.instrument_class != InstrumentClass::kEquity) {
+    } else if (instrument.instrument_class != InstrumentClass::kCashEquity) {
       eligible = false;
       reason = "not an ordinary equity";
     } else if (instrument.security_type != "NORMAL") {
@@ -1485,7 +1486,7 @@ UniverseCensus BuildUniverseCensus(const std::vector<Instrument>& instruments) {
       ++census.records_invalid;
       continue;
     }
-    if (instrument.instrument_class != InstrumentClass::kEquity ||
+    if (instrument.instrument_class != InstrumentClass::kCashEquity ||
         instrument.security_type != "NORMAL" ||
         instrument.symbol.find('&') != std::string::npos) {
       ++census.records_out_of_scope;

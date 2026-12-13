@@ -1951,3 +1951,59 @@ def test_invalid_interval_is_quarantined_before_eligibility() -> None:
     state = im.build_registry(rows).as_of(DAY, T1)[CID]
     assert state.validity == im.INVALID_INTERVAL
     assert state.quant_eligibility == im.NOT_ELIGIBLE
+
+
+def _provider_record(**changes):
+    """Build one well-formed cash provider observation for admission tests."""
+    record = im.ProviderInstrument(
+        im.PROVIDER_UPSTOX,
+        MARUTI_KEY,
+        "MARUTI",
+        "NSE",
+        "NSE_EQ",
+        "EQ",
+        im.CASH_EQUITY,
+        "12345",
+        MARUTI_ISIN,
+        0.05,
+        1,
+        1.0,
+        None,
+        None,
+        None,
+        "",
+        im.UNKNOWN,
+        DAY,
+        T0,
+        T0,
+        "a" * 64,
+    )
+    return record._replace(**changes) if changes else record
+
+
+def test_taxonomy_validator_is_wired_into_production_admission():
+    """R9-023: the taxonomy identity schema gates snapshot admission."""
+    # A whitespace-only series passes the historical presence check but is
+    # not a present taxonomy observation, so admission quarantines it.
+    record = _provider_record(trading_series="   ")
+    assert im._identity_reason(record) == im.TAXONOMY_IDENTITY_INVALID
+    assert im.identity_components(record) is None
+
+
+def test_taxonomy_validator_accepts_wellformed_cash_record():
+    """A record satisfying every cash identity check is still admitted."""
+    assert im._identity_reason(_provider_record()) is None
+    components = im.identity_components(_provider_record())
+    assert components is not None and components[3] == MARUTI_ISIN
+
+
+def test_analytics_dispositions_fail_closed_for_coarse_master_classes():
+    """R9-023: coarse FUTURE/OPTION classes never guess an asset taxonomy."""
+    cash = im.analytics_dispositions(im.CASH_EQUITY)
+    assert cash["volume"] == "SUPPORTED"
+    assert cash["open_interest"] == "NOT_APPLICABLE"
+    for coarse in (im.FUTURE, im.OPTION, im.UNSUPPORTED, im.UNKNOWN):
+        assert set(im.analytics_dispositions(coarse).values()) == {"UNKNOWN"}
+    assert (
+        im.analytics_dispositions("EQUITY_OPTION")["delta"] == "SUPPORTED"
+    )

@@ -1271,6 +1271,133 @@ bool ExecutionProfileSupported(ExecutionProfile profile) {
   return profile == ExecutionProfile::kDaily;
 }
 
+const char* FieldDispositionName(FieldDisposition disposition) {
+  switch (disposition) {
+    case FieldDisposition::kSupported:
+      return "SUPPORTED";
+    case FieldDisposition::kNotApplicable:
+      return "NOT_APPLICABLE";
+    case FieldDisposition::kNotProvided:
+      return "NOT_PROVIDED";
+    case FieldDisposition::kNotEntitled:
+      return "NOT_ENTITLED";
+    case FieldDisposition::kUnknown:
+      return "UNKNOWN";
+    case FieldDisposition::kInvalid:
+      return "INVALID";
+  }
+  return "UNKNOWN";
+}
+
+const char* TaxonomyInstrumentClassName(InstrumentClass instrument_class) {
+  switch (instrument_class) {
+    case InstrumentClass::kCashEquity:
+      return "CASH_EQUITY";
+    case InstrumentClass::kEtf:
+      return "ETF";
+    case InstrumentClass::kIndex:
+      return "INDEX";
+    case InstrumentClass::kEquityFuture:
+      return "EQUITY_FUTURE";
+    case InstrumentClass::kEquityOption:
+      return "EQUITY_OPTION";
+    case InstrumentClass::kCurrencyFuture:
+      return "CURRENCY_FUTURE";
+    case InstrumentClass::kCurrencyOption:
+      return "CURRENCY_OPTION";
+    case InstrumentClass::kCommodityFuture:
+      return "COMMODITY_FUTURE";
+    case InstrumentClass::kCommodityOption:
+      return "COMMODITY_OPTION";
+    case InstrumentClass::kOtherApproved:
+      return "OTHER_APPROVED";
+    case InstrumentClass::kUnknown:
+    case InstrumentClass::kEquity:
+    case InstrumentClass::kFund:
+    case InstrumentClass::kDerivative:
+    case InstrumentClass::kSme:
+    case InstrumentClass::kOther:
+      return nullptr;
+  }
+  return nullptr;
+}
+
+bool IsTaxonomyAlignedInstrumentClass(InstrumentClass instrument_class) {
+  return TaxonomyInstrumentClassName(instrument_class) != nullptr;
+}
+
+bool InstrumentClassFromTaxonomyName(std::string_view name,
+                                     InstrumentClass* out) {
+  if (out == nullptr)
+    return false;
+  struct Entry {
+    const char* name;
+    InstrumentClass value;
+  };
+  static constexpr Entry kEntries[] = {
+      {"CASH_EQUITY", InstrumentClass::kCashEquity},
+      {"ETF", InstrumentClass::kEtf},
+      {"INDEX", InstrumentClass::kIndex},
+      {"EQUITY_FUTURE", InstrumentClass::kEquityFuture},
+      {"EQUITY_OPTION", InstrumentClass::kEquityOption},
+      {"CURRENCY_FUTURE", InstrumentClass::kCurrencyFuture},
+      {"CURRENCY_OPTION", InstrumentClass::kCurrencyOption},
+      {"COMMODITY_FUTURE", InstrumentClass::kCommodityFuture},
+      {"COMMODITY_OPTION", InstrumentClass::kCommodityOption},
+      {"OTHER_APPROVED", InstrumentClass::kOtherApproved},
+  };
+  for (const Entry& entry : kEntries) {
+    if (name == entry.name) {
+      *out = entry.value;
+      return true;
+    }
+  }
+  return false;
+}
+
+InstrumentClass MigrateLegacyInstrumentClass(InstrumentClass instrument_class) {
+  switch (instrument_class) {
+    case InstrumentClass::kEquity:
+    case InstrumentClass::kSme:
+    case InstrumentClass::kOther:
+      return InstrumentClass::kCashEquity;
+    default:
+      return instrument_class;
+  }
+}
+
+FieldDisposition ApplicableFieldDisposition(InstrumentClass instrument_class,
+                                            std::string_view field) {
+  // Mirrors python taxonomy.applicable_fields for aligned classes. Every
+  // other input fails closed to UNKNOWN: no disposition is inferred from a
+  // legacy coarse class.
+  if (!IsTaxonomyAlignedInstrumentClass(instrument_class) ||
+      instrument_class == InstrumentClass::kOtherApproved)
+    return FieldDisposition::kUnknown;
+  const bool is_future = instrument_class == InstrumentClass::kEquityFuture ||
+                         instrument_class == InstrumentClass::kCurrencyFuture ||
+                         instrument_class == InstrumentClass::kCommodityFuture;
+  const bool is_option = instrument_class == InstrumentClass::kEquityOption ||
+                         instrument_class == InstrumentClass::kCurrencyOption ||
+                         instrument_class == InstrumentClass::kCommodityOption;
+  const bool is_derivative = is_future || is_option;
+  if (field == "close")
+    return FieldDisposition::kSupported;
+  if (field == "volume") {
+    if (instrument_class == InstrumentClass::kIndex)
+      return FieldDisposition::kUnknown;
+    return FieldDisposition::kSupported;
+  }
+  if (field == "open_interest")
+    return is_derivative ? FieldDisposition::kSupported
+                         : FieldDisposition::kNotApplicable;
+  if (field == "delta" || field == "gamma" || field == "theta" ||
+      field == "vega" || field == "rho")
+    return is_option ? FieldDisposition::kSupported
+                     : FieldDisposition::kNotApplicable;
+  return FieldDisposition::kUnknown;
+}
+
 bool LiveRouteAuthorized(const ComplianceGateState& gate, std::string* error) {
   if (!gate.written_broker_approval || !gate.compliance_signoff ||
       !gate.operational_risk_signoff || !gate.sandbox_certified ||

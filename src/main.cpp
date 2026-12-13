@@ -804,10 +804,12 @@ std::vector<Instrument> LoadUniverse(App& app, std::string* error) {
     instrument.cas_eligible = fields[7] == "true";
     instrument.eligible = fields[8] == "true";
     if (fields.size() > 10) {
-      instrument.instrument_class =
-          static_cast<InstrumentClass>(std::stoi(fields[10]));
+      // Legacy cache ordinals migrate explicitly at this read boundary
+      // (R9-014); aligned ordinals pass through unchanged.
+      instrument.instrument_class = MigrateLegacyInstrumentClass(
+          static_cast<InstrumentClass>(std::stoi(fields[10])));
     } else {
-      instrument.instrument_class = InstrumentClass::kEquity;
+      instrument.instrument_class = InstrumentClass::kCashEquity;
     }
     // The canonical ID is written by 'data sync' from the verified W1 tuple.
     // A legacy cache without the column leaves identity unknown; it is never
@@ -973,7 +975,7 @@ DailyReport BuildReport(App& app, bool* ok) {
   for (const Instrument& instrument : candidates) {
     auto quote_it = by_symbol.find(instrument.symbol);
     if (quote_it == by_symbol.end() ||
-        instrument.instrument_class != InstrumentClass::kEquity) {
+        instrument.instrument_class != InstrumentClass::kCashEquity) {
       continue;
     }
     const Quote& quote = quote_it->second;

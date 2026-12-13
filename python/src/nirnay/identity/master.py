@@ -31,6 +31,7 @@ from types import MappingProxyType
 
 from nirnay.contracts.json_support import reject_duplicate_keys
 from nirnay.identity import master_support as _support
+from nirnay.identity import taxonomy as _taxonomy
 
 ACTIVE = _support.ACTIVE
 ALLOWED = _support.ALLOWED
@@ -97,6 +98,7 @@ SINGLE_SOURCE = _support.SINGLE_SOURCE
 SNAPSHOT_FIELDS = _support.SNAPSHOT_FIELDS
 STALE = _support.STALE
 SUSPENDED = _support.SUSPENDED
+TAXONOMY_IDENTITY_INVALID = _support.TAXONOMY_IDENTITY_INVALID
 TOKEN_REUSE = _support.TOKEN_REUSE
 TRADING_STATUSES = _support.TRADING_STATUSES
 UNKNOWN = _support.UNKNOWN
@@ -1037,7 +1039,42 @@ def _identity_reason(record: ProviderInstrument) -> str | None:
         return MISSING_ISIN
     if not record.trading_series:
         return MISSING_SERIES
+    # R9-023: production admission also enforces the taxonomy identity
+    # schema. The checks above keep their historical reason codes; the
+    # taxonomy validator additionally rejects blank or malformed text that
+    # the presence checks would wave through.
+    taxonomy_errors = _taxonomy.validate_identity(
+        _taxonomy.InstrumentClass.CASH_EQUITY,
+        {
+            "exchange": record.exchange,
+            "segment": record.segment,
+            "isin": record.isin,
+            "trading_series": record.trading_series,
+        },
+    )
+    if taxonomy_errors:
+        return TAXONOMY_IDENTITY_INVALID
     return None
+
+
+def analytics_dispositions(instrument_class: str) -> dict[str, str]:
+    """Taxonomy analytics dispositions for a master instrument class.
+
+    Exact taxonomy class names resolve through the taxonomy registry. The
+    coarse master FUTURE/OPTION classes do not name an underlying asset
+    class, so they fail closed to UNKNOWN dispositions rather than guessing
+    an equity, currency or commodity taxonomy class (R9-023).
+    """
+    try:
+        resolved = _taxonomy.InstrumentClass(instrument_class)
+    except (TypeError, ValueError):
+        resolved = _taxonomy.InstrumentClass.OTHER_APPROVED
+    return {
+        name: disposition.value
+        for name, disposition in _taxonomy.applicable_fields(
+            resolved
+        ).items()
+    }
 
 
 def _upstox_provider(record: UpstoxRecord, context: SnapshotContext):
@@ -1383,6 +1420,14 @@ def _build_canonical(
     eligibility = eligibility_status(
         identity_status, conformance.status, trading_status
     )
+    # R9-023: a class whose taxonomy volume disposition is not SUPPORTED can
+    # never be quant-eligible. CASH_EQUITY is SUPPORTED, so admitted cash
+    # records are unchanged; the gate binds any future derivative admission.
+    if (
+        analytics_dispositions(CASH_EQUITY)["volume"]
+        != _taxonomy.FieldDisposition.SUPPORTED.value
+    ):
+        eligibility = NOT_ELIGIBLE
     return CanonicalInstrument(
         canonical_instrument_id=identity,
         exchange=EXCHANGE_NSE,

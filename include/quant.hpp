@@ -447,7 +447,50 @@ enum class InstrumentClass {
   kDerivative,
   kSme,
   kOther,
+  // Taxonomy-aligned values (R9-014/R9-023), appended after the legacy
+  // coarse values so universe-CSV ordinals written for existing classes are
+  // unchanged. The legacy values are retained only for migration of those
+  // persisted ordinals; production assignment uses the aligned values,
+  // whose canonical names match python nirnay.identity.taxonomy exactly.
+  kCashEquity,
+  kEquityFuture,
+  kEquityOption,
+  kCurrencyFuture,
+  kCurrencyOption,
+  kCommodityFuture,
+  kCommodityOption,
+  kOtherApproved,
 };
+
+// Explicit per-field disposition vocabulary, mirroring
+// python nirnay.identity.taxonomy.FieldDisposition. An inapplicable field
+// is never represented by a fabricated numeric zero.
+enum class FieldDisposition {
+  kSupported,
+  kNotApplicable,
+  kNotProvided,
+  kNotEntitled,
+  kUnknown,
+  kInvalid,
+};
+const char* FieldDispositionName(FieldDisposition disposition);
+// Canonical taxonomy name for an aligned class, or nullptr for legacy
+// coarse classes and kUnknown (no taxonomy name is invented for them).
+const char* TaxonomyInstrumentClassName(InstrumentClass instrument_class);
+bool IsTaxonomyAlignedInstrumentClass(InstrumentClass instrument_class);
+// Strict taxonomy-name lookup (the ten canonical Python names only).
+bool InstrumentClassFromTaxonomyName(std::string_view name,
+                                     InstrumentClass* out);
+// Explicit migration for legacy universe-CSV ordinals: the coarse cash
+// buckets (kEquity/kSme/kOther) written for NSE_EQ cash records map to
+// kCashEquity; every other value is returned unchanged.
+InstrumentClass MigrateLegacyInstrumentClass(InstrumentClass instrument_class);
+// Analytics-field disposition for a class, mirroring taxonomy
+// applicable_fields exactly for aligned classes. Legacy coarse classes,
+// kUnknown, kOtherApproved, and unrecognised field names fail closed to
+// kUnknown.
+FieldDisposition ApplicableFieldDisposition(InstrumentClass instrument_class,
+                                            std::string_view field);
 
 // Identity contract (R9.0 Programme C). Provider symbols and provider keys are
 // versioned aliases: they may be renamed or reassigned by the provider and are
