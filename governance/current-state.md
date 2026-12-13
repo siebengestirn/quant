@@ -341,7 +341,7 @@ real money disabled. Milestone status against that contract:
 | --- | --- |
 | NP-01 scope lock | This section and the scope document |
 | NP-02 qualified daily data release | In progress locally (evidence register next); authoritative captures external |
-| NP-03 research acceptance engine | In progress locally (TD-004 architecture); no strategy accepted |
+| NP-03 research acceptance engine | Structured acceptance criteria, registered-cost/threshold authority, research-job register-before-execute and one-time sealed-holdout consumption implemented locally; TD-004 remains open and no strategy accepted |
 | NP-04 portfolio construction | Offline components exist; integration pending NP-03 |
 | NP-05 paper/shadow operation | Not yet an operational product |
 | NP-06 production broker execution | Blocked on NP-05 and external gates (TD-044–049) |

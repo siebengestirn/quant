@@ -87,6 +87,7 @@ _OPTIONAL_FIELDS = {
     "record_sha256",
     "universe_version",
     "feature_digest",
+    "acceptance_criteria",
 }
 _ALLOWED_FIELDS = _BASE_REQUIRED_FIELDS | _DECLARATION_FIELDS | _RESULT_FIELDS | _OPTIONAL_FIELDS
 _TERMINAL_STATUSES = {"completed", "candidate", "rejected"}
@@ -112,6 +113,15 @@ _DATASET_ORIGINS = frozenset({"SYNTHETIC", "MARKET"})
 _CALENDAR_SOURCES = frozenset({"checked_in_fixture"})
 _POINT_IN_TIME_BASES = frozenset({"none", "chronological_only", "universe_and_corporate_actions"})
 _EXECUTION_LATENCY_MODELS = frozenset({"not_modelled", "bar_close_assumed", "event_level_modelled"})
+_ACCEPTANCE_CRITERIA_FIELDS = frozenset(
+    {
+        "minimum_holdout_net_mean",
+        "minimum_holdout_sharpe",
+        "maximum_validation_holm_p",
+        "maximum_holdout_p_value",
+        "require_statistical_significance",
+    }
+)
 
 
 
@@ -140,6 +150,16 @@ class HoldoutClaim:
     claim_kind: str
     experiment_id: str
     registered_at_utc: str
+
+
+@dataclass(frozen=True, slots=True)
+class HoldoutEvaluation:
+    """Record of the single sealed-holdout evaluation authority consumption."""
+
+    holdout_key: str
+    experiment_id: str
+    claimed_at_utc: str
+    created_sequence: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,6 +256,140 @@ def _require_positive_number(value: object, field: str) -> None:
         raise ExperimentError(f"{field} must be a positive finite number")
     if not math.isfinite(float(value)) or value <= 0:
         raise ExperimentError(f"{field} must be a positive finite number")
+
+
+def _require_nonnegative_finite_number(value: object, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ExperimentError(f"{field} must be a finite non-negative number")
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise ExperimentError(f"{field} must be a finite non-negative number")
+    return number
+
+
+def _require_probability(value: object, field: str, *, allow_zero: bool = False) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ExperimentError(f"{field} must be a finite probability")
+    number = float(value)
+    lower_ok = number >= 0 if allow_zero else number > 0
+    if not math.isfinite(number) or not lower_ok or number > 1:
+        raise ExperimentError(f"{field} must be a finite probability")
+    return number
+
+
+def validate_acceptance_criteria(criteria: Any) -> None:
+    """Validate the closed structured acceptance-criteria declaration."""
+    if not isinstance(criteria, dict):
+        raise ExperimentError("acceptance_criteria must be an object")
+    fields = set(criteria)
+    if fields != _ACCEPTANCE_CRITERIA_FIELDS:
+        missing = sorted(_ACCEPTANCE_CRITERIA_FIELDS - fields)
+        unknown = sorted(fields - _ACCEPTANCE_CRITERIA_FIELDS)
+        details = []
+        if missing:
+            details.append(f"missing {', '.join(missing)}")
+        if unknown:
+            details.append(f"unknown {', '.join(unknown)}")
+        raise ExperimentError(f"acceptance_criteria has invalid fields: {'; '.join(details)}")
+    _require_nonnegative_finite_number(
+        criteria["minimum_holdout_net_mean"], "acceptance_criteria.minimum_holdout_net_mean"
+    )
+    _require_nonnegative_finite_number(
+        criteria["minimum_holdout_sharpe"], "acceptance_criteria.minimum_holdout_sharpe"
+    )
+    _require_probability(
+        criteria["maximum_validation_holm_p"],
+        "acceptance_criteria.maximum_validation_holm_p",
+    )
+    _require_probability(
+        criteria["maximum_holdout_p_value"],
+        "acceptance_criteria.maximum_holdout_p_value",
+    )
+    if type(criteria["require_statistical_significance"]) is not bool:
+        raise ExperimentError(
+            "acceptance_criteria.require_statistical_significance must be a boolean"
+        )
+
+
+def build_acceptance_criteria(
+    *,
+    minimum_holdout_net_mean: float = 0.0,
+    minimum_holdout_sharpe: float = 0.0,
+    maximum_validation_holm_p: float = 0.05,
+    maximum_holdout_p_value: float = 0.05,
+    require_statistical_significance: bool = True,
+) -> dict[str, Any]:
+    """Build and validate a closed acceptance-criteria declaration."""
+    criteria: dict[str, Any] = {
+        "minimum_holdout_net_mean": _require_nonnegative_finite_number(
+            minimum_holdout_net_mean, "acceptance_criteria.minimum_holdout_net_mean"
+        ),
+        "minimum_holdout_sharpe": _require_nonnegative_finite_number(
+            minimum_holdout_sharpe, "acceptance_criteria.minimum_holdout_sharpe"
+        ),
+        "maximum_validation_holm_p": _require_probability(
+            maximum_validation_holm_p,
+            "acceptance_criteria.maximum_validation_holm_p",
+        ),
+        "maximum_holdout_p_value": _require_probability(
+            maximum_holdout_p_value,
+            "acceptance_criteria.maximum_holdout_p_value",
+        ),
+        "require_statistical_significance": require_statistical_significance,
+    }
+    validate_acceptance_criteria(criteria)
+    return criteria
+
+
+def evaluate_acceptance_criteria(
+    criteria: dict[str, Any],
+    *,
+    holdout_net_mean: Any,
+    holdout_sharpe: Any,
+    holdout_p_value: Any,
+    validation_holm_p: Any,
+) -> dict[str, Any]:
+    """Evaluate declared criteria against sealed-holdout metrics, fail-closed."""
+    validate_acceptance_criteria(criteria)
+    if isinstance(holdout_net_mean, bool) or not isinstance(holdout_net_mean, (int, float)):
+        raise ExperimentError("holdout_net_mean must be a finite number")
+    net_mean = float(holdout_net_mean)
+    if not math.isfinite(net_mean):
+        raise ExperimentError("holdout_net_mean must be a finite number")
+    if isinstance(holdout_sharpe, bool) or not isinstance(holdout_sharpe, (int, float)):
+        raise ExperimentError("holdout_sharpe must be a finite number")
+    sharpe = float(holdout_sharpe)
+    if not math.isfinite(sharpe):
+        raise ExperimentError("holdout_sharpe must be a finite number")
+    holdout_p = _require_probability(holdout_p_value, "holdout_p_value", allow_zero=True)
+    holm_p = _require_probability(validation_holm_p, "validation_holm_p", allow_zero=True)
+    required = criteria["require_statistical_significance"]
+    checks: dict[str, Any] = {
+        "holdout_net_mean": net_mean > float(criteria["minimum_holdout_net_mean"]),
+        "holdout_sharpe": sharpe >= float(criteria["minimum_holdout_sharpe"]),
+        "validation_holm_p": holm_p <= float(criteria["maximum_validation_holm_p"])
+        if required
+        else None,
+        "holdout_p_value": holdout_p <= float(criteria["maximum_holdout_p_value"])
+        if required
+        else None,
+    }
+    passed = bool(checks["holdout_net_mean"] and checks["holdout_sharpe"])
+    if required:
+        passed = bool(passed and checks["validation_holm_p"] and checks["holdout_p_value"])
+    return {
+        "criteria": dict(criteria),
+        "criteria_sha256": content_hash(criteria),
+        "passed": passed,
+        "statistical_significance_required": required,
+        "checks": checks,
+        "metrics": {
+            "holdout_net_mean": net_mean,
+            "holdout_sharpe": sharpe,
+            "holdout_p_value": holdout_p,
+            "validation_holm_p": holm_p,
+        },
+    }
 
 
 def _validate_cadence_and_annualization(record: dict[str, Any]) -> None:
@@ -628,6 +782,8 @@ def validate_registered_experiment(record: dict[str, Any]) -> None:
     _validate_dataset_and_bar_declaration(record)
     _validate_point_in_time_declaration(record)
 
+    if "acceptance_criteria" in record:
+        validate_acceptance_criteria(record["acceptance_criteria"])
     holdout_use = record.get("holdout_use", "selection")
     if holdout_use not in _VALID_HOLDOUT_USES:
         raise ExperimentError("holdout_use must be selection or verification_only")
@@ -653,6 +809,25 @@ def validate_registered_experiment(record: dict[str, Any]) -> None:
             raise ExperimentError("results report_sha256 digest mismatch")
         if any(flag is True for flag in diagnostic_holdout_flags(record["diagnostics"])):
             raise ExperimentError("diagnostics may not use the final holdout")
+        if "acceptance_criteria" in record:
+            result = record.get("result")
+            evaluation = result.get("acceptance_evaluation") if isinstance(result, dict) else None
+            if not isinstance(evaluation, dict):
+                raise ExperimentError(
+                    "terminal acceptance criteria require result.acceptance_evaluation"
+                )
+            expected = evaluate_acceptance_criteria(
+                record["acceptance_criteria"],
+                holdout_net_mean=report.get("untouched_holdout_net_mean"),
+                holdout_sharpe=report.get("untouched_holdout_sharpe"),
+                holdout_p_value=report.get("untouched_holdout_p_value_approx"),
+                validation_holm_p=report.get("selected_validation_holm_p"),
+            )
+            if evaluation != expected:
+                raise ExperimentError("acceptance_evaluation does not match declared criteria")
+            expected_status = "completed" if expected["passed"] else "rejected"
+            if record["status"] != expected_status:
+                raise ExperimentError("terminal status differs from acceptance evaluation")
 
 
 def _require_replicates(value: Any) -> bool:

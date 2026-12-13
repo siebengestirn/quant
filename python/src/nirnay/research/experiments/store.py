@@ -14,6 +14,7 @@ import os
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,8 @@ from nirnay.research.experiments.holdout import (
 from nirnay.research.experiments.schema import (
     ExperimentError,
     HoldoutClaim,
+    HoldoutEvaluation,
+    HoldoutReuseError,
     Receipt,
     content_hash,
     freeze_registered_experiment,
@@ -127,6 +130,12 @@ class ExperimentRegistry:
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS holdout_claim_unique
                     ON holdout_claims(holdout_key, claim_kind);
+                CREATE TABLE IF NOT EXISTS holdout_evaluations (
+                    holdout_key TEXT NOT NULL PRIMARY KEY,
+                    experiment_id TEXT NOT NULL,
+                    claimed_at_utc TEXT NOT NULL,
+                    created_sequence INTEGER NOT NULL CHECK(created_sequence > 0)
+                );
                 CREATE TABLE IF NOT EXISTS registry_head_signatures (
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                     head_hash TEXT NOT NULL,
@@ -145,6 +154,12 @@ class ExperimentRegistry:
                 CREATE TRIGGER IF NOT EXISTS holdout_claims_no_delete
                     BEFORE DELETE ON holdout_claims
                     BEGIN SELECT RAISE(ABORT, 'holdout claims are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS holdout_evaluations_no_update
+                    BEFORE UPDATE ON holdout_evaluations
+                    BEGIN SELECT RAISE(ABORT, 'holdout evaluations are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS holdout_evaluations_no_delete
+                    BEFORE DELETE ON holdout_evaluations
+                    BEGIN SELECT RAISE(ABORT, 'holdout evaluations are append-only'); END;
                 CREATE TRIGGER IF NOT EXISTS head_signatures_no_update
                     BEFORE UPDATE ON registry_head_signatures
                     BEGIN SELECT RAISE(ABORT, 'head signatures are append-only'); END;
@@ -312,6 +327,69 @@ class ExperimentRegistry:
         return self._claim(row)
 
     @staticmethod
+    def _evaluation(row: sqlite3.Row) -> HoldoutEvaluation:
+        return HoldoutEvaluation(
+            row["holdout_key"],
+            row["experiment_id"],
+            row["claimed_at_utc"],
+            row["created_sequence"],
+        )
+
+    def holdout_evaluation(self, holdout_key_value: str) -> HoldoutEvaluation | None:
+        """Return the consumed sealed-holdout evaluation for one holdout key."""
+        with self._db() as db:
+            row = db.execute(
+                "SELECT * FROM holdout_evaluations WHERE holdout_key=?",
+                (holdout_key_value,),
+            ).fetchone()
+        return None if row is None else self._evaluation(row)
+
+    def consume_holdout_evaluation(self, experiment_id: str) -> HoldoutEvaluation:
+        """Atomically consume the one-time sealed-holdout evaluation authority."""
+        if not isinstance(experiment_id, str) or not experiment_id.strip():
+            raise ExperimentError("experiment_id is required to consume holdout evaluation")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                registered = db.execute(
+                    "SELECT body_json FROM experiment_records WHERE experiment_id=? "
+                    "AND status='registered' ORDER BY sequence LIMIT 1",
+                    (experiment_id,),
+                ).fetchone()
+                if registered is None:
+                    raise ExperimentError("holdout evaluation requires a registered experiment")
+                body = strict_json_loads(registered["body_json"])
+                validate_registered_experiment(body)
+                assert_holdout_key(body)
+                claim = db.execute(
+                    "SELECT 1 FROM holdout_claims WHERE experiment_id=? AND holdout_key=? LIMIT 1",
+                    (experiment_id, body["holdout_key"]),
+                ).fetchone()
+                if claim is None:
+                    raise ExperimentError("holdout evaluation requires a claimed holdout")
+                existing = db.execute(
+                    "SELECT * FROM holdout_evaluations WHERE holdout_key=?",
+                    (body["holdout_key"],),
+                ).fetchone()
+                if existing is not None:
+                    raise HoldoutReuseError(
+                        f"holdout already evaluated by {existing['experiment_id']}; "
+                        "sealed holdout evaluation is one-time"
+                    )
+                claimed_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+                sequence = self._last_sequence(db) + 1
+                db.execute(
+                    "INSERT INTO holdout_evaluations(holdout_key,experiment_id,"
+                    "claimed_at_utc,created_sequence) VALUES(?,?,?,?)",
+                    (body["holdout_key"], experiment_id, claimed_at, sequence),
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+        return HoldoutEvaluation(body["holdout_key"], experiment_id, claimed_at, sequence)
+
+    @staticmethod
     def _last_sequence(db: sqlite3.Connection) -> int:
         row = db.execute("SELECT MAX(sequence) AS value FROM experiment_records").fetchone()
         return 0 if row["value"] is None else row["value"]
@@ -461,6 +539,9 @@ class ExperimentRegistry:
             signature = db.execute(
                 "SELECT * FROM registry_head_signatures ORDER BY sequence DESC LIMIT 1"
             ).fetchone()
+            evaluations = db.execute(
+                "SELECT * FROM holdout_evaluations ORDER BY holdout_key"
+            ).fetchall()
         if duplicates:
             raise ExperimentError("duplicate holdout claims detected")
         known = {(row.experiment_id, row.holdout_key) for row in stored}
@@ -470,6 +551,11 @@ class ExperimentRegistry:
                 and (claim["experiment_id"], claim["holdout_key"]) not in known
             ):
                 raise ExperimentError("selection claim references an unregistered experiment")
+        for evaluation in evaluations:
+            if (evaluation["experiment_id"], evaluation["holdout_key"]) not in known:
+                raise ExperimentError(
+                    "holdout evaluation references an unregistered experiment"
+                )
         signature_verified = False
         if signature is not None:
             if signature["head_hash"] != last_hash:
@@ -492,6 +578,7 @@ class ExperimentRegistry:
             "last_hash": last_hash,
             "signature_verified": signature_verified,
             "holdout_claims": len(claims),
+            "holdout_evaluations": len(evaluations),
             "duplicate_holdout_claims": 0,
             "quality_or_entitlement_certified": False,
         }
