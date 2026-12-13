@@ -31,6 +31,9 @@ SHORTLIST_SIZE = 8
 STALE_QUOTE_SECONDS = 300
 HTTP_TIMEOUT_SECONDS = 30
 KEYCHAIN_PREFIX = "NIRNAY_"
+# Explicit entitlement reference for market-data provenance (R9-017). Empty
+# means UNBOUND: fetched quotes stay inadmissible. Never put a credential here.
+MARKET_DATA_ENTITLEMENT_REF = ""
 
 [execution]
 MAX_SPREAD_BPS = 35

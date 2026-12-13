@@ -73,6 +73,67 @@ bool IsolatedTestAdmissibleQuote(const Quote& source) {
          source.canonical_instrument_id.rfind("NSE-CASH-BENCHMARK", 0) == 0;
 }
 
+namespace {
+
+bool CaptureDigestWellFormed(std::string_view digest) {
+  if (digest.size() != 64)
+    return false;
+  for (const char c : digest) {
+    const bool digit = c >= '0' && c <= '9';
+    const bool lower_hex = c >= 'a' && c <= 'f';
+    if (!digit && !lower_hex)
+      return false;
+  }
+  return true;
+}
+
+bool EntitlementRefWellFormed(std::string_view ref) {
+  if (ref.empty() || ref.size() > 128)
+    return false;
+  for (const unsigned char c : ref) {
+    if (c <= ' ' || c == 127)
+      return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+bool ValidateCaptureProvenance(const std::string& capture_sha256,
+                               const std::string& entitlement_ref,
+                               int64_t observed_at_ms,
+                               bool required,
+                               std::string* reason) {
+  auto fail = [reason](const std::string& text) {
+    if (reason)
+      *reason = text;
+    return false;
+  };
+  const bool capture_present = !capture_sha256.empty();
+  const bool entitlement_present = !entitlement_ref.empty();
+  const bool observed_present = observed_at_ms != 0;
+  const bool all_present =
+      capture_present && entitlement_present && observed_present;
+  const bool any_present =
+      capture_present || entitlement_present || observed_present;
+  if (!all_present) {
+    if (required)
+      return fail(
+          "market data provenance is unbound: capture digest, "
+          "entitlement reference and observed-at time are required");
+    if (any_present)
+      return fail("partial market data provenance is invalid");
+    return true;
+  }
+  if (!CaptureDigestWellFormed(capture_sha256))
+    return fail("provenance capture digest must be a lowercase hex SHA-256");
+  if (!EntitlementRefWellFormed(entitlement_ref))
+    return fail("provenance entitlement reference is malformed");
+  if (!(observed_at_ms > 0))
+    return fail("provenance observed-at time must be positive");
+  return true;
+}
+
 bool SourceAdmissible(const Quote& source,
                       std::string* reason,
                       bool isolated_test_admission) {
@@ -95,6 +156,21 @@ bool SourceAdmissible(const Quote& source,
   } else if (const char* provider_reason =
                  InadmissibleProviderReason(source.source)) {
     return fail(provider_reason);
+  }
+  // R9-017: a provider label is not provenance. Production observations
+  // must bind the exact raw payload bytes (capture digest), the entitlement
+  // under which they were captured, and the wall-clock capture time.
+  // Partial provenance is invalid; only the narrow isolated-synthetic
+  // fixture path above is exempt from requiring it.
+  {
+    const bool isolated_fixture =
+        source.source == Provider::kSynthetic && isolated_test_admission;
+    std::string provenance_error;
+    if (!ValidateCaptureProvenance(source.provenance_capture_sha256,
+                                   source.provenance_entitlement_ref,
+                                   source.provenance_observed_at_ms,
+                                   !isolated_fixture, &provenance_error))
+      return fail(provenance_error);
   }
   if (source.canonical_instrument_id.empty())
     return fail("admissible market data requires a canonical instrument id");
@@ -550,6 +626,8 @@ ConfigResult LoadConfig(const std::string& path) {
       StringOr(values, dat + "EXCHANGE_CALENDAR_SHA256", "");
   c.allow_synthetic_exchange_calendar =
       BoolOr(values, dat + "ALLOW_SYNTHETIC_EXCHANGE_CALENDAR", false);
+  c.market_data_entitlement_ref =
+      StringOr(values, dat + "MARKET_DATA_ENTITLEMENT_REF", "");
 
   c.max_spread_bps = DoubleOr(values, exe + "MAX_SPREAD_BPS", 35.0);
   c.max_participation_fraction =
@@ -660,6 +738,10 @@ std::vector<std::string> ValidateConfig(const Config& config) {
       config.exchange_calendar_sha256.empty()) {
     errors.push_back(
         "exchange calendar path and SHA-256 must be configured together");
+  }
+  if (!config.market_data_entitlement_ref.empty() &&
+      !EntitlementRefWellFormed(config.market_data_entitlement_ref)) {
+    errors.push_back("market data entitlement reference is malformed");
   }
   if ((config.live_trading_enabled || config.mode == Mode::kLive) &&
       config.exchange_calendar == nullptr &&
@@ -1308,6 +1390,12 @@ bool MarketDataPipeline::IngestQuote(const Quote& quote, std::string* error) {
   payload["receive_timestamp_ms"] = Json::Integer(quote.receive_timestamp_ms);
   payload["receive_wall_clock_ms"] = Json::Integer(quote.receive_wall_clock_ms);
   payload["quality"] = Json::String(quote.quality);
+  payload["provenance_capture_sha256"] =
+      Json::String(quote.provenance_capture_sha256);
+  payload["provenance_entitlement_ref"] =
+      Json::String(quote.provenance_entitlement_ref);
+  payload["provenance_observed_at_ms"] =
+      Json::Integer(quote.provenance_observed_at_ms);
   Event event;
   event.type = EventType::kQuote;
   event.payload = Json::ObjectValue(payload).Dump();
@@ -1345,6 +1433,9 @@ bool MarketDataPipeline::IngestBar(const Candle& candle,
   observed.exchange_timestamp_ms = candle.timestamp_ms;
   observed.provider_timestamp_ms = candle.timestamp_ms;
   observed.receive_timestamp_ms = candle.timestamp_ms;
+  observed.provenance_capture_sha256 = candle.provenance_capture_sha256;
+  observed.provenance_entitlement_ref = candle.provenance_entitlement_ref;
+  observed.provenance_observed_at_ms = candle.provenance_observed_at_ms;
   std::string admissibility_error;
   if (!SourceAdmissible(observed, &admissibility_error)) {
     if (error)
@@ -1355,6 +1446,12 @@ bool MarketDataPipeline::IngestBar(const Candle& candle,
   payload["symbol"] = Json::String(symbol);
   payload["canonical_instrument_id"] = Json::String(canonical_instrument_id);
   payload["source"] = Json::Number(static_cast<int>(source));
+  payload["provenance_capture_sha256"] =
+      Json::String(candle.provenance_capture_sha256);
+  payload["provenance_entitlement_ref"] =
+      Json::String(candle.provenance_entitlement_ref);
+  payload["provenance_observed_at_ms"] =
+      Json::Integer(candle.provenance_observed_at_ms);
   payload["date"] = Json::String(candle.date);
   payload["timestamp_ms"] = Json::Integer(candle.timestamp_ms);
   payload["open"] = Json::Number(candle.open);
@@ -1461,6 +1558,19 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
           static_cast<int64_t>(number("receive_wall_clock_ms"));
       const Json* quality = payload.Find("quality");
       quote.quality = quality == nullptr ? "" : quality->as_string();
+      // Legacy payloads without provenance restore as UNBOUND and fail the
+      // admissibility gate below; provenance is never invented on replay.
+      const Json* capture = payload.Find("provenance_capture_sha256");
+      quote.provenance_capture_sha256 =
+          capture == nullptr ? "" : capture->as_string();
+      const Json* entitlement = payload.Find("provenance_entitlement_ref");
+      quote.provenance_entitlement_ref =
+          entitlement == nullptr ? "" : entitlement->as_string();
+      const Json* observed_at = payload.Find("provenance_observed_at_ms");
+      quote.provenance_observed_at_ms =
+          observed_at == nullptr
+              ? 0
+              : static_cast<int64_t>(observed_at->as_int(0));
       std::string admissibility_error;
       if (!SourceAdmissible(quote, &admissibility_error)) {
         result.status = PipelineStatus::kFailed;
@@ -1525,6 +1635,17 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
         observed.exchange_timestamp_ms = observed_time;
         observed.provider_timestamp_ms = observed_time;
         observed.receive_timestamp_ms = observed_time;
+        const Json* capture = payload.Find("provenance_capture_sha256");
+        observed.provenance_capture_sha256 =
+            capture == nullptr ? "" : capture->as_string();
+        const Json* entitlement = payload.Find("provenance_entitlement_ref");
+        observed.provenance_entitlement_ref =
+            entitlement == nullptr ? "" : entitlement->as_string();
+        const Json* observed_at = payload.Find("provenance_observed_at_ms");
+        observed.provenance_observed_at_ms =
+            observed_at == nullptr
+                ? 0
+                : static_cast<int64_t>(observed_at->as_int(0));
         std::string admissibility_error;
         if (!SourceAdmissible(observed, &admissibility_error)) {
           result.status = PipelineStatus::kFailed;
@@ -3517,6 +3638,9 @@ std::string RiskAuthorization::ComputeSignature() const {
   add(listing_id_);
   add(std::to_string(static_cast<int>(market_data_source_)));
   add(std::to_string(market_data_version_));
+  add(market_data_capture_sha256_);
+  add(market_data_entitlement_ref_);
+  add(std::to_string(market_data_observed_at_ms_));
   add(symbol_);
   add(side_ == OrderSide::kBuy ? "BUY" : "SELL");
   add(std::to_string(quantity_));
@@ -3578,7 +3702,10 @@ bool RiskAuthorization::VerifyMarketDataSnapshot(const Quote& quote,
       quote.canonical_instrument_id != canonical_instrument_id_ ||
       quote.venue != venue_ || quote.listing_id != listing_id_ ||
       quote.source != market_data_source_ ||
-      quote.sequence != market_data_version_)
+      quote.sequence != market_data_version_ ||
+      quote.provenance_capture_sha256 != market_data_capture_sha256_ ||
+      quote.provenance_entitlement_ref != market_data_entitlement_ref_ ||
+      quote.provenance_observed_at_ms != market_data_observed_at_ms_)
     return fail("market snapshot does not match authorized data version");
   return true;
 }
@@ -3639,6 +3766,9 @@ RiskAuthorization RiskEngine::Authorize(const Signal& signal,
   auth.listing_id_ = order.listing_id;
   auth.market_data_source_ = quote.source;
   auth.market_data_version_ = quote.sequence;
+  auth.market_data_capture_sha256_ = quote.provenance_capture_sha256;
+  auth.market_data_entitlement_ref_ = quote.provenance_entitlement_ref;
+  auth.market_data_observed_at_ms_ = quote.provenance_observed_at_ms;
   auth.symbol_ = order.symbol;
   auth.side_ = order.side;
   auth.quantity_ = order.quantity;

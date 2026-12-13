@@ -881,6 +881,10 @@ Quote NormalizeUpstoxQuote(const Json& item,
   quote.canonical_instrument_id.clear();
   ProvisionalVenueIdentity(provider_key, &quote.venue, &quote.listing_id);
   quote.source = Provider::kUpstox;
+  // R9-017: provenance stays UNBOUND here. A parsed Json item is not the raw
+  // payload bytes, so no capture digest can honestly be claimed at this
+  // layer. Trusted ingestion that holds the exact response bytes binds
+  // provenance (see FetchQuotes); until then SourceAdmissible fails closed.
   quote.receive_timestamp_ms =
       std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::steady_clock::now().time_since_epoch())
@@ -2538,8 +2542,15 @@ bool MarketDataService::FetchQuotes(const std::vector<Instrument>& instruments,
       }
       // A failed, ambiguous or stale resolution deliberately stays unknown.
       // There is no Instrument*, symbol, provider-key or ISIN fallback.
-      quotes->push_back(
-          NormalizeUpstoxQuote(item, symbol, provider_key, resolved));
+      Quote quote = NormalizeUpstoxQuote(item, symbol, provider_key, resolved);
+      // R9-017: bind this observation to the exact raw response bytes and
+      // the configured entitlement reference. With no entitlement configured
+      // the quote stays unbound and inadmissible downstream (fail closed);
+      // the digest alone never asserts entitlement validity.
+      quote.provenance_capture_sha256 = Sha256Hex(response.body);
+      quote.provenance_entitlement_ref = config_.market_data_entitlement_ref;
+      quote.provenance_observed_at_ms = quote.receive_wall_clock_ms;
+      quotes->push_back(std::move(quote));
     }
   }
   return true;
@@ -2618,7 +2629,11 @@ bool MarketDataService::GlobalIndices(std::vector<Quote>* quotes,
   if (data == nullptr)
     return false;
   for (const auto& [key, item] : data->object()) {
-    quotes->push_back(NormalizeUpstoxQuote(item, "GIFT NIFTY", key));
+    Quote quote = NormalizeUpstoxQuote(item, "GIFT NIFTY", key);
+    quote.provenance_capture_sha256 = Sha256Hex(response.body);
+    quote.provenance_entitlement_ref = config_.market_data_entitlement_ref;
+    quote.provenance_observed_at_ms = quote.receive_wall_clock_ms;
+    quotes->push_back(std::move(quote));
   }
   return true;
 }

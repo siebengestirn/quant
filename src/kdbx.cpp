@@ -446,6 +446,19 @@ bool KdbxClient::IngestBar(const Candle& candle,
                            const std::string& canonical_instrument_id,
                            std::string* error) {
   impl_->last_write_status = KdbxWriteStatus::kRejected;
+  // R9-017: bars crossing this public write boundary must carry bound
+  // capture provenance before any connection attempt, exactly as quotes do.
+  // The isolated-test exception applies only to the synthetic self-tests.
+  std::string provenance_error;
+  if (!ValidateCaptureProvenance(candle.provenance_capture_sha256,
+                                 candle.provenance_entitlement_ref,
+                                 candle.provenance_observed_at_ms,
+                                 !impl_->isolated_test_admission_,
+                                 &provenance_error)) {
+    if (error)
+      *error = provenance_error;
+    return false;
+  }
 #ifdef QUANT_HAS_KDBX
   if (!Connect(error))
     return false;
@@ -614,6 +627,9 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
   bar.low = 99.5;
   bar.close = 100.5;
   bar.volume = 1000000.0;
+  bar.provenance_capture_sha256 = Sha256Hex("SELFTEST-BAR-FIXTURE");
+  bar.provenance_entitlement_ref = "TEST-ONLY-SELFTEST";
+  bar.provenance_observed_at_ms = now;
   if (!publisher.PublishBar(bar, "SELFTEST", "NSE-CASH-SELFTEST", error))
     return false;
   std::string features;

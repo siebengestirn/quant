@@ -46,7 +46,16 @@ These are working-tree records, not an exact-commit release attestation. The
 fresh local verification performed for the G0 correction is separately scoped
 below; production and independent acceptance remain absent.
 
-- Native C++ checks under ASan/UBSan: **14,824 passed, 0 failures**.
+- Native C++ checks under ASan/UBSan: **14,840 passed, 0 failures**.
+- Source provenance (R9-017): production quotes and bars must carry a
+  capture SHA-256 over the exact raw payload bytes, an entitlement
+  reference, and an observed-at time. `SourceAdmissible` fails closed on
+  unbound, partial, or malformed provenance; journal payloads and the
+  `RiskAuthorization` signature bind provenance, and snapshot verification
+  rejects tampering. Parsed quotes stay unbound until raw-byte ingestion
+  binds them; Upstox ingestion binds the exact raw response digest. Origin
+  authenticity and entitlement validity remain qualification evidence, and
+  no live route is enabled.
 - The analytics-only KDB-X publisher adapter passes isolated quote/bar
   self-tests and pre-connection source rejection. Explicit replay projection
   writes no recovery checkpoint and creates no execution authority.

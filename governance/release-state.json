@@ -60,7 +60,7 @@
       "runtime_role_separation": "OPEN",
       "status": "CONSOLIDATED LOCALLY / DEPLOYMENT QUALIFICATION OPEN"
     },
-    "native_checks": 14824,
+    "native_checks": 14840,
     "native_checks_lane": "ASAN_UBSAN",
     "provider_policy": "Upstox=primary broker and primary historical/analytics source; Zerodha Kite=backup broker only; FYERS=historical data only, no execution role",
     "python_regression": {

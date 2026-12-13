@@ -354,6 +354,11 @@ Quote GoodQuote(double price = 100.0) {
   quote.receive_timestamp_ms = now;
   // This helper constructs trusted quote fixtures explicitly.
   quote.volume_validity = VolumeValidity::kValid;
+  // R9-017 fixture provenance: digest of the named test-only fixture bytes,
+  // never presented as a provider capture outside this test helper.
+  quote.provenance_capture_sha256 = Sha256Hex("TEST-ONLY-QUOTE-FIXTURE");
+  quote.provenance_entitlement_ref = "TEST-ONLY-FIXTURE-ENTITLEMENT";
+  quote.provenance_observed_at_ms = now;
   return quote;
 }
 
@@ -2403,10 +2408,16 @@ void TestCanonicalIdentityContract() {
                                &proof,
                                &resolution_error),
         "runtime chain resolves a native registry proof");
-  const Quote quote = NormalizeUpstoxQuote(Json::ObjectValue(item),
-                                           instrument.symbol,
-                                           instrument.provider_key,
-                                           &proof);
+  Quote quote = NormalizeUpstoxQuote(Json::ObjectValue(item),
+                                     instrument.symbol,
+                                     instrument.provider_key,
+                                     &proof);
+  // Simulate the trusted raw-byte ingestion binding (FetchQuotes) with
+  // explicit test-only fixture provenance (R9-017).
+  quote.provenance_capture_sha256 =
+      Sha256Hex(Json::ObjectValue(item).Dump());
+  quote.provenance_entitlement_ref = "TEST-ONLY-FIXTURE-ENTITLEMENT";
+  quote.provenance_observed_at_ms = now;
   Signal signal;
   signal.symbol = instrument.symbol;
   signal.canonical_instrument_id = instrument.canonical_instrument_id;
@@ -2526,6 +2537,31 @@ void TestSourceAdmissibleGate() {
   Check(!SourceAdmissible(no_id, &reason) &&
             reason.find("canonical") != std::string::npos,
         "missing canonical identity is refused with a precise reason");
+  Quote unbound = quote;
+  unbound.provenance_capture_sha256.clear();
+  Check(!SourceAdmissible(unbound, &reason) &&
+            reason.find("provenance is unbound") != std::string::npos,
+        "provider label without capture provenance is refused (R9-017)");
+  Quote partial_provenance = quote;
+  partial_provenance.provenance_entitlement_ref.clear();
+  Check(!SourceAdmissible(partial_provenance, &reason) &&
+            reason.find("provenance is unbound") != std::string::npos,
+        "partial provenance is refused with a precise reason");
+  Quote bad_digest = quote;
+  bad_digest.provenance_capture_sha256 = "not-a-sha256";
+  Check(!SourceAdmissible(bad_digest, &reason) &&
+            reason.find("capture digest") != std::string::npos,
+        "malformed capture digest is refused with a precise reason");
+  Quote bad_entitlement = quote;
+  bad_entitlement.provenance_entitlement_ref = "HAS SPACE";
+  Check(!SourceAdmissible(bad_entitlement, &reason) &&
+            reason.find("entitlement") != std::string::npos,
+        "malformed entitlement reference is refused with a precise reason");
+  Quote bad_observed = quote;
+  bad_observed.provenance_observed_at_ms = -1;
+  Check(!SourceAdmissible(bad_observed, &reason) &&
+            reason.find("observed-at") != std::string::npos,
+        "non-positive provenance observed-at is refused precisely");
   for (VolumeValidity validity : {VolumeValidity::kMissing,
                                   VolumeValidity::kInvalid,
                                   VolumeValidity::kUnknown}) {
@@ -2626,7 +2662,8 @@ void TestJournalReplaySourceBoundary() {
   const int64_t now = NowMs();
   const auto quote_payload = [now](Provider source,
                                    bool include_source,
-                                   bool include_validity = true) {
+                                   bool include_validity = true,
+                                   bool include_provenance = true) {
     Json::Object payload;
     payload["symbol"] = Json::String("AAA");
     payload["canonical_instrument_id"] = Json::String(kFixtureCanonicalId);
@@ -2645,9 +2682,18 @@ void TestJournalReplaySourceBoundary() {
     payload["provider_timestamp_ms"] = Json::Integer(now - 900);
     payload["receive_timestamp_ms"] = Json::Integer(now - 800);
     payload["quality"] = Json::String("ok");
+    if (include_provenance) {
+      payload["provenance_capture_sha256"] =
+          Json::String(Sha256Hex("TEST-ONLY-REPLAY-FIXTURE"));
+      payload["provenance_entitlement_ref"] =
+          Json::String("TEST-ONLY-FIXTURE-ENTITLEMENT");
+      payload["provenance_observed_at_ms"] = Json::Integer(now - 700);
+    }
     return Json::ObjectValue(payload).Dump();
   };
-  const auto candle_payload = [](Provider source, bool include_source = true) {
+  const auto candle_payload = [now](Provider source,
+                                    bool include_source = true,
+                                    bool include_provenance = true) {
     Json::Object payload;
     payload["symbol"] = Json::String("AAA");
     payload["canonical_instrument_id"] = Json::String(kFixtureCanonicalId);
@@ -2659,6 +2705,13 @@ void TestJournalReplaySourceBoundary() {
     payload["low"] = Json::Number(99.0);
     payload["close"] = Json::Number(101.0);
     payload["volume"] = Json::Number(1000.0);
+    if (include_provenance) {
+      payload["provenance_capture_sha256"] =
+          Json::String(Sha256Hex("TEST-ONLY-REPLAY-FIXTURE"));
+      payload["provenance_entitlement_ref"] =
+          Json::String("TEST-ONLY-FIXTURE-ENTITLEMENT");
+      payload["provenance_observed_at_ms"] = Json::Integer(now - 700);
+    }
     return Json::ObjectValue(payload).Dump();
   };
   const auto expect_blocked = [](const std::string& label,
@@ -2714,6 +2767,11 @@ void TestJournalReplaySourceBoundary() {
                  EventType::kQuote,
                  now,
                  "volume");
+  expect_blocked("quote_missing_provenance",
+                 quote_payload(Provider::kUpstox, true, true, false),
+                 EventType::kQuote,
+                 now,
+                 "provenance is unbound");
   expect_blocked("candle_synthetic",
                  candle_payload(Provider::kSynthetic),
                  EventType::kCandle,
@@ -2729,6 +2787,11 @@ void TestJournalReplaySourceBoundary() {
                  EventType::kCandle,
                  now,
                  "no source attribution");
+  expect_blocked("candle_missing_provenance",
+                 candle_payload(Provider::kUpstox, true, false),
+                 EventType::kCandle,
+                 now,
+                 "provenance is unbound");
 }
 
 void TestMarketDataSourceAdmissibility() {
@@ -2768,6 +2831,22 @@ void TestMarketDataSourceAdmissibility() {
         "authorized market snapshot still verifies");
   Check(!approved.VerifyMarketDataSnapshot(synthetic, &snapshot_error),
         "synthetic market snapshot cannot satisfy authorization");
+  Quote unbound_snapshot = verified;
+  unbound_snapshot.provenance_entitlement_ref.clear();
+  Check(!authority.Authorize(signal, unbound_snapshot, deep, order, now)
+             .valid(),
+        "authorization from unbound-provenance quote is refused (R9-017)");
+  Quote tampered_provenance = verified;
+  tampered_provenance.provenance_capture_sha256 =
+      Sha256Hex("TEST-ONLY-TAMPERED-FIXTURE");
+  Check(!approved.VerifyMarketDataSnapshot(tampered_provenance,
+                                           &snapshot_error),
+        "tampered capture digest cannot satisfy authorization (R9-017)");
+  Quote swapped_entitlement = verified;
+  swapped_entitlement.provenance_entitlement_ref = "OTHER-ENTITLEMENT";
+  Check(!approved.VerifyMarketDataSnapshot(swapped_entitlement,
+                                           &snapshot_error),
+        "swapped entitlement cannot satisfy authorization (R9-017)");
   Check(!authority.Authorize(signal, synthetic, deep, order, now).valid(),
         "authorization built from a synthetic quote is refused");
 
@@ -2786,7 +2865,7 @@ void TestMarketDataSourceAdmissibility() {
   fyers.provider_key = "FYERS:TEST";
   fyers.receive_timestamp_ms = 1000;
   Check(pipeline.IngestQuote(fyers, &error),
-        "provider-labelled quote is journalled");
+        "provenance-bound quote is journalled");
   journal.Close();
   Journal replay_journal;
   Check(replay_journal.Open(path, &error), "source journal reopens");
@@ -4124,6 +4203,16 @@ void TestMarketDataPipeline() {
   candle.close = 101.0;
   candle.volume = 1000.0;
   candle.timestamp_ms = 1795754730000;
+  candle.provenance_capture_sha256 = Sha256Hex("TEST-ONLY-BAR-FIXTURE");
+  candle.provenance_entitlement_ref = "TEST-ONLY-FIXTURE-ENTITLEMENT";
+  candle.provenance_observed_at_ms = candle.timestamp_ms;
+  Candle unbound_bar = candle;
+  unbound_bar.provenance_capture_sha256.clear();
+  Check(!pipeline.IngestBar(
+            unbound_bar, "AAA", kFixtureCanonicalId, Provider::kUpstox,
+            &error) &&
+            error.find("provenance is unbound") != std::string::npos,
+        "bar without bound provenance cannot enter the pipeline (R9-017)");
   Check(pipeline.IngestBar(
             candle, "AAA", kFixtureCanonicalId, Provider::kUpstox, &error),
         "canonical bar journalled");
@@ -4268,6 +4357,11 @@ void TestWallClockJournalReplay() {
   payload["last_trade_timestamp_ms"] = Json::Integer(1795754730000);
   payload["receive_timestamp_ms"] = Json::Integer(4242);
   payload["quality"] = Json::String("ok");
+  payload["provenance_capture_sha256"] =
+      Json::String(Sha256Hex("TEST-ONLY-LEGACY-FIXTURE"));
+  payload["provenance_entitlement_ref"] =
+      Json::String("TEST-ONLY-FIXTURE-ENTITLEMENT");
+  payload["provenance_observed_at_ms"] = Json::Integer(1795754730123);
   Event legacy_event;
   legacy_event.type = EventType::kQuote;
   legacy_event.payload = Json::ObjectValue(payload).Dump();
@@ -4723,6 +4817,11 @@ void TestFullUniverseHistory() {
       Json::ObjectValue(item), "TEST", "NSE_EQ|INE002A01018", &resolved);
   Check(attributed.canonical_instrument_id == kFixtureCanonicalId,
         "quote copies canonical identity only from a structured proof");
+  Check(attributed.provenance_capture_sha256.empty() &&
+            attributed.provenance_entitlement_ref.empty() &&
+            attributed.provenance_observed_at_ms == 0,
+        "parsed quote stays provenance-unbound until raw-byte ingestion "
+        "binds it (R9-017)");
   const Quote unknown = NormalizeUpstoxQuote(Json::ObjectValue(item),
                                              "TEST",
                                              "NSE_EQ|INE002A01018",
@@ -4982,6 +5081,9 @@ void TestRiskPersistence() {
   quote.receive_timestamp_ms = 100000;
   quote.volume_validity = VolumeValidity::kValid;
   quote.quality = "ok";
+  quote.provenance_capture_sha256 = Sha256Hex("TEST-ONLY-QUOTE-FIXTURE");
+  quote.provenance_entitlement_ref = "TEST-ONLY-FIXTURE-ENTITLEMENT";
+  quote.provenance_observed_at_ms = 100000;
   Portfolio portfolio(Money::FromRupees(500.0));
   (void)engine.Evaluate(signal, quote, portfolio, NowMs());
   Check(shared->journal_sequence == 5,

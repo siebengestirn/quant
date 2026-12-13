@@ -356,6 +356,10 @@ struct Config {
   std::string exchange_calendar_path;
   std::string exchange_calendar_sha256;
   bool allow_synthetic_exchange_calendar = false;
+  // Explicit market-data entitlement reference recorded by the operator
+  // (R9-017). Empty means UNBOUND: production quotes fetched without an
+  // entitlement reference stay inadmissible downstream. Never a credential.
+  std::string market_data_entitlement_ref;
   std::shared_ptr<const ExchangeCalendar> exchange_calendar;
   KdbxConfig kdbx;
 };
@@ -503,12 +507,27 @@ struct Quote {
       0;  // system clock UTC, audit chronology only; not a market event time.
   uint64_t sequence = 0;
   std::string quality;  // ok | stale | missing_depth | cross_provider_mismatch
+  // Explicit source provenance (R9-017). A Provider enum is a label, not
+  // evidence. Trusted ingestion binds an observation to the exact raw
+  // payload bytes it was parsed from: provenance_capture_sha256 is the
+  // lowercase hex SHA-256 of those bytes, provenance_entitlement_ref names
+  // the entitlement under which the capture was made, and
+  // provenance_observed_at_ms is the wall-clock capture time in epoch ms.
+  // Empty/zero means UNBOUND and is inadmissible for production providers;
+  // partial provenance is invalid. Isolated synthetic fixtures are exempt
+  // only under the explicit isolated-test admission in SourceAdmissible.
+  std::string provenance_capture_sha256;
+  std::string provenance_entitlement_ref;
+  int64_t provenance_observed_at_ms = 0;
 };
 
 // The one admissibility gate shared by every C++ market-data boundary. A
 // provider enum is metadata carried by an observation, NOT proof of its
-// provenance. Trusted ingestion must bind observations to immutable raw
-// payload evidence; this gate alone does not establish source authenticity.
+// provenance (R9-017). Production providers must additionally carry bound
+// provenance: a well-formed capture SHA-256 over the exact raw payload
+// bytes, an explicit entitlement reference, and a positive capture time.
+// The digest proves byte integrity of the named capture only; origin
+// authenticity and entitlement validity remain qualification evidence.
 //
 // isolated_test_admission defaults to false and is the only narrow exception:
 // it admits kSynthetic solely for a SELFTEST-marked quote whose canonical id
@@ -516,6 +535,15 @@ struct Quote {
 // isolated q instance in verified test mode may set the private client flag
 // that enables it.
 bool IsolatedTestAdmissibleQuote(const Quote& source);
+// Shared R9-017 capture-provenance contract for quotes and bars. When
+// required is true all three fields must be present and well-formed; when
+// false, absent provenance is accepted but partial or malformed provenance
+// is still rejected.
+bool ValidateCaptureProvenance(const std::string& capture_sha256,
+                              const std::string& entitlement_ref,
+                              int64_t observed_at_ms,
+                              bool required,
+                              std::string* reason);
 bool SourceAdmissible(const Quote& source,
                       std::string* reason,
                       bool isolated_test_admission = false);
@@ -529,6 +557,12 @@ struct Candle {
   double volume = 0.0;
   int64_t open_interest = -1;  // -1 means unavailable, 0 is a real zero.
   int64_t timestamp_ms = 0;
+  // Bar source provenance (R9-017), same contract as Quote: the SHA-256 of
+  // the exact raw payload bytes the bar was parsed from, the entitlement
+  // reference, and the wall-clock capture time. Empty/zero is UNBOUND.
+  std::string provenance_capture_sha256;
+  std::string provenance_entitlement_ref;
+  int64_t provenance_observed_at_ms = 0;
 };
 
 struct FeatureSet {
@@ -864,6 +898,10 @@ class RiskAuthorization {
   std::string listing_id_;
   Provider market_data_source_ = Provider::kUnknown;
   uint64_t market_data_version_ = 0;
+  // R9-017 provenance bound into the signature at authorization time.
+  std::string market_data_capture_sha256_;
+  std::string market_data_entitlement_ref_;
+  int64_t market_data_observed_at_ms_ = 0;
   std::string symbol_;
   OrderSide side_ = OrderSide::kBuy;
   int quantity_ = 0;
