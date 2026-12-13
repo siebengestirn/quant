@@ -99,6 +99,7 @@
     ],
     "tracked_exceptions": [
       "data/review-fixtures/",
+      "python/src/nirnay/data/",
       "python/src/nirnay/research/data/"
     ]
   },
