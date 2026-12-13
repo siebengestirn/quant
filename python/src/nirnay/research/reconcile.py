@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date, datetime
 from decimal import Decimal
 
+from nirnay.contracts.canonical_json import canonical_json_bytes
 from nirnay.research.market import MarketEvent
 
 
@@ -264,3 +268,234 @@ def reconcile_latest(
                 )
             )
     return results
+
+
+@dataclass(frozen=True, slots=True)
+class DailyCandle:
+    """One normalized daily candle for cross-provider reconciliation."""
+
+    session_date: date
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.session_date, datetime) or not isinstance(
+            self.session_date, date
+        ):
+            raise ValueError("session_date must be a calendar date")
+        for name in ("open", "high", "low", "close"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, Decimal):
+                raise ValueError(f"{name} must be a Decimal")
+            if not value.is_finite() or value <= 0:
+                raise ValueError(f"{name} must be positive and finite")
+        if self.high < max(self.open, self.close) or self.low > min(
+            self.open, self.close
+        ):
+            raise ValueError("high and low must bracket open and close")
+        if self.volume is not None:
+            if isinstance(self.volume, bool) or not isinstance(self.volume, Decimal):
+                raise ValueError("volume must be a Decimal or None")
+            if not self.volume.is_finite() or self.volume < 0:
+                raise ValueError("volume must be finite and non-negative")
+
+
+@dataclass(frozen=True, slots=True)
+class DailyDivergence:
+    """One field whose two provider values exceed the declared tolerance."""
+
+    session_date: date
+    field: str
+    primary: str
+    secondary: str
+    difference: str
+
+
+@dataclass(frozen=True, slots=True)
+class DailyReconciliationReport:
+    """Session-denominator reconciliation outcome for one evidence entry."""
+
+    entry_id: str
+    status: str
+    expected_sessions: int
+    primary_sessions: int
+    secondary_sessions: int
+    matched_sessions: int
+    missing_primary: tuple[date, ...]
+    missing_secondary: tuple[date, ...]
+    extra_primary: tuple[date, ...]
+    extra_secondary: tuple[date, ...]
+    divergences: tuple[DailyDivergence, ...]
+    price_tolerance_bps: Decimal
+    volume_tolerance: Decimal | None
+    report_digest: str
+
+    def to_dict(self) -> dict:
+        """Return the canonical report mapping without its digest field."""
+        return {
+            "entry_id": self.entry_id,
+            "status": self.status,
+            "expected_sessions": self.expected_sessions,
+            "primary_sessions": self.primary_sessions,
+            "secondary_sessions": self.secondary_sessions,
+            "matched_sessions": self.matched_sessions,
+            "missing_primary": [day.isoformat() for day in self.missing_primary],
+            "missing_secondary": [day.isoformat() for day in self.missing_secondary],
+            "extra_primary": [day.isoformat() for day in self.extra_primary],
+            "extra_secondary": [day.isoformat() for day in self.extra_secondary],
+            "divergences": [
+                {
+                    "session_date": item.session_date.isoformat(),
+                    "field": item.field,
+                    "primary": item.primary,
+                    "secondary": item.secondary,
+                    "difference": item.difference,
+                }
+                for item in self.divergences
+            ],
+            "price_tolerance_bps": str(self.price_tolerance_bps),
+            "volume_tolerance": str(self.volume_tolerance)
+            if self.volume_tolerance is not None
+            else None,
+        }
+
+
+def _daily_by_date(
+    rows: Sequence[DailyCandle], label: str
+) -> dict[date, DailyCandle]:
+    by_date: dict[date, DailyCandle] = {}
+    for row in rows:
+        if not isinstance(row, DailyCandle):
+            raise ValueError(f"{label} rows must be DailyCandle instances")
+        if row.session_date in by_date:
+            raise ValueError(f"duplicate {label} candle for {row.session_date}")
+        by_date[row.session_date] = row
+    return by_date
+
+
+def reconcile_daily_candles(
+    primary: Sequence[DailyCandle],
+    secondary: Sequence[DailyCandle],
+    *,
+    expected_sessions: Sequence[date],
+    price_tolerance_bps: Decimal,
+    volume_tolerance: Decimal | None = None,
+    entry_id: str,
+) -> DailyReconciliationReport:
+    """Reconcile two daily-candle sets against an expected session denominator."""
+    if not isinstance(entry_id, str) or not entry_id.strip():
+        raise ValueError("entry_id must be a non-empty string")
+    if isinstance(price_tolerance_bps, bool) or not isinstance(
+        price_tolerance_bps, Decimal
+    ):
+        raise ValueError("price_tolerance_bps must be a Decimal")
+    if not price_tolerance_bps.is_finite() or price_tolerance_bps < 0:
+        raise ValueError("price_tolerance_bps must be finite and non-negative")
+    if volume_tolerance is not None:
+        if isinstance(volume_tolerance, bool) or not isinstance(
+            volume_tolerance, Decimal
+        ):
+            raise ValueError("volume_tolerance must be a Decimal or None")
+        if not volume_tolerance.is_finite() or volume_tolerance < 0:
+            raise ValueError("volume_tolerance must be finite and non-negative")
+    expected = set(expected_sessions)
+    if not expected:
+        raise ValueError("expected_sessions must be non-empty")
+    primary_by_date = _daily_by_date(primary, "primary")
+    secondary_by_date = _daily_by_date(secondary, "secondary")
+    primary_dates = set(primary_by_date)
+    secondary_dates = set(secondary_by_date)
+    divergences: list[DailyDivergence] = []
+    matched = 0
+    for day in sorted(expected & primary_dates & secondary_dates):
+        left = primary_by_date[day]
+        right = secondary_by_date[day]
+        day_divergences: list[DailyDivergence] = []
+        for field in ("open", "high", "low", "close"):
+            primary_value = getattr(left, field)
+            secondary_value = getattr(right, field)
+            diff_bps = abs(primary_value - secondary_value) / primary_value * Decimal("10000")
+            if diff_bps > price_tolerance_bps:
+                day_divergences.append(
+                    DailyDivergence(
+                        session_date=day,
+                        field=field,
+                        primary=str(primary_value),
+                        secondary=str(secondary_value),
+                        difference=str(diff_bps),
+                    )
+                )
+        if (
+            volume_tolerance is not None
+            and left.volume is not None
+            and right.volume is not None
+            and abs(left.volume - right.volume) > volume_tolerance
+        ):
+            day_divergences.append(
+                DailyDivergence(
+                    session_date=day,
+                    field="volume",
+                    primary=str(left.volume),
+                    secondary=str(right.volume),
+                    difference=str(abs(left.volume - right.volume)),
+                )
+            )
+        divergences.extend(day_divergences)
+        if not day_divergences:
+            matched += 1
+    missing_primary = tuple(sorted(expected - primary_dates))
+    missing_secondary = tuple(sorted(expected - secondary_dates))
+    extra_primary = tuple(sorted(primary_dates - expected))
+    extra_secondary = tuple(sorted(secondary_dates - expected))
+    passed = (
+        not missing_primary
+        and not missing_secondary
+        and not extra_primary
+        and not extra_secondary
+        and not divergences
+    )
+    payload = {
+        "entry_id": entry_id,
+        "status": "PASS" if passed else "FAIL",
+        "expected_sessions": len(expected),
+        "primary_sessions": len(primary_by_date),
+        "secondary_sessions": len(secondary_by_date),
+        "matched_sessions": matched,
+        "missing_primary": [day.isoformat() for day in missing_primary],
+        "missing_secondary": [day.isoformat() for day in missing_secondary],
+        "extra_primary": [day.isoformat() for day in extra_primary],
+        "extra_secondary": [day.isoformat() for day in extra_secondary],
+        "divergences": [
+            {
+                "session_date": item.session_date.isoformat(),
+                "field": item.field,
+                "primary": item.primary,
+                "secondary": item.secondary,
+                "difference": item.difference,
+            }
+            for item in divergences
+        ],
+        "price_tolerance_bps": str(price_tolerance_bps),
+        "volume_tolerance": str(volume_tolerance)
+        if volume_tolerance is not None
+        else None,
+    }
+    return DailyReconciliationReport(
+        entry_id=entry_id,
+        status="PASS" if passed else "FAIL",
+        expected_sessions=len(expected),
+        primary_sessions=len(primary_by_date),
+        secondary_sessions=len(secondary_by_date),
+        matched_sessions=matched,
+        missing_primary=missing_primary,
+        missing_secondary=missing_secondary,
+        extra_primary=extra_primary,
+        extra_secondary=extra_secondary,
+        divergences=tuple(divergences),
+        price_tolerance_bps=price_tolerance_bps,
+        volume_tolerance=volume_tolerance,
+        report_digest=hashlib.sha256(canonical_json_bytes(payload)).hexdigest(),
+    )
