@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from nirnay.data import capture_provenance as capture
+from nirnay.contracts import capture_provenance as capture
 
 ROOT = Path(__file__).resolve().parent.parent
 UNKNOWN = capture.UNKNOWN

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from nirnay.data import data_provenance as provenance
+from nirnay.contracts import data_provenance as provenance
 from nirnay.data import dataset_contract as DATASET_CONTRACT
 from nirnay.identity import master as im
 from nirnay.identity import registry_service as svc

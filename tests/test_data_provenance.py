@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from nirnay.data import data_provenance as provenance
+from nirnay.contracts import data_provenance as provenance
 
 ROOT = Path(__file__).resolve().parent.parent
 

@@ -18,7 +18,7 @@ from enum import EnumType
 from pathlib import Path
 from typing import Any, Protocol
 
-from nirnay.data import data_provenance as _provenance
+from nirnay.contracts import data_provenance as _provenance
 from nirnay.research import git as _git
 from nirnay.research import provenance as _provenance_research
 
