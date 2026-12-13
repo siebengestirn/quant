@@ -88,12 +88,59 @@ def _result(
     )
 
 
+def _returns_matrix(returns: Sequence[Sequence[float]]) -> FloatArray:
+    matrix = np.asarray(returns, dtype=np.float64)
+    if matrix.ndim != 2 or matrix.shape[0] < 2 or matrix.shape[1] == 0:
+        raise ValueError("returns must be a matrix with at least two rows")
+    if not np.all(np.isfinite(matrix)):
+        raise ValueError("returns must be finite")
+    return matrix
+
+
+def estimate_expected_returns(
+    returns: Sequence[Sequence[float]],
+    halflife: float | None = None,
+) -> FloatArray:
+    matrix = _returns_matrix(returns)
+    if halflife is None:
+        return np.mean(matrix, axis=0)
+    if not np.isfinite(halflife) or halflife <= 0.0:
+        raise ValueError("halflife must be positive and finite")
+    periods = np.arange(matrix.shape[0] - 1, -1, -1, dtype=np.float64)
+    weights = np.power(0.5, periods / halflife)
+    weights /= weights.sum()
+    return np.average(matrix, axis=0, weights=weights)
+
+
+def estimate_covariance(
+    returns: Sequence[Sequence[float]],
+    shrinkage: float = 0.1,
+) -> FloatArray:
+    matrix = _returns_matrix(returns)
+    if not np.isfinite(shrinkage) or not 0.0 <= shrinkage <= 1.0:
+        raise ValueError("shrinkage must be finite and within [0, 1]")
+    sample = np.cov(matrix, rowvar=False, ddof=1)
+    sample = np.atleast_2d(np.asarray(sample, dtype=np.float64))
+    sample = 0.5 * (sample + sample.T)
+    shrunk = (1.0 - shrinkage) * sample + shrinkage * np.diag(
+        np.diag(sample)
+    )
+    eigenvalues, eigenvectors = np.linalg.eigh(shrunk)
+    floor = float(eigenvalues.max()) * 1e-10 if eigenvalues.size else 0.0
+    clipped = np.maximum(eigenvalues, max(floor, 0.0))
+    rebuilt = (eigenvectors * clipped) @ eigenvectors.T
+    return 0.5 * (rebuilt + rebuilt.T)
+
+
 def minimum_variance(
     expected_returns: Sequence[float],
     covariance: Sequence[Sequence[float]],
     lower_bounds: float | Sequence[float] = 0.0,
     upper_bounds: float | Sequence[float] = 1.0,
     target_return: float | None = None,
+    max_volatility: float | None = None,
+    prior_weights: Sequence[float] | None = None,
+    turnover_limit: float | None = None,
     max_iterations: int = 2000,
     tolerance: float = 1e-10,
 ) -> OptimizationResult:
@@ -112,6 +159,32 @@ def minimum_variance(
             raise ValueError("target_return must be finite")
         constraints.append(
             {"type": "ineq", "fun": lambda w: float(w @ mu - target_return)}
+        )
+    if max_volatility is not None:
+        if not np.isfinite(max_volatility) or max_volatility <= 0.0:
+            raise ValueError("max_volatility must be positive and finite")
+        variance_cap = float(max_volatility) ** 2
+        constraints.append(
+            {
+                "type": "ineq",
+                "fun": lambda w: float(variance_cap - w @ sigma @ w),
+            }
+        )
+    if turnover_limit is not None:
+        if prior_weights is None:
+            raise ValueError("turnover_limit requires prior_weights")
+        if not np.isfinite(turnover_limit) or turnover_limit < 0.0:
+            raise ValueError("turnover_limit must be finite and nonnegative")
+        prior = np.asarray(prior_weights, dtype=np.float64)
+        if prior.shape != mu.shape or not np.all(np.isfinite(prior)):
+            raise ValueError("prior_weights must be finite and match assets")
+        constraints.append(
+            {
+                "type": "ineq",
+                "fun": lambda w: float(
+                    turnover_limit - np.sum(np.abs(w - prior))
+                ),
+            }
         )
     result = minimize(
         fun=lambda w: float(w @ sigma @ w),
