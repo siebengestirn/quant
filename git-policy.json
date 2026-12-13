@@ -49,12 +49,12 @@
   "branch_cleanup": {
     "allowed_after_merge": true,
     "keep_main_and_tags": false,
-    "tags_allowed": false,
     "no_automatic_deletion_without_explicit_review": true,
     "requires_commits_reachable_from_main": true,
     "requires_merged_pr": true,
     "requires_no_open_pr_dependency": true,
-    "requires_owner_authorization": true
+    "requires_owner_authorization": true,
+    "tags_allowed": false
   },
   "canonical_repository": "siebengestirn/quant",
   "commit_subject": {

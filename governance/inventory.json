@@ -682,6 +682,13 @@
     {
       "class": "evidence-record",
       "owner": "maintainer",
+      "path": "governance/provider-evidence-register.json",
+      "purpose": "Generated provider evidence register from pinned snapshots; entries remain UNVERIFIED until entitlement and reconciliation evidence exist",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "maintainer",
       "path": "governance/instrument-master-snapshots.json",
       "purpose": "Immutable instrument-master provenance pointing at tracked reference-data bytes",
       "retention": "current"
