@@ -47,7 +47,7 @@
       "validation_status": "UNVERIFIED"
     }
   ],
-  "generated_by": "scripts/generate_provider_evidence_register.py",
+  "generated_by": "scripts/generate_provider_evidence_register.py from snapshot pins",
   "register_digest": "1483087060885bd33fb222a22b6cd09321d2402390af4bf2c4d6beb6e2f4d3ff",
   "schema_version": 1
 }
