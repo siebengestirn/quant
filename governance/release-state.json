@@ -23,13 +23,13 @@
     },
     "disposition": "NO_ROUTE",
     "execution_integration": {
-      "asan_ubsan": 334,
-      "release": 334,
+      "asan_ubsan": 370,
+      "release": 370,
       "thread_sanitizer": "PASS_LOCAL_TSAN_LANE"
     },
     "financial_lifecycle": {
       "accounting_checks": 129,
-      "execution_checks": 334,
+      "execution_checks": 370,
       "lanes": [
         "release",
         "asan_ubsan"
