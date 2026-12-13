@@ -335,12 +335,16 @@ working tree or a current release.
 
 Scope is locked in `docs/engineering/product-scope.md` (NP-01):
 NSE cash equities, end-of-day, long-only delivery, Upstox primary,
-real money disabled. Milestone status against that contract:
+real money disabled. The single machine-readable programme dashboard
+is `governance/programme-dashboard.json` (milestones, workstreams
+A-F, implementation paths, evidence, blockers, business outcomes,
+and the TV-01 to TV-11 TradingView subprogramme); this section is
+its human-readable mirror. Milestone status against that contract:
 
 | ID | Status |
 | --- | --- |
 | NP-01 scope lock | This section and the scope document |
-| NP-02 qualified daily data release | In progress locally (evidence register next); authoritative captures external |
+| NP-02 qualified daily data release | Provider evidence register implemented locally (entries honestly UNVERIFIED); authoritative captures external |
 | NP-03 research acceptance engine | Structured acceptance criteria with PBO/deflated-Sharpe diagnostic gates, registered-cost/threshold authority, research-job register-before-execute and one-time sealed-holdout consumption implemented locally; TD-004 remains open and no strategy accepted |
 | NP-04 portfolio construction | Estimators plus volatility/turnover constraints implemented locally; integration pending NP-03 |
 | NP-05 paper/shadow operation | Daily paper runner implemented locally (next-open target-weight execution, Decimal accounting, schema-validated run records); continuous/session operation pending NP-02 authoritative data |
