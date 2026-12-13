@@ -110,6 +110,12 @@ below; production and independent acceptance remain absent.
   A CycloneDX SBOM is generated from the pinned constraints by
   `scripts/generate_sbom.py`; dependency vulnerability scanning is
   not yet wired (TD-055). Independent acceptance remains external.
+- Tags removed by owner direction (2026-12-13): git policy now forbids
+  tags (`milestone_tags.allowed=false`, enforced by
+  `scripts/check_git_policy.py` for local and remote refs). The sole
+  historical tag was deleted locally and remotely; its target commit
+  remains reachable from main. Historical records mentioning the tag
+  are retained as history.
 - Signed admission on Release and ASan/UBSan: **32 passed, 0 failures** on each
   lane, including 21 PostgreSQL checks.
 - ASan/UBSan component checks: signed artifacts 136, trust root 8,

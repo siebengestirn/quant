@@ -78,6 +78,10 @@ def policy_consistency_violations() -> list[str]:
     ):
         if not cleanup.get(key, False):
             out.append(f"branch cleanup guard missing: {key}")
+    if POLICY.get("milestone_tags", {}).get("allowed") is not False:
+        out.append("policy must forbid tags (milestone_tags.allowed=false)")
+    if cleanup.get("tags_allowed") is not False:
+        out.append("policy must forbid tags (branch_cleanup.tags_allowed=false)")
     return out
 
 
@@ -113,6 +117,15 @@ def violations(allow_dirty: bool) -> list[str]:
     expected = POLICY["inventory"]["target_remote_names"]
     if sorted(remotes) != sorted(expected):
         out.append(f"unexpected remotes: {remotes}")
+
+    for tag in git("tag", "--list").splitlines():
+        if tag.strip():
+            out.append(f"tag is forbidden by policy: {tag.strip()}")
+    if "origin" in remotes:
+        for line in git("ls-remote", "--tags", "origin").splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[1].startswith("refs/tags/"):
+                out.append(f"remote tag is forbidden by policy: {parts[1]}")
 
     base = (
         POLICY["history"]["branch"]["base"]
