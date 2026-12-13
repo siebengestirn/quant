@@ -17,6 +17,7 @@ from typing import Any
 
 from nirnay.research._canonical import content_hash
 from nirnay.research.features.lineage import FeatureLineage
+from nirnay.research.features.registry import get_feature_spec, spec_digest
 
 DEFINITION_DOMAIN = b"NIRNAY-FEATURE-DEFINITION-V1\x00"
 
@@ -148,14 +149,32 @@ def make_batch(
         raise ValueError("feature_version must be a non-empty string")
     if not rows:
         raise ValueError("a feature batch must contain at least one row")
+    spec = get_feature_spec(feature_version)
+    if spec.family != family:
+        raise ValueError(
+            f"feature family {family!r} does not match registered family {spec.family!r}"
+        )
+    config = {} if declared_config is None else dict(declared_config)
+    unknown_params = sorted(set(config) - set(spec.param_names))
+    if unknown_params:
+        raise ValueError(
+            f"undeclared feature parameters for {feature_version}: {', '.join(unknown_params)}"
+        )
+    allowed_outputs = set(spec.output_names)
+    for row in rows:
+        unknown_outputs = sorted(set(row.values) - allowed_outputs)
+        if unknown_outputs:
+            raise ValueError(
+                f"undeclared feature outputs for {feature_version}: {', '.join(unknown_outputs)}"
+            )
     as_of_utc_ns = max(row.timestamp_ns for row in rows)
     known = rows[0].timestamp_ns if knowledge_utc_ns is None else knowledge_utc_ns
     lineage = FeatureLineage(
         feature_version=feature_version,
-        definition_sha256=definition_digest(family),
+        definition_sha256=spec_digest(spec),
         as_of_utc_ns=as_of_utc_ns,
         knowledge_utc_ns=known,
-        declared_config={} if declared_config is None else dict(declared_config),
+        declared_config=config,
     )
     digest = content_hash([row.as_dict() for row in rows])
     return FeatureBatch(feature_version, tuple(rows), lineage, digest)
