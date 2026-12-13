@@ -46,6 +46,7 @@ _MEAN_REVERSION_PATH = "python/src/nirnay/research/strategies/mean_reversion.py"
 _INIT_PATH = "python/src/nirnay/research/strategies/__init__.py"
 _FACTOR_PATH = "python/src/nirnay/research/strategies/factor.py"
 _PAIR_PATH = "python/src/nirnay/research/strategies/statistical_arbitrage.py"
+_CROSS_SECTIONAL_PATH = "python/src/nirnay/research/strategies/cross_sectional.py"
 
 STRATEGY_SPECS: tuple[StrategySpec, ...] = (
     StrategySpec(
@@ -92,6 +93,15 @@ STRATEGY_SPECS: tuple[StrategySpec, ...] = (
         long_only=None,
         param_names=("window", "entry_z", "exit_z", "quantity"),
         code_paths=(_PAIR_PATH,),
+    ),
+    StrategySpec(
+        strategy_id="cross_sectional_momentum.v1",
+        family="cross_sectional_momentum",
+        version="v1",
+        kind="cross_sectional",
+        long_only=None,
+        param_names=("lookback", "budget", "mode"),
+        code_paths=(_CROSS_SECTIONAL_PATH,),
     ),
     StrategySpec(
         strategy_id="fixture.ema-cross.v2",
@@ -207,6 +217,8 @@ def validate_strategy_params(spec: StrategySpec, params: Mapping[str, Any]) -> N
         _require_int(params, "quantity", minimum=1)
     if "budget" in params and _require_number(params, "budget") <= 0:
         raise ValueError("budget must be positive")
+    if "mode" in params and params["mode"] not in {"long_top", "dollar_neutral"}:
+        raise ValueError("mode must be long_top or dollar_neutral")
     if "entry_z" in params:
         entry_z = _require_number(params, "entry_z")
         if entry_z <= 0:
