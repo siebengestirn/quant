@@ -58,8 +58,7 @@ def cpp_view(identity: dict) -> str:
         name: rule["identity_fields"]
         for name, rule in identity["x-reference-rules"].items()
     }
-    return f"""// Generated from contracts/instrument-identity-v1.schema.json.
-#ifndef NIRNAY_QUANT_INSTRUMENT_IDENTITY_RULES_HPP_
+    return f"""#ifndef NIRNAY_QUANT_INSTRUMENT_IDENTITY_RULES_HPP_
 #define NIRNAY_QUANT_INSTRUMENT_IDENTITY_RULES_HPP_
 
 #include <map>
@@ -93,9 +92,9 @@ inline const std::map<std::string, std::vector<std::string>>& ReferenceFields() 
   return value;
 }}
 
-}}  // namespace quant::instrument_rules
+}}
 
-#endif  // NIRNAY_QUANT_INSTRUMENT_IDENTITY_RULES_HPP_
+#endif
 """
 
 

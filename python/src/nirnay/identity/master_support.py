@@ -70,9 +70,9 @@ VALIDITY_STATES = (
     UNKNOWN_INTERVAL,
     INVALID_INTERVAL,
 )
-# Only attested intervals can pass the eligibility gate. An open-ended
-# interval has a known start but no end, so it stays subject to the FRESH
-# data gate; UNKNOWN_INTERVAL and INVALID_INTERVAL never pass.
+
+
+
 PROVEN_VALIDITY_STATES = (KNOWN_INTERVAL, OPEN_ENDED)
 
 RESOLVED = "RESOLVED"
@@ -114,7 +114,7 @@ SNAPSHOT_FIELDS = frozenset(
         "status",
     }
 )
-# Non-authoritative provenance additions accepted from the canonical record.
+
 EXTENDED_PROVENANCE_FIELDS = frozenset(
     {
         "source_class",
@@ -126,13 +126,13 @@ EXTENDED_PROVENANCE_FIELDS = frozenset(
         "reference_decoded_sha256",
     }
 )
-# Observation attribute names. Provider-scoped names use
-# ``provider:<provider>:<attribute>`` so one append-only stream can carry
-# independent evidence from each provider without extra record fields.
+
+
+
 PROVIDER_PREFIX = "provider:"
 PROVIDER_KEY_ATTRIBUTE = "provider_key"
-# Reserved attribute carrying conflict evidence on a selected state. It is
-# evidence, not a comparable contract term, so it never enters conformance.
+
+
 CONFLICT_EVIDENCE_KEY = "__conflicts__"
 ATTR_EFFECTIVE_FROM = "effective_from"
 ATTR_EFFECTIVE_TO = "effective_to"
@@ -164,8 +164,8 @@ DIFF_FIELDS = (
     "conformance_status",
     "eligibility_status",
 )
-# Provider-specific fields such as provider_symbol, listing tokens and
-# trading_status are excluded; these are the comparable contract terms.
+
+
 CONFORMANCE_FIELDS = (
     "exchange",
     "segment",

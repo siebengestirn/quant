@@ -80,6 +80,6 @@ class SpscRingBuffer final {
   Counter tail_{};
 };
 
-}  // namespace quant::concurrency
+}
 
-#endif  // NIRNAY_QUANT_CONCURRENCY_SPSC_RING_BUFFER_HPP_
+#endif

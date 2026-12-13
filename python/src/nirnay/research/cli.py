@@ -146,7 +146,7 @@ def _write_many_new(items: list[tuple[Path, bytes]]) -> None:
                 stream.flush()
                 os.fsync(stream.fileno())
             os.chmod(temporary, 0o600)
-        # No overwrite: link() fails if a target already exists, including a symlink.
+
         for temporary, destination in staged:
             os.link(temporary, destination)
             published.append(destination)
@@ -159,7 +159,7 @@ def _write_many_new(items: list[tuple[Path, bytes]]) -> None:
             finally:
                 os.close(parent_fd)
     except Exception:
-        # Roll back only names this invocation has successfully created.
+
         for destination in reversed(published):
             destination.unlink(missing_ok=True)
         raise
@@ -422,9 +422,9 @@ def _cmd_normalize(args: argparse.Namespace) -> int:
             continue
         if args.provider == "fyers" and event_type not in (None, "market_data"):
             continue
-        # The Upstox recorder's diagnostic observations do not contain decoded
-        # prices or depth. Raw Protobuf frames must first be decoded by
-        # ``nirnay.upstox_feed.UpstoxMarketDataV3Decoder`` and exported.
+
+
+
         receive = row.get("received_utc_ns", row.get("received_at_utc_ns"))
         if type(receive) is not int or receive <= 0:
             raise ValueError(f"row {idx} lacks a valid received UTC nanosecond timestamp")
@@ -437,8 +437,8 @@ def _cmd_normalize(args: argparse.Namespace) -> int:
             and "symbol" not in payload
             and isinstance(row.get("symbol"), str)
         ):
-            # The SDK journal keeps the symbol beside the callback object.
-            # Copy it into the normalized message without altering the record.
+
+
             payload = dict(payload)
             payload["symbol"] = row["symbol"]
         if (
@@ -674,7 +674,7 @@ def _cmd_alpha_search(args: argparse.Namespace) -> int:
         _write_new(args.output, payload.encode("utf-8"))
     else:
         print(payload, end="")
-    # A rejected candidate is a valid research result, not a CLI execution error.
+
     return 0 if receipt.status in {"completed", "rejected"} else 2
 
 

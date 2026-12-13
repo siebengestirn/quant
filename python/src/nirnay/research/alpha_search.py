@@ -145,14 +145,14 @@ def _net_returns(
     one_way_cost = costs.one_way_bps / 10_000.0
     previous_position = 0
     for t in range(start_return_bar, stop):
-        # Signal from the prior close applies to the next close-to-close interval.
+
         position = signals[t - 1]
         market_return = closes[t] / closes[t - 1] - 1.0
         turnover = abs(position - previous_position)
         returns.append(position * market_return - turnover * one_way_cost)
         previous_position = position
-    # Each fold liquidates at its last close; no position or cost is carried
-    # across the train/validation/holdout boundary.
+
+
     if returns and previous_position:
         returns[-1] -= one_way_cost
     return returns
@@ -278,9 +278,9 @@ def search_alpha(
     n = len(bars)
     train_end = int(n * train_fraction)
     validation_end = train_end + int(n * validation_fraction)
-    # Split on return end-bar indices, with one embargoed return at each
-    # boundary. Every fold starts and ends flat; indicator warm-up may use
-    # historical closes that were observable before that fold begins.
+
+
+
     train_start, train_stop = 1, train_end
     validation_start, validation_stop = train_end + 1, validation_end
     holdout_start, holdout_stop = validation_end + 1, n
@@ -308,8 +308,8 @@ def search_alpha(
         val_mean, val_sharpe, p = _score(validation, periods_per_year)
         prelim.append((config, train_mean, val_mean, p, validation))
     adjusted = holm_adjust([x[3] for x in prelim])
-    # Validation chooses one frozen model. The holdout is read only after this
-    # selection and cannot be used to choose another candidate.
+
+
     selected_index = max(
         range(len(prelim)),
         key=lambda i: (
@@ -351,8 +351,8 @@ def search_alpha(
             )
         )
     dataset_bytes = "\n".join(f"{b.timestamp_ns},{float(b.close):.17g}" for b in bars).encode()
-    # Overfitting diagnostics use only the development partition (train + validation).
-    # The final holdout is never included in candidate-family/CSCV diagnostics.
+
+
     development_matrix = [
         _net_returns(closes, config, cost_model, start_return_bar=1, stop_return_bar=validation_end)
         for config in family

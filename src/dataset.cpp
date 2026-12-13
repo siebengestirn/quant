@@ -64,9 +64,6 @@ std::string BytesToHex(const std::array<uint8_t, 32>& digest) {
   return out;
 }
 
-// Compact SHA-256 over exact bytes. This is the single digest algorithm of
-// the v2 dataset contract; the FNV hash in engine.cpp remains a non-
-// authenticating journal checksum and is never used for dataset manifests.
 std::string Sha256(std::string_view bytes) {
   static constexpr std::array<uint32_t, 64> kConstants = {
       0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU,
@@ -300,9 +297,7 @@ Json::Object ExpectationsJson(const DatasetExpectations& expected) {
   result["schema_version"] = Json::UInteger(kSchemaVersion);
   result["snapshot_id"] = Json::String(expected.snapshot_id);
   result["calendar_id"] = Json::String(expected.calendar_id);
-  // Verified snapshots keep the frozen v2 grammar so cross-language digests
-  // and readers stay identical. An unverified disposition is stated explicitly
-  // in both the contract and the manifest expectations.
+
   if (!expected.calendar_verified)
     result["calendar_verified"] = Json::Bool(false);
   result["generated_at_ms"] = Json::Integer(expected.generated_at_ms);
@@ -388,9 +383,7 @@ bool ParseExpectations(const Json& value,
       *error = "calendar_verified must be a boolean";
     return false;
   }
-  // Frozen v2 contracts carry no explicit field. Their calendar disposition
-  // is carried by the sentinel ID: only UNVERIFIED_OBSERVED is unverified.
-  // An explicit field always wins, and an explicit false fails closed.
+
   parsed.calendar_verified = calendar_verified == nullptr
                                  ? parsed.calendar_id != kUnverifiedCalendarId
                                  : calendar_verified->as_bool(false);
@@ -485,7 +478,6 @@ bool ParseExpectations(const Json& value,
   }
   const Json* reasons = value.Find("identity_fallback_reasons");
   if (reasons == nullptr) {
-    // Legacy contracts predate this field; an empty map is the safe default.
   } else {
     if (reasons->type() != Json::Type::kObject) {
       if (error)
@@ -524,7 +516,7 @@ void AppendLine(std::string* out, const std::string& line) {
   out->push_back('\n');
 }
 
-}  // namespace
+}
 
 std::string Sha256Hex(std::string_view bytes) {
   return Sha256(bytes);
@@ -534,9 +526,6 @@ std::string CanonicalInstrumentId(const std::string& exchange,
                                   const std::string& segment,
                                   const std::string& isin,
                                   const std::string& trading_series) {
-  // Compatibility adapter for legacy market-data/journal callers. The sole
-  // derivation implementation lives in instrument_identity.cpp; this function
-  // deliberately adds no second canonicalization or validation path.
   Json::Object fields;
   fields["isin"] = Json::String(isin);
   fields["trading_series"] = Json::String(trading_series);
@@ -676,7 +665,7 @@ std::string ActiveHistoryDirectory(const std::string& history_dir) {
   if (ec)
     return "";
   if (!present)
-    return history_dir;  // Explicit pre-generation compatibility path.
+    return history_dir;
   std::string read_error;
   const std::string content = ReadFile(pointer_path, &read_error);
   if (!read_error.empty())
@@ -889,9 +878,7 @@ DatasetVerification VerifyDataset(const std::string& history_dir,
   }
   result.calendar_id = contract.calendar_id;
   result.calendar_verified = contract.calendar_verified;
-  // Session dates observed in provider candles are not exchange authority.
-  // An unverified or sentinel calendar can never yield a COMPLETE dataset,
-  // regardless of matching digests and row counts.
+
   if (!contract.calendar_verified) {
     close(root_fd);
     return block("calendar authority unverified: calendar_verified=false");
@@ -1153,7 +1140,7 @@ bool WriteIdentitySidecar(const std::string& history_dir,
   return true;
 }
 
-}  // namespace
+}
 
 bool WriteDatasetContractWithIdentity(const std::string& history_dir,
                                       const DatasetExpectations& expected,
@@ -1210,4 +1197,4 @@ bool VerifyDatasetIdentitySidecar(const std::string& history_dir,
   }
 }
 
-}  // namespace quant
+}

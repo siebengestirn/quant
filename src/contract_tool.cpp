@@ -201,7 +201,7 @@ bool ValidateResearchIntent(const quant::Json& payload, std::string* error) {
   return true;
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   if (argc < 3)

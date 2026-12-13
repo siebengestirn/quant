@@ -162,7 +162,7 @@ void RejectBinding(const AuthenticatedInstrumentRegistry& registry,
         message);
 }
 
-}  // namespace
+}
 
 int main() {
   try {

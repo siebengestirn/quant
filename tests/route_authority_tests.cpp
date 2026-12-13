@@ -175,7 +175,7 @@ void RejectArtifact(const Json& vectors,
         message);
 }
 
-}  // namespace
+}
 
 int main() {
   try {

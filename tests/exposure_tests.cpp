@@ -192,7 +192,7 @@ void Reject(const AccountExposureSnapshot& snapshot,
   Check(rejected, message);
 }
 
-}  // namespace
+}
 
 int main() {
   try {

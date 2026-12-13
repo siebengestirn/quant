@@ -106,8 +106,8 @@ def test_dividend_then_split_uses_one_share_basis(action_type: str) -> None:
     split = _event(ex_date=JAN3)
     series = _series(bars, (dividend, split))
 
-    # Future 2:1 split: 100 -> 50, 95 -> 47.5, cash 5/2 -> 2.5.
-    # Golden: price = 47.5/50 - 1 = -0.05; total = -0.05 + 2.5/50 = 0.
+
+
     assert [row.adjusted_close for row in series.bars] == [
         pytest.approx(50.0),
         pytest.approx(47.5),
@@ -133,7 +133,7 @@ def test_split_then_dividend_keeps_cash_on_post_split_basis() -> None:
     dividend = _dividend(cash=2.5, ex_date=JAN3)
     series = _series(bars, (split, dividend))
 
-    # Golden: adjusted 100/2 = 50, 50, 47.5; cash 2.5; total 0.
+
     assert [row.adjusted_close for row in series.bars] == [
         pytest.approx(50.0),
         pytest.approx(50.0),
@@ -161,7 +161,7 @@ def test_dividend_before_two_splits_scales_cash_fourfold() -> None:
     )
     series = _series(bars, (dividend, first, second))
 
-    # Golden: adjusted 80/4=20, 76/4=19, 38/2=19, 19; cash 4/4=1.
+
     assert [row.adjusted_close for row in series.bars] == [
         pytest.approx(20.0),
         pytest.approx(19.0),
@@ -191,7 +191,7 @@ def test_bonus_then_dividend_uses_incremental_bonus_ratio() -> None:
     dividend = _dividend(cash=1.0, ex_date=JAN3)
     series = _series(bars, (bonus, dividend))
 
-    # Golden: factor 2; adjusted 50, 50, 49; cash 1; total 0.
+
     assert [row.adjusted_close for row in series.bars] == [
         pytest.approx(50.0),
         pytest.approx(50.0),
@@ -219,8 +219,8 @@ def test_consolidation_back_adjustment_and_cash_basis() -> None:
     )
     series = _series(bars, (dividend, consolidation))
 
-    # Golden: factor 1/2; adjusted 200, 192, 200; cash 4/(1/2) = 8.
-    # Total = (192/200 - 1) + 8/200 = -0.04 + 0.04 = 0.
+
+
     assert [row.adjusted_close for row in series.bars] == [
         pytest.approx(200.0),
         pytest.approx(192.0),
@@ -243,7 +243,7 @@ def test_split_and_dividend_on_same_ex_date_share_basis() -> None:
     dividend = _dividend(cash=4.0, ex_date=JAN2, effective_date=None)
     series = _series(bars, (split, dividend))
 
-    # Golden: adjusted 40, 40, 40; cash 4/2=2; total = 0 + 2/40 = 0.05.
+
     assert [row.adjusted_close for row in series.bars] == [
         pytest.approx(40.0),
         pytest.approx(40.0),
@@ -268,7 +268,7 @@ def test_ratio_semantics_are_explicit_and_validated() -> None:
     assert _event().ratio_semantics == ca.NEW_PER_OLD
     assert _dividend().ratio_semantics == ca.CASH_PER_SHARE
 
-    # Independent golden factors: 2:1 split 2, 1:1 bonus 2, 1-for-2 0.5.
+
     assert ca.share_factor(_event(ratio=2.0)) == pytest.approx(2.0)
     assert ca.share_factor(_event(action_type=ca.BONUS, ratio=1.0)) == (
         pytest.approx(2.0)
@@ -416,8 +416,8 @@ def test_dates_are_validated_per_action_not_by_one_chain() -> None:
     t_plus_one = _event(record_date=JAN4, ex_date=JAN3, effective_date=JAN3)
     assert ca.validate_event(t_plus_one) == ()
 
-    # Ex before record and effective before ex are both outside the old
-    # universal chain, yet valid for a cash dividend.
+
+
     unusual_dividend = _dividend(
         record_date=JAN4, ex_date=JAN3, effective_date=JAN1
     )

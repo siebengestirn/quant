@@ -10,10 +10,6 @@
 namespace quant {
 namespace {
 
-// Transport boundary (TD-053): the HTTP client and gzip decoding live
-// here, outside the core engine translation unit. Header values are
-// credentials: they are never logged or returned in errors.
-
 constexpr size_t kMaxHttpResponseBytes = 8u * 1024u * 1024u;
 constexpr size_t kMaxDecompressedBytes = 64u * 1024u * 1024u;
 
@@ -40,7 +36,7 @@ size_t CurlWrite(void* contents, size_t size, size_t nmemb, void* userdata) {
   return bytes;
 }
 
-}  // namespace
+}
 
 HttpResponse HttpClient::Get(
     const std::string& url,
@@ -74,7 +70,7 @@ HttpResponse HttpClient::Get(
     response.body.clear();
     response.error = "HTTP response exceeds 8388608-byte limit";
   } else if (code != CURLE_OK) {
-    response.error = curl_easy_strerror(code);  // Never contains header values.
+    response.error = curl_easy_strerror(code);
   } else {
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response.status);
   }
@@ -177,4 +173,4 @@ std::vector<uint8_t> Gunzip(const std::vector<uint8_t>& input,
   return output;
 }
 
-}  // namespace quant
+}

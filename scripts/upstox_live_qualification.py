@@ -40,7 +40,7 @@ MAX_MASTER_COMPRESSED_BYTES = 32 * 1024 * 1024
 MAX_MASTER_DECODED_BYTES = 256 * 1024 * 1024
 MAX_KEYS_QUOTE = 500
 MAX_KEYS_GREEKS = 50
-MAX_RPS = 1.0  # 1 req/s = 1,800 per 30 min, below the 2,000/30 min shared cap
+MAX_RPS = 1.0
 DEFAULT_RPS = 0.75
 DEFAULT_EXCHANGES = ("NSE", "BSE", "NFO", "BFO", "MCX")
 KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*\|[A-Za-z0-9][A-Za-z0-9 .&/_-]*$")
@@ -220,7 +220,7 @@ class UpstoxReadonlyQualifier:
             timeout=httpx.Timeout(timeout_seconds),
             trust_env=False,
         )
-        # Fail closed for injected clients that explicitly advertise redirects.
+
         if getattr(self._client, "follow_redirects", False) is not False:
             raise ValueError("HTTP client must have automatic redirects disabled")
         self.rps = float(requests_per_second)
@@ -381,7 +381,7 @@ class UpstoxReadonlyQualifier:
             self._append_manifest(result)
             raise QualificationError("Upstox response exceeded the configured size limit") from None
         except (httpx.RequestError, OSError):
-            # Never propagate exception text; HTTP clients can include headers.
+
             result = RequestResult(endpoint, 0, "TRANSPORT_ERROR", None, 0, None, elapsed_ms=(self._monotonic() - started) * 1000, parameters=dict(params or {}))
             self.results.append(result)
             self._append_manifest(result)
@@ -427,8 +427,8 @@ class UpstoxReadonlyQualifier:
         data_items = None
         checks: Mapping[str, int] = {}
         if outcome == "SUCCESS":
-            # Preserve the exact successful provider payload before quality
-            # assertions so a rejected response remains reproducible.
+
+
             saved_file = self._save_success(len(self.results) + 1, body, digest or "")
             if validator is not None:
                 try:
@@ -751,9 +751,9 @@ class UpstoxReadonlyQualifier:
             raise ValueError("historical start must not be after end")
         if unit in {"minutes", "hours"} and start_date < date(2022, 1, 1):
             raise ValueError("minute/hour history is documented from January 2022")
-        # Match the published per-request retrieval windows. Weekly/monthly
-        # have no provider-stated cap, but the harness uses a bounded window
-        # for body-size and replayability.
+
+
+
         max_days = 31 if unit == "minutes" and interval <= 15 else 92 if unit in {"minutes", "hours"} else 3650
         if (end_date - start_date).days + 1 > max_days:
             raise ValueError(f"historical {unit}:{interval} range exceeds harness cap of {max_days} days; split the range")
@@ -1073,7 +1073,7 @@ def run_qualification(args: argparse.Namespace) -> Path:
             token = ""
             client.instrument_master_info = master_info
             try:
-                # Batch quote endpoints obey the documented provider maximum.
+
                 for offset in range(0, len(keys), MAX_KEYS_QUOTE):
                     batch = keys[offset : offset + MAX_KEYS_QUOTE]
                     for kind in ("ltp", "quotes"):
@@ -1185,5 +1185,5 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-if __name__ == "__main__":  # pragma: no cover - CLI integration
+if __name__ == "__main__":
     raise SystemExit(main())

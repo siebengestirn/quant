@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+
 """Checked-in calendar artifacts and expected bar schedules.
 
 Calendar reference data is supplied by the caller as a JSON artifact.

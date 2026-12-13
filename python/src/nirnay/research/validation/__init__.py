@@ -68,7 +68,7 @@ def cscv_pbo(
         raise ValueError("CSCV returns must all be finite")
     block_size = length // blocks
     usable = block_size * blocks
-    # Discard only the final remainder to preserve equal contiguous blocks.
+
     index_blocks = [list(range(i * block_size, (i + 1) * block_size)) for i in range(blocks)]
     splits = list(itertools.combinations(range(blocks), blocks // 2))
     if len(splits) > max_combinations:
@@ -86,11 +86,11 @@ def cscv_pbo(
         in_scores = [_sharpe([row[i] for i in in_indices]) for row in matrix]
         winner = max(range(len(matrix)), key=lambda i: (in_scores[i], -i))
         out_scores = [_sharpe([row[i] for i in out_indices]) for row in matrix]
-        # Mid-rank ties; normalize strictly inside (0,1) for finite logit.
+
         value = out_scores[winner]
         less = sum(x < value for x in out_scores)
         equal = sum(x == value for x in out_scores)
-        rank = less + (equal + 1) / 2.0  # worst=1, best=N, average tie rank
+        rank = less + (equal + 1) / 2.0
         omega = min(1 - 1e-12, max(1e-12, rank / (len(matrix) + 1.0)))
         lam = math.log(omega / (1.0 - omega))
         lambdas.append(lam)
@@ -141,7 +141,7 @@ def deflated_sharpe_ratio(returns: Sequence[float], *, trials: int) -> dict[str,
     m3 = sum(x**3 for x in centered) / len(values)
     m4 = sum(x**4 for x in centered) / len(values)
     skew = m3 / (m2**1.5) if m2 > 0 else 0.0
-    kurtosis = m4 / (m2 * m2) if m2 > 0 else 3.0  # non-excess kurtosis
+    kurtosis = m4 / (m2 * m2) if m2 > 0 else 3.0
     n = len(values)
     variance_sr = (1.0 - skew * sr + ((kurtosis - 1.0) / 4.0) * sr * sr) / max(1, n - 1)
     sigma_sr = math.sqrt(max(variance_sr, 1e-16))

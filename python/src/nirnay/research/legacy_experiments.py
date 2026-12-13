@@ -116,8 +116,8 @@ def _append_registry_entry(
     Python privacy is not an enforced boundary, so this writer repeats the
     admission check before any I/O.
     """
-    # Fail closed before mkdir or file creation: no in-process caller can
-    # persist a real-classified record or silently upgrade its classification.
+
+
     if not isinstance(record, dict):
         raise ValueError(PRODUCTION_ADMISSION_ERROR)
     if dict.__contains__(record, "experiment_classification"):

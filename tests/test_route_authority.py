@@ -19,7 +19,7 @@ EXPECTED_FIELDS = {
 
 def digest(payload: dict) -> str:
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("ascii")
-    # V1's persisted C++ prefix has no trailing NUL; do not silently re-key it.
+
     return hashlib.sha256(b"NIRNAY-ROUTE-PERMISSION-V1" + encoded).hexdigest()
 
 
@@ -42,7 +42,7 @@ def test_signed_route_semantic_negative_vectors_remain_distinct() -> None:
     unknown = BY_NAME["signed_route_with_unknown_payload_field"]
     excessive = BY_NAME["signed_route_with_excessive_lifetime"]
     for vector in (duplicate, single, historical, wrong_root, unknown, excessive):
-        assert vector["expected"] is True  # COSE validity is not route authority.
+        assert vector["expected"] is True
     assert len(set(duplicate["artifact"]["payload"]["approvers"])) == 1
     assert len(single["artifact"]["payload"]["approvers"]) == 1
     assert historical["artifact"]["payload"]["broker"] == "fyers"

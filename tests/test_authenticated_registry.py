@@ -21,8 +21,8 @@ spec.loader.exec_module(generator)
 
 
 def canonical(value: dict) -> bytes:
-    # The governed registry fixture is deliberately ASCII/integer-only. Pretty
-    # JSON and map insertion order therefore cannot change these digest bytes.
+
+
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode("ascii")
 
 
@@ -52,7 +52,7 @@ def test_signed_semantic_failures_are_not_cryptographic_failures() -> None:
     invalid = BY_NAME["signed_registry_with_invalid_revision"]
     revision = invalid["artifact"]["payload"]["registry"]
     unsigned = {key: value for key, value in revision.items() if key != "registry_revision_digest"}
-    assert invalid["expected"] is True  # Generic COSE vector is valid.
+    assert invalid["expected"] is True
     assert hashlib.sha256(canonical(unsigned)).hexdigest() != revision["registry_revision_digest"]
     unknown = BY_NAME["signed_registry_with_unknown_payload_field"]
     assert unknown["expected"] is True

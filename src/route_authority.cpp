@@ -166,7 +166,7 @@ void Validate(const SignedArtifact& artifact,
     Fail("signed route permission is not currently valid");
 }
 
-}  // namespace
+}
 
 bool ReadSignedRoutePermission(const SignedArtifact& artifact,
                                const ArtifactVerificationContext& context,
@@ -249,4 +249,4 @@ bool SignedRouteAuthorizationVerifier::VerifyForProposal(
   }
 }
 
-}  // namespace nirnay
+}

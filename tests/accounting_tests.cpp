@@ -519,7 +519,7 @@ void TestDigestPrimitive() {
         "SHA-256 abc vector");
 }
 
-}  // namespace
+}
 
 int main() {
   try {

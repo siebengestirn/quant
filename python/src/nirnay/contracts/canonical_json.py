@@ -66,9 +66,9 @@ def reject_duplicate_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any
     out: dict[str, Any] = {}
     for key, value in pairs:
         if key in out:
-            # The wording is part of the observable contract: capability and
-            # capture parity tests assert the exact ``duplicate member 'x'``
-            # fragment that the Rust ``serde_json`` oracle reports.
+
+
+
             raise ValidationError(f"duplicate member '{key}'")
         out[key] = value
     return out

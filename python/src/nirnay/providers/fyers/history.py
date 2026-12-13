@@ -84,13 +84,13 @@ is_verified_calendar = _verified_calendar.is_verified_calendar
 calendar_disposition = _verified_calendar.calendar_disposition
 VERIFIED_STATUS = _verified_calendar.VERIFIED
 ABSENT_STATUS = _verified_calendar.ABSENT
-# Compatibility alias for callers that compare verifier stamps. Replay never
-# uses this value to construct authority; it re-runs the artifact verifier.
+
+
 VERIFIER_TOKEN = _verified_calendar._stamp_verifier()
 
-# The single host stated by the FYERS API page. Confirm it against the
-# account entitlement before live use. No wildcard, subdomain, look-alike or
-# alternative host is permitted for historical REST.
+
+
+
 ALLOWED_HOST = "api-t1.fyers.in"
 ALLOWED_HOSTS = frozenset({ALLOWED_HOST})
 DEFAULT_BASE_URL = "https://api-t1.fyers.in"
@@ -137,13 +137,13 @@ MAX_EXACT_DOUBLE_INTEGER = 2**53
 MAX_VOLUME = 2**53
 MAX_OPEN_INTEREST = 2**63
 MIN_EPOCH = 0
-MAX_EPOCH = 4102444800  # 2100-01-01T00:00:00Z
+MAX_EPOCH = 4102444800
 DIGEST_ALGORITHM = "sha256"
 LEGACY_MANIFEST_VERSION = 1
 MANIFEST_VERSION = 2
 
-# Client exception text may contain the token or header values; classify by
-# type only and never retain the original message or its cause.
+
+
 _CLIENT_ERRORS = (
     OSError,
     ValueError,
@@ -627,7 +627,7 @@ def enforce_transport_policy(http_client: object) -> str:
     raise TransportPolicyError(TRANSPORT_POLICY_REASON)
 
 
-# Explicit alias for callers that describe the step as a check.
+
 check_transport_policy = enforce_transport_policy
 
 
@@ -928,8 +928,8 @@ def _request(
         except TransportError:
             raise
         except _CLIENT_ERRORS as exc:
-            # Suppress the original exception: its message may contain the
-            # app id, token or Authorization header supplied by the caller.
+
+
             raise TransportError(_transport_reason(exc)) from None
         if response.status not in REDIRECT_STATUSES:
             record = RequestRecord(current, query, tuple(sorted(headers)))
@@ -1197,18 +1197,18 @@ def _parse_row(
     if oi_validity is OpenInterestValidity.INVALID:
         raise _RowError("invalid open interest", market_date)
     candle = DailyCandle(
-        market_date,  # type: ignore[arg-type]
+        market_date,
         epoch,
         opening,
         high,
         low,
         close,
-        volume,  # type: ignore[arg-type]
+        volume,
         volume_validity,
         oi,
         oi_validity,
     )
-    return candle, market_date  # type: ignore[return-value]
+    return candle, market_date
 
 
 def _resolve_expected(
@@ -1224,11 +1224,11 @@ def _resolve_expected(
     completeness claim. Weekdays are never inferred.
     """
     if is_verified_calendar(source):
-        low, high = source.market_date_range  # type: ignore[union-attr]
+        low, high = source.market_date_range
         if not low <= start <= end <= high:
             return (), False, ["verified calendar does not cover range"]
         try:
-            sessions = source.sessions_between(  # type: ignore[union-attr]
+            sessions = source.sessions_between(
                 start, end
             )
         except (ValueError, TypeError):
@@ -1425,8 +1425,8 @@ def _assemble_outcome(
     if rejections:
         status = OutcomeStatus.REJECTED.value
     elif not calendar_verified:
-        # A plain list or callable is not a calendar. No weekday or single
-        # date assertion may ever be promoted to COMPLETE or PARTIAL.
+
+
         status = OutcomeStatus.PARSED_NOT_RECONCILED.value
     elif missing:
         status = OutcomeStatus.PARTIAL.value
@@ -1508,24 +1508,24 @@ def _calendar_block(source: CalendarSource, expected: tuple[str, ...]) -> dict:
     if is_verified_calendar(source):
         origin = _verified_calendar.calendar_origin(source)
         return {
-            "calendar_id": source.calendar_id,  # type: ignore[union-attr]
-            "exchange": source.exchange,  # type: ignore[union-attr]
-            "segment": source.segment,  # type: ignore[union-attr]
+            "calendar_id": source.calendar_id,
+            "exchange": source.exchange,
+            "segment": source.segment,
             "source_artifact_digest": (
-                source.source_artifact_digest  # type: ignore[union-attr]
+                source.source_artifact_digest
             ),
             "capture_manifest_digest": (
-                source.capture_manifest_digest  # type: ignore[union-attr]
+                source.capture_manifest_digest
             ),
-            "schema_version": source.schema_version,  # type: ignore[union-attr]
+            "schema_version": source.schema_version,
             "effective_version": (
-                source.effective_version  # type: ignore[union-attr]
+                source.effective_version
             ),
             "market_date_range": list(
-                source.market_date_range  # type: ignore[union-attr]
+                source.market_date_range
             ),
-            "timezone": source.timezone,  # type: ignore[union-attr]
-            "sessions": list(source.sessions),  # type: ignore[union-attr]
+            "timezone": source.timezone,
+            "sessions": list(source.sessions),
             "expected_sessions": list(expected),
             "source_manifest_path": str(origin[0]) if origin else None,
             "source_artifact_root": str(origin[1]) if origin else None,
@@ -1805,9 +1805,9 @@ def _replay_calendar(
         elif is_verified_calendar(
             expected_sessions
         ) and _calendar_matches_block(expected_sessions, block):
-            # FYERS v1 already has exact query/URL evidence. An independently
-            # supplied calendar can bind that evidence only after its own
-            # original artifacts pass another full verification pass.
+
+
+
             origin = _verified_calendar.calendar_origin(expected_sessions)
             if origin is not None:
                 try:
@@ -1830,17 +1830,17 @@ def _replay_calendar(
             ):
                 raise ReplayError("stored calendar does not match replay range")
             if expected_sessions is None:
-                # Origin paths in a mutable manifest are evidence, not an
-                # independent trust anchor. Keep self-contained replay readable
-                # without letting a substituted source mint completeness.
+
+
+
                 return calendar, (evidence[0], False, evidence[2])
             if not is_verified_calendar(expected_sessions):
                 raise ReplayError("calendar mismatch")
             if not _same_calendar(expected_sessions, calendar):
                 raise ReplayError("calendar mismatch")
             return calendar, evidence
-        # Without an original origin or an exact independently verified
-        # calendar, legacy raw data remains readable but unreconciled.
+
+
         legacy_source = (
             expected_sessions
             if expected_sessions is not None

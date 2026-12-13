@@ -49,7 +49,7 @@ def _valid_sha256(value: object) -> bool:
 
 
 def _utc_date(ns: int) -> date:
-    # Integer-second conversion avoids float rounding across an IST midnight.
+
     return datetime.fromtimestamp(ns // 1_000_000_000, tz=UTC).astimezone(IST).date()
 
 
@@ -170,13 +170,13 @@ class CorporateAction:
     source_retrieved_at_ns: int
     source_id: str
     source_sha256: str
-    # New-share / old-share ratio. For a 2-for-1 split: 2/1.
+
     share_ratio_numerator: int = 1
     share_ratio_denominator: int = 1
     cash_amount_paise: int | None = None
     currency: str = "INR"
-    # NSE-style dates are preserved separately: effective_date is the ex-date
-    # used for price/share transformations; record_date controls entitlement.
+
+
     record_date: date | None = None
     payable_date: date | None = None
     status: str = "announced"
@@ -467,7 +467,7 @@ class PITReferenceData:
                 raise ValueError(
                     f"action {action.action_id} ({action.kind}) requires an approved point-in-time transform"
                 )
-            # Dividends remain cash-flow events; raw price is not dividend-adjusted.
+
         return factor, tuple(lineage)
 
 
@@ -650,9 +650,9 @@ class PITDatasetBuilder:
             ):
                 warnings.add("events_older_than_requested_max_age_were_excluded")
                 continue
-            # Select the event/session date from the strongest provider-supplied
-            # observation clock available. Knowledge time remains local receive
-            # time: a late record may not see reference data learned afterwards.
+
+
+
             if event.source_timestamp_ns is not None:
                 observation_time_ns = event.source_timestamp_ns
                 session_date_source = (
@@ -942,15 +942,15 @@ def write_dataset(
         if signer is not None and signing_key_id is not None:
             manifest_bytes = canonical_bytes(manifest_payload)
             manifest_digest = hashlib.sha256(manifest_bytes).digest()
-            # Sign a fixed-size digest rather than a potentially large
-            # manifest. This fits KMS Ed25519 raw-message limits even when a
-            # production dataset contains millions of source hashes.
+
+
+
             signed_bytes = DATASET_SIGNATURE_DOMAIN + manifest_digest
             signature = signer.sign(signed_bytes)
             if not isinstance(signature, bytes) or len(signature) != 64:
                 raise ValueError("dataset signer must return a 64-byte Ed25519 signature")
-            # Refuse a signer which returned a signature that does not match its
-            # advertised public key before publishing an immutable artifact.
+
+
             try:
                 import base64
 
@@ -987,8 +987,8 @@ def write_dataset(
             os.fsync(staging_fd)
         finally:
             os.close(staging_fd)
-        # The lock prevents competing Nirnay publishers from racing this
-        # no-overwrite check. `os.rename` is atomic because staging is a sibling.
+
+
         if root.exists() or root.is_symlink():
             raise FileExistsError("dataset destination appeared during publication")
         os.rename(staging, root)
@@ -1199,9 +1199,9 @@ def verify_published_dataset(
             parquet_rows = table.to_pylist()
             if len(parquet_rows) != len(rows):
                 raise ValueError("Parquet row count differs from canonical JSONL")
-            # Canonical semantic equality is essential: artifact SHA alone only
-            # proves that the Parquet bytes stayed unchanged, not that they
-            # encode the same records as the JSONL source-of-truth artifact.
+
+
+
             for index, (json_row, parquet_row) in enumerate(
                 zip(rows, parquet_rows, strict=True), 1
             ):
@@ -1267,7 +1267,7 @@ def verify_published_dataset(
         "data_sha256": canonical_digest,
         "artifact_sha256": artifacts,
         "parquet_semantically_verified": parquet_verified,
-        # Keep the original API field while exposing the more explicit name.
+
         "cryptographic_signature": signature_verified,
         "cryptographic_signature_verified": signature_verified,
         "signature_key_id": signature_key_id,

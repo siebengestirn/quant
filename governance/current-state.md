@@ -96,6 +96,11 @@ below; production and independent acceptance remain absent.
   22 C++ files (formatting-only, verified on Release/ASan/TSan) and
   `#pragma once` converted to path-unique `#define` guards including the
   generator template. clang-tidy is not run anywhere (TD-054).
+- Code comments removed from every code file (526 Python, 1,106 C++,
+  94 q; shell/CMake had none beyond shebangs) and enforced permanently
+  by the `code-comments` gate in `scripts/style_contract.py`.
+  Docstrings and shebangs remain as non-comment forms; digest-pinned
+  SQL inside C++ string literals is schema data and was not stripped.
 - Signed admission on Release and ASan/UBSan: **32 passed, 0 failures** on each
   lane, including 21 PostgreSQL checks.
 - ASan/UBSan component checks: signed artifacts 136, trust root 8,

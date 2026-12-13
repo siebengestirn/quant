@@ -147,8 +147,8 @@ class UpstoxV3Normalizer:
                 qty_key_ask="askQ",
             )
             ltt_ns = _epoch_ns(ltpc.get("ltt"), unit="ms", field="ltpc.ltt")
-            # Upstox currentTs is documented as a feed tick/receive timestamp,
-            # not a per-instrument exchange matching-engine sequence/time.
+
+
             envelope_ns = _epoch_ns(message.get("currentTs"), unit="ms", field="currentTs")
             last_price = _decimal(ltpc.get("ltp"), "ltpc.ltp")
             last_quantity = (
@@ -295,7 +295,7 @@ class FyersV3Normalizer:
             raise ValueError("received_utc_ns must be a positive integer")
         kind = message.get("type")
         if kind not in {"sf", "dp", "if"}:
-            return []  # connection/subscription acknowledgements are not market observations
+            return []
         symbol = message.get("symbol")
         if not isinstance(symbol, str) or not symbol:
             raise ValueError("FYERS market message lacks symbol")

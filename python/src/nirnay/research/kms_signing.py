@@ -18,10 +18,10 @@ class KmsSigningError(RuntimeError):
 
 
 class KmsClient(Protocol):
-    # Parameter names are keyword arguments of the AWS KMS API and must match
-    # the SDK exactly, so they keep the SDK spelling.
-    def describe_key(self, *, KeyId: str) -> dict[str, Any]: ...  # noqa: N803
-    def get_public_key(self, *, KeyId: str) -> dict[str, Any]: ...  # noqa: N803
+
+
+    def describe_key(self, *, KeyId: str) -> dict[str, Any]: ...
+    def get_public_key(self, *, KeyId: str) -> dict[str, Any]: ...
     def sign(self, **kwargs: Any) -> dict[str, Any]: ...
 
 

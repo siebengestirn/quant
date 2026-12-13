@@ -10,9 +10,6 @@
 
 namespace nirnay {
 
-// Mandatory production-shaped admission composition. Both artifacts are
-// re-verified at each commit/dispatch time under the same trust epoch, and the
-// complete proof embedded in command V2 is recomputed from the signed registry.
 class SignedOrderAdmissionVerifier final : public OrderAdmissionVerifier {
  public:
   SignedOrderAdmissionVerifier(SignedArtifact route_artifact,
@@ -21,8 +18,6 @@ class SignedOrderAdmissionVerifier final : public OrderAdmissionVerifier {
                                ArtifactVerificationContext registry_context,
                                ArtifactVerificationContext risk_context);
 
-  // Compatibility for callers that explicitly need route-only verification.
-  // PostgreSQL admission always calls VerifyAdmission below instead.
   bool Verify(const RoutePermission& permission,
               int64_t now_utc_ns,
               std::string* error) const override;
@@ -47,6 +42,6 @@ class SignedOrderAdmissionVerifier final : public OrderAdmissionVerifier {
   ArtifactVerificationContext risk_context_;
 };
 
-}  // namespace nirnay
+}
 
-#endif  // NIRNAY_ADMISSION_HPP_
+#endif

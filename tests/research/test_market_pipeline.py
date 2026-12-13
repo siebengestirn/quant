@@ -43,7 +43,7 @@ class ProviderTests(unittest.TestCase):
         events = UpstoxV3Normalizer({"NSE_EQ|INE002A01018": "in.ine002a01018"}).normalize(
             msg, received_utc_ns=1794372000000000000, local_sequence=4
         )
-        self.assertEqual(len(events), 1)  # First LTP snapshot seeds state; not a trade print.
+        self.assertEqual(len(events), 1)
         event = events[0]
         self.assertEqual(event.instrument_id, "in.ine002a01018")
         self.assertEqual(event.bids[0].price, Decimal("600.4"))
@@ -93,7 +93,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(depth.bids[0].order_count, 2)
         self.assertIsNone(
             depth.source_timestamp_ns
-        )  # DepthUpdate lacks exch_feed_time in this fixture.
+        )
         self.assertIsNone(normalizer.normalize({"type": "cn"}, received_utc_ns=1))
 
     def test_upstox_emits_new_last_trade_observation_not_on_repeated_snapshot(self):
@@ -741,7 +741,7 @@ class PointInTimeTests(unittest.TestCase):
             "historical-index-bulletin",
             "e" * 64,
         )
-        # This later membership correction cannot leak into an earlier point-in-time row.
+
         future_only = PITUniverseMembership(
             "M2",
             "nifty-fixture",
@@ -897,8 +897,8 @@ class PointInTimeTests(unittest.TestCase):
             self.assertTrue(verified["cryptographic_signature"])
             self.assertTrue(verified["cryptographic_signature_verified"])
             self.assertEqual(verified["signature_key_id"], "research-data-2026")
-            # Altering the signed publication manifest is rejected even if its
-            # internal artifact hashes still happen to describe the same files.
+
+
             manifest_path = target / "manifest.json"
             publication = __import__("json").loads(manifest_path.read_text())
             publication["dataset"]["created_at_utc_ns"] += 1
@@ -937,8 +937,8 @@ class PointInTimeTests(unittest.TestCase):
             write_dataset(rows, manifest, target, parquet=True)
             verified = verify_published_dataset(target)
             self.assertTrue(verified["parquet_semantically_verified"])
-            # Re-write a syntactically valid, checksummed Parquet file whose
-            # data differs from JSONL. Artifact SHA alone must not pass it.
+
+
             publication_path = target / "manifest.json"
             publication = json.loads(publication_path.read_text())
             parquet_path = target / "events.parquet"

@@ -10,10 +10,6 @@
 
 namespace nirnay {
 
-// A registry release is authenticated once at an explicit trust-context time.
-// The revision is private so callers cannot substitute unsigned records after
-// verification. This class does not load production trust roots or authorize a
-// broker route by itself.
 class AuthenticatedInstrumentRegistry {
  public:
   static bool VerifyRelease(const SignedArtifact& artifact,
@@ -21,8 +17,6 @@ class AuthenticatedInstrumentRegistry {
                             AuthenticatedInstrumentRegistry* out,
                             std::string* error);
 
-  // Resolution knowledge time must be inside the signed release validity and
-  // no later than the time at which the release was authenticated.
   bool Resolve(const std::string& provider,
                const std::string& provider_instrument_id,
                const std::string& market_date,
@@ -30,9 +24,6 @@ class AuthenticatedInstrumentRegistry {
                quant::ResolutionProof* out,
                std::string* error) const;
 
-  // Recomputes the proof from the authenticated revision and binds it to the
-  // exact order and route. instrument_resolution_proof_sha256 is the existing
-  // canonical identity_resolution_digest, not a caller-selected proof digest.
   bool VerifyOrderBinding(const quant::ResolutionProof& proof,
                           const OrderProposal& proposal,
                           const RoutePermission& permission,
@@ -58,6 +49,6 @@ class AuthenticatedInstrumentRegistry {
   int64_t verified_at_utc_ns_ = 0;
 };
 
-}  // namespace nirnay
+}
 
-#endif  // NIRNAY_AUTHENTICATED_REGISTRY_HPP_
+#endif

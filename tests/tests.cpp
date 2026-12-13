@@ -32,8 +32,6 @@
 
 namespace quant {
 
-// Native test seams implemented beside their production consumers. They remain
-// outside the public header so this task does not change the library contract.
 std::vector<std::pair<std::string, std::string>> HistoryRequestBatches(
     int64_t now_ms, size_t history_days);
 std::string HistoryRawResponsePath(const std::string& directory,
@@ -207,7 +205,7 @@ class LoopbackHttpServer {
         sent += static_cast<size_t>(count);
       }
       close(client);
-      return;  // Each fixture needs at most one accepted request.
+      return;
     }
   }
 
@@ -301,8 +299,7 @@ std::vector<Candle> SyntheticCandles(int count,
   for (int i = 0; i < count; ++i) {
     price *= 1.0 + drift + 0.005 * std::sin(i * 0.7);
     Candle candle;
-    std::time_t day =
-        static_cast<std::time_t>(1704067200) + i * 86400;  // 2024-01-01 UTC.
+    std::time_t day = static_cast<std::time_t>(1704067200) + i * 86400;
     std::tm tm{};
     gmtime_r(&day, &tm);
     std::ostringstream date_stream;
@@ -324,10 +321,9 @@ int64_t NowMs() {
       .count();
 }
 
-// Identity values come from the verified reference fixture for these tests.
 constexpr const char* kFixtureVenue = "NSE";
 constexpr const char* kFixtureListingId = "NSE-EQ";
-// Golden W1 identity: fixed tuple ("v1", NSE, NSE_EQ, INE002A01018, EQ).
+
 constexpr const char* kFixtureCanonicalId =
     "NSE-CASH-14cfc95d85251914eae612536c350312";
 
@@ -351,10 +347,9 @@ Quote GoodQuote(double price = 100.0) {
   quote.provider_timestamp_ms = now;
   quote.last_trade_timestamp_ms = now;
   quote.receive_timestamp_ms = now;
-  // This helper constructs trusted quote fixtures explicitly.
+
   quote.volume_validity = VolumeValidity::kValid;
-  // R9-017 fixture provenance: digest of the named test-only fixture bytes,
-  // never presented as a provider capture outside this test helper.
+
   quote.provenance_capture_sha256 = Sha256Hex("TEST-ONLY-QUOTE-FIXTURE");
   quote.provenance_entitlement_ref = "TEST-ONLY-FIXTURE-ENTITLEMENT";
   quote.provenance_observed_at_ms = now;
@@ -402,7 +397,7 @@ std::shared_ptr<const ExchangeCalendar> TestExchangeCalendar() {
     root["timezone"] = Json::String("Asia/Kolkata");
     root["source_class"] = Json::String("SYNTHETIC_TEST");
     std::vector<Json> sessions;
-    const time_t first = static_cast<time_t>(1577836800);  // 2020-01-01 UTC.
+    const time_t first = static_cast<time_t>(1577836800);
     for (int day = 0; day < 366 * 11; ++day) {
       const time_t midnight = first + static_cast<time_t>(day) * 86400;
       std::tm tm{};
@@ -462,10 +457,7 @@ Quote MarketQuoteFor(const OrderIntent& order) {
   quote.ask_qty = 1000000;
   quote.bid_qty = 1000000;
   quote.sequence = 7;
-  // Deterministic fixture provenance: authorization and snapshot quotes are
-  // built by separate MarketQuoteFor calls, and R9-017 binds the observed-at
-  // time, so a wall-clock-derived value would flake across millisecond
-  // boundaries. Freshness still uses the now-based provider timestamps.
+
   quote.provenance_capture_sha256 = Sha256Hex("TEST-ONLY-QUOTE-FIXTURE");
   quote.provenance_entitlement_ref = "TEST-ONLY-FIXTURE-ENTITLEMENT";
   quote.provenance_observed_at_ms = 1700000000000LL;
@@ -494,7 +486,7 @@ void TestCanonicalDateFixture() {
   std::ifstream input("tests/fixtures/canonical_dates.csv");
   Check(input.is_open(), "canonical date fixture opens");
   std::string line;
-  std::getline(input, line);  // Header.
+  std::getline(input, line);
   int checked = 0;
   while (std::getline(input, line)) {
     if (line.empty())
@@ -1353,8 +1345,6 @@ void TestProviderHistoryValidation() {
 }
 
 void TestHistoryCalendarReconciliation() {
-  // Sparse artifact: Saturday is explicitly open, while omitted weekdays are
-  // closed. Expectations must reproduce these bytes, never infer weekdays.
   const std::vector<std::string> artifact_dates = {
       "2026-01-03", "2026-01-05", "2026-01-07"};
   Json::Object root;
@@ -1365,7 +1355,7 @@ void TestHistoryCalendarReconciliation() {
   root["timezone"] = Json::String("Asia/Kolkata");
   root["source_class"] = Json::String("SYNTHETIC_TEST");
   std::vector<Json> sessions;
-  constexpr int64_t first_midnight = 1767225600;  // 2026-01-01 UTC.
+  constexpr int64_t first_midnight = 1767225600;
   for (size_t i = 0; i < artifact_dates.size(); ++i) {
     const int64_t midnight =
         first_midnight + static_cast<int64_t>(i * 2) * 86400;
@@ -1444,8 +1434,6 @@ void TestHistoryCalendarReconciliation() {
                            failures, "unexpected returned session 2026-01-06"),
         "returned weekday absent from the artifact is an unexpected session");
 
-  // Simulate two provider responses that each parse independently but overlap.
-  // The aggregate parser and reconciliation both retain duplicate evidence.
   const Json batch_one =
       Json::Array({ValidCandleRow("2026-01-03"), ValidCandleRow("2026-01-05")});
   const Json batch_two =
@@ -1578,8 +1566,6 @@ void TestDatasetManifestContract() {
   Check(result.file_digests.at("AAA") == Sha256Hex(csv),
         "manifest uses the SHA-256 digest algorithm");
 
-  // Calendar authority is checked before digests and row counts. An observed
-  // session list can never be promoted to a verified exchange calendar.
   {
     std::ifstream input(dir + "/contract.json");
     const std::string contract((std::istreambuf_iterator<char>(input)),
@@ -1935,8 +1921,7 @@ void TestHistoryRequestAndRawBoundaries() {
   fixed_tm.tm_year = 126;
   fixed_tm.tm_mon = 10;
   fixed_tm.tm_mday = 29;
-  const int64_t fixed_now_ms =
-      static_cast<int64_t>(timegm(&fixed_tm)) * 1000;  // 2026-11-29 UTC.
+  const int64_t fixed_now_ms = static_cast<int64_t>(timegm(&fixed_tm)) * 1000;
   const auto one = HistoryRequestBatches(fixed_now_ms, 1);
   Check(one.size() == 1 && one.front().first == "2026-11-29" &&
             one.front().second == "2026-11-29",
@@ -2083,8 +2068,7 @@ void TestMoney() {
 void TestExchangeCalendarAndPnlRecovery() {
   std::string error;
   const auto calendar = TestExchangeCalendar();
-  const time_t boundary =
-      static_cast<time_t>(1704133800);  // 2024-01-01 18:30 UTC.
+  const time_t boundary = static_cast<time_t>(1704133800);
   ExchangeSession session;
   Check(calendar->SessionAt(
             static_cast<int64_t>(boundary) * 1000, &session, &error),
@@ -2416,8 +2400,7 @@ void TestCanonicalIdentityContract() {
                                      instrument.symbol,
                                      instrument.provider_key,
                                      &proof);
-  // Simulate the trusted raw-byte ingestion binding (FetchQuotes) with
-  // explicit test-only fixture provenance (R9-017).
+
   quote.provenance_capture_sha256 = Sha256Hex(Json::ObjectValue(item).Dump());
   quote.provenance_entitlement_ref = "TEST-ONLY-FIXTURE-ENTITLEMENT";
   quote.provenance_observed_at_ms = now;
@@ -2620,7 +2603,6 @@ void TestSourceAdmissibleGate() {
             reason.find("volume") != std::string::npos,
         "non-finite volume is refused with a precise reason");
 
-  // Isolated test admission is narrow and never a production relaxation.
   Quote fixture = quote;
   fixture.source = Provider::kSynthetic;
   fixture.canonical_instrument_id = "NSE-CASH-SELFTEST";
@@ -2731,8 +2713,7 @@ void TestJournalReplaySourceBoundary() {
     event.type = type;
     event.timestamp_ms = timestamp_ms;
     event.payload = payload;
-    // Bypass IngestQuote here: a hand-appended journal entry must not become
-    // publishable by skipping the ingestion boundary.
+
     Check(journal.Append(&event, &error), label + " event appended directly");
     MarketDataPipeline pipeline(&journal);
     RecordingPublisher publisher;
@@ -3128,7 +3109,6 @@ void TestCosts() {
       EstimateCosts(Money::FromRupees(0.0), true, true, 0.0).total.paise() == 0,
       "zero turnover costs zero");
 
-  // Explicit calculation status: invalid input is never a valid zero cost.
   const CostBreakdown invalid_turnover =
       EstimateCosts(Money::Invalid(), true, true, 0.0);
   Check(invalid_turnover.status == CalculationStatus::kInvalidInput,
@@ -3364,8 +3344,6 @@ void TestJournal() {
         "recovered journal resumes at the acknowledged sequence");
   truncated.Close();
 
-  // Exclusive writer ownership: a closed object must not append after another
-  // instance has acquired the journal lock.
   const std::string owner_path = TempPath("journal_owner.jnl");
   std::remove(owner_path.c_str());
   Journal writer_a;
@@ -3387,7 +3365,6 @@ void TestJournal() {
   Check(writer_b.Append(&owned, &error), "current writer can append");
   writer_b.Close();
 
-  // Append and Replay enforce one identical event contract.
   const std::string schema_path = TempPath("journal_schema.jnl");
   std::remove(schema_path.c_str());
   Journal schema_journal;
@@ -3460,8 +3437,6 @@ void TestJournalCrashBoundaries() {
   const std::string prefix = complete.substr(0, prefix_size);
   const std::string next_record = complete.substr(prefix_size);
 
-  // Every byte boundary, including a complete record missing only its newline,
-  // is a possible crash before Append's fsync/acknowledgement boundary.
   for (size_t cut = 1; cut < next_record.size(); ++cut) {
     const std::string case_directory =
         directory + "/cut-" + std::to_string(cut);
@@ -3770,13 +3745,13 @@ void TestDailyRiskLimit() {
   signal.listing_id = kFixtureListingId;
   signal.tradable = true;
   Portfolio opening(Money::FromRupees(1000.0));
-  const int64_t now = 1795400000000;  // 2026-11-23 UTC.
+  const int64_t now = 1795400000000;
   Check(first.Evaluate(signal, GoodQuote(50.0), opening, now).approved,
         "daily risk baseline established");
   Check(state->starting_equity.paise() == 100000,
         "daily starting equity recorded");
 
-  Portfolio depleted(Money::FromRupees(970.0));  // 3% daily loss.
+  Portfolio depleted(Money::FromRupees(970.0));
   Portfolio same_day(Money::FromRupees(970.0));
   RiskEngine restart(config, state);
   const RiskDecision breach =
@@ -3883,7 +3858,7 @@ void TestMarkedSaleAndCostBoundaries() {
        2.0,
        0.01,
        "raw STT 1.50 rounds up");
-  // Exact integer-rational boundaries at large notional (no FP drift).
+
   Near(EstimateCosts(Money::FromPaise(49999), true, true, 0.0).stt.rupees(),
        0.0,
        0.0,
@@ -4000,7 +3975,7 @@ void TestSizingConstraints() {
   const Config config = TestConfig();
   Portfolio rich(Money::FromRupees(100000.0));
   SizingInput input;
-  input.price = Money::FromRupees(80.0);  // Executable ask, not LTP.
+  input.price = Money::FromRupees(80.0);
   input.stop_distance = 0.05;
   input.available_depth = 500;
   input.current_exposure = Money::FromRupees(0.0);
@@ -4095,10 +4070,6 @@ void TestKdbxGate() {
 
 #ifdef QUANT_HAS_KDBX
 void TestKdbxIsolatedAdmission() {
-  // Compiled regression probe for native KDBX builds. Point QUANT_TEST_Q_PORT
-  // (and optionally QUANT_TEST_Q_HOST) at an isolated q instance whose id
-  // starts with "quant-test-". Without one, report NOT_OBSERVED rather than
-  // claiming a runtime result that portable CI cannot supply.
   const char* port_text = std::getenv("QUANT_TEST_Q_PORT");
   if (port_text == nullptr || std::atoi(port_text) <= 0) {
     std::cout << "KDBX isolated admission probe: NOT_OBSERVED "
@@ -4141,8 +4112,8 @@ void TestCsv() {
   Near(candles[0].close, 103.0, 1e-9, "csv close value");
 }
 
-}  // namespace
-}  // namespace quant
+}
+}
 
 using namespace quant;
 
@@ -4220,7 +4191,7 @@ void TestMarketDataPipeline() {
             candle, "AAA", kFixtureCanonicalId, Provider::kUpstox, &error),
         "canonical bar journalled");
   Candle bad_open = candle;
-  bad_open.open = 90.0;  // below low of 99.
+  bad_open.open = 90.0;
   Check(!pipeline.IngestBar(
             bad_open, "AAA", kFixtureCanonicalId, Provider::kUpstox, &error),
         "open outside high/low range rejected");
@@ -4350,8 +4321,7 @@ void TestWallClockJournalReplay() {
   payload["ask"] = Json::Number(100.1);
   payload["bid_qty"] = Json::Integer(1000);
   payload["ask_qty"] = Json::Integer(1000);
-  // A legacy zero count is only replayable when the payload explicitly marks
-  // the count verified; missing validity is refused at publication.
+
   payload["volume"] = Json::Number(0.0);
   payload["volume_validity"] =
       Json::Integer(static_cast<int64_t>(VolumeValidity::kValid));
@@ -4544,8 +4514,6 @@ void TestRawUniverseCensus() {
 }
 
 void TestTaxonomyAlignment() {
-  // R9-014/R9-023 conformance matrix against the python taxonomy vocabulary
-  // (nirnay.identity.taxonomy.InstrumentClass / applicable_fields).
   const std::pair<InstrumentClass, const char*> aligned[] = {
       {InstrumentClass::kCashEquity, "CASH_EQUITY"},
       {InstrumentClass::kEtf, "ETF"},
@@ -5105,7 +5073,7 @@ void TestRiskPersistence() {
         "rebuild reproduces authoritative risk state");
 
   RiskSnapshot inconsistent = SnapshotFromState(rebuilt, journal_path);
-  inconsistent.low_equity_paise = 999999;  // above current equity.
+  inconsistent.low_equity_paise = 999999;
   Check(SaveRiskSnapshot(snapshot_path, inconsistent, &error),
         "inconsistent checkpoint written for rejection test");
   DailyRiskState rejected;
@@ -5204,7 +5172,7 @@ void TestRiskPersistenceFailurePoisonsAuthority() {
         "first-session fault journal opens");
   auto first_state = std::make_shared<DailyRiskState>();
   RiskEngine first_engine(config, first_state, &first_journal);
-  first_journal.Close();  // Deterministically fail the first durable append.
+  first_journal.Close();
   const RiskDecision failed_initialization =
       first_engine.Evaluate(signal, quote, portfolio, now);
   Check(!failed_initialization.approved &&
@@ -5264,9 +5232,6 @@ void TestRiskPersistenceFailurePoisonsAuthority() {
 }
 
 void TestFeatureCrossLanguage() {
-  // Independent reference values produced by
-  // python/src/nirnay/research/legacy.py on this exact unequal-volume fixture.
-  // Tolerance-based equivalence is required.
   std::vector<Candle> candles;
   for (int i = 0; i < 25; ++i) {
     const double close = 100.0 + 0.7 * i + 2.0 * std::sin(i);
@@ -5303,7 +5268,6 @@ void TestFeatureCrossLanguage() {
         "short warm-up is invalid rather than a valid zero");
 }
 
-// Independent reference ledger for property-based accounting checks.
 struct ReferenceLedger {
   int64_t cash = 0;
   int64_t invested = 0;

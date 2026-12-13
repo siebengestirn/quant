@@ -337,7 +337,7 @@ def test_cpp_taxonomy_alignment_conformance_matrix():
         assert f'"{canonical}"' in engine, canonical
     for disposition in FD:
         assert f'"{disposition.value}"' in engine
-    # Legacy coarse classes remain migration-only, with no taxonomy name.
+
     assert "kEquity" in header and "kDerivative" in header
 
 

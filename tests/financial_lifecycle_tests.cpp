@@ -719,7 +719,6 @@ void TestExplicitRelease() {
             released_sell.remaining_quantity == 0,
         "in-place SELL release supports null error and preserves originals");
 
-  // Policy: explicit release is intentionally not idempotent.
   ExpectReleaseFailure(released_buy,
                        "second explicit BUY release is rejected by policy");
   ExpectReleaseFailure(released_sell,
@@ -747,7 +746,7 @@ void TestExplicitRelease() {
                        "release rejects default-constructed reservation");
 }
 
-}  // namespace
+}
 
 int main() {
   try {

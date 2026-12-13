@@ -58,9 +58,9 @@ EULER_GAMMA = 0.5772156649015329
 ANN = 252
 
 
-# --------------------------------------------------------------------------
-# 1. Synthetic worlds with known ground truth
-# --------------------------------------------------------------------------
+
+
+
 def _ar1(rng: np.random.Generator, shape: tuple[int, ...], phi: float) -> np.ndarray:
     """Unit-variance AR(1) along axis 0."""
     noise = rng.standard_normal(shape) * math.sqrt(1.0 - phi * phi)
@@ -102,9 +102,9 @@ def simulate_world(
     return pd.DataFrame(ret, index=index, columns=[f"A{i:02d}" for i in range(n)])
 
 
-# --------------------------------------------------------------------------
-# 2. Strategy library (all causal, all gross-exposure-1)
-# --------------------------------------------------------------------------
+
+
+
 def _gross_one(w: pd.DataFrame) -> pd.DataFrame:
     w = w.replace([np.inf, -np.inf], np.nan)
     gross = w.abs().sum(axis=1).replace(0.0, np.nan)
@@ -175,9 +175,9 @@ def default_trials() -> dict[str, Strategy]:
     return trials
 
 
-# --------------------------------------------------------------------------
-# 3. Backtest and causality proof
-# --------------------------------------------------------------------------
+
+
+
 def backtest(rets: pd.DataFrame, weights: pd.DataFrame, cost_bps: float = 5.0) -> pd.Series:
     """Net daily strategy returns. Weights are applied with a one-bar lag."""
     w = weights.reindex_like(rets).fillna(0.0).shift(1).fillna(0.0)
@@ -200,9 +200,9 @@ def check_causal(strategy: Strategy, rets: pd.DataFrame, cuts: tuple[int, ...] |
     return True
 
 
-# --------------------------------------------------------------------------
-# 4. Statistics: Sharpe, PSR/DSR, CSCV-PBO, Reality Check, SPA
-# --------------------------------------------------------------------------
+
+
+
 def sharpe(r: np.ndarray | pd.Series, ann: int = ANN) -> float:
     x = np.asarray(r, dtype=float)
     sd = x.std(ddof=1)
@@ -334,9 +334,9 @@ def holm_adjust(p_values: list[float]) -> list[float]:
     return adj
 
 
-# --------------------------------------------------------------------------
-# 5. The research gate
-# --------------------------------------------------------------------------
+
+
+
 @dataclass(frozen=True)
 class GateConfig:
     cost_bps: float = 5.0
@@ -421,9 +421,9 @@ def trial_warmup(trials: dict[str, Strategy]) -> int:
     return longest + 1
 
 
-# --------------------------------------------------------------------------
-# 6. ML: numpy-only models, purged walk-forward, label-shuffle null
-# --------------------------------------------------------------------------
+
+
+
 def _sigmoid(z: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-np.clip(z, -35.0, 35.0)))
 
@@ -591,9 +591,9 @@ def shuffle_null(rets: pd.DataFrame, kind: str, runs: int, cost_bps: float, seed
     return np.asarray(out)
 
 
-# --------------------------------------------------------------------------
-# 7. Calibration: how often does the gate accept, per world type?
-# --------------------------------------------------------------------------
+
+
+
 def calibrate(
     kind: str, strengths: list[float], worlds: int, days: int, assets: int, cfg: GateConfig
 ) -> pd.DataFrame:
@@ -622,9 +622,9 @@ def calibrate(
     return pd.DataFrame(rows)
 
 
-# --------------------------------------------------------------------------
-# 8. Self-test
-# --------------------------------------------------------------------------
+
+
+
 def selftest() -> int:
     ok = True
 
@@ -641,7 +641,7 @@ def selftest() -> int:
     else:
         check("all library strategies are causal", True)
 
-    def leaky(r: pd.DataFrame) -> pd.DataFrame:  # uses tomorrow's return
+    def leaky(r: pd.DataFrame) -> pd.DataFrame:
         return _gross_one(np.sign(r.shift(-1)))
 
     check("causality check catches look-ahead", not check_causal(leaky, rets))
@@ -670,9 +670,9 @@ def selftest() -> int:
     return 0 if ok else 1
 
 
-# --------------------------------------------------------------------------
-# 9. CLI
-# --------------------------------------------------------------------------
+
+
+
 def _fmt(res: GateResult) -> str:
     m = res.metrics
     lines = [

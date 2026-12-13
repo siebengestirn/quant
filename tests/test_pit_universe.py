@@ -294,8 +294,8 @@ def test_conflicting_statuses_fail_closed() -> None:
     result = _universe({CID_A: conflicting}, {CID_A: CID_A})
     assert result.ineligible[0].reasons == (pit.CONFLICTING_STATUS,)
 
-    # A distinct event with a future effective date is a new event, not a
-    # revision of the governing one, so it cannot stale an earlier date.
+
+
     future_event = (
         _event(event_id="SYNTHETIC-OLD", revision=1),
         _event(
@@ -986,8 +986,8 @@ def test_revision_and_new_future_event_have_distinct_contracts() -> None:
         )
         assert combined.ineligible == baseline.ineligible
         assert pit.STALE_STATUS_REVISION not in combined.eligible[0].reasons
-        # Both extra records are visible but not yet effective: the decision
-        # is unchanged while the visible-history and artifact digests differ.
+
+
         assert combined.universe_digest != baseline.universe_digest
         assert combined.decision_digest != baseline.decision_digest
         assert combined.artifact_digest != baseline.artifact_digest

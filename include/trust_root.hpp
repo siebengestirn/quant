@@ -13,8 +13,6 @@ struct TrustedSnapshot {
   std::map<std::string, TrustedArtifactKey> keys;
 };
 
-// Structural and digest validation only. Production trust-root authentication,
-// distribution and key custody are separate, explicitly open requirements.
 TrustedSnapshot ReadTrustedSnapshot(const quant::Json& document,
                                     std::optional<uint64_t> previous_epoch);
 
@@ -29,6 +27,6 @@ ArtifactVerificationContext TrustVerificationContext(
     const std::string& expected_payload_sha256 = "",
     const std::set<std::string>& consumed_nonces = {});
 
-}  // namespace nirnay
+}
 
-#endif  // NIRNAY_TRUST_ROOT_HPP_
+#endif

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+
 """Fail-closed cadence validation for registered experiment bars.
 
 The immutable record declares dataset origin, bar specification, calendar

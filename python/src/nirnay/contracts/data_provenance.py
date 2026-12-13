@@ -78,8 +78,8 @@ MANDATORY_PROVENANCE_FIELDS: tuple[str, ...] = (
 
 _SHA_FIELDS = frozenset({"raw_sha256", "decoded_sha256"})
 
-# Lower rank means weaker evidence. An unknown label ranks with the weakest
-# classes so that an unrecognized declaration can never imply a real source.
+
+
 CLASSIFICATION_RANK: dict[str, int] = {
     DataClassification.SYNTHETIC_TEST_FIXTURE.value: 0,
     DataClassification.SIMULATED_MARKET_DATA.value: 0,

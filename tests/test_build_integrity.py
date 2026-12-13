@@ -129,7 +129,7 @@ def test_python_module_graph_is_acyclic() -> None:
     for path in package_root.rglob("*.py"):
         source = _module_name(path, package_root)
         for imported in _nirnay_imports(path):
-            # Resolve to the longest known module prefix.
+
             parts = imported.split(".")
             for end in range(len(parts), 0, -1):
                 candidate = ".".join(parts[:end])

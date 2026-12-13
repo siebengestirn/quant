@@ -38,9 +38,6 @@ bool CheckedAddNonNegative(int64_t left, int64_t right, int64_t* out) {
   return true;
 }
 
-// Validates the side-independent representation and optionally reports the
-// reserve kind encoded by the original fields. The caller remains responsible
-// for binding that kind to an external order identity.
 bool ValidateShape(const Reservation& reservation,
                    Side* reserve_side,
                    std::string* error) {
@@ -97,7 +94,7 @@ bool ValidateShape(const Reservation& reservation,
   return true;
 }
 
-}  // namespace
+}
 
 bool InitialReservation(Side side,
                         int64_t order_quantity,
@@ -188,8 +185,6 @@ bool ApplyFill(const Reservation& reservation,
                   "previously filled quantity must be in [0, order quantity)");
   }
 
-  // Building the canonical entry validates every fill field and gives the
-  // exact, overflow-checked quantity*price gross used by the cash reserve.
   accounting::AccountingEntry entry;
   if (!accounting::BuildAccountingEntry(fill, &entry, error)) {
     return false;
@@ -266,5 +261,5 @@ bool ReleaseReservation(const Reservation& reservation,
   return Accept(error);
 }
 
-}  // namespace financial_lifecycle
-}  // namespace nirnay
+}
+}

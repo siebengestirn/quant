@@ -170,8 +170,8 @@ def json_digest(domain: bytes, value: dict, *, nul: bool = True) -> str:
 
 
 def route_permission_digest(artifact: dict) -> str:
-    # V1 compatibility: the historical C++ prefix is a C string and therefore
-    # contains no trailing NUL. Preserve the persisted digest contract exactly.
+
+
     return json_digest(b"NIRNAY-ROUTE-PERMISSION-V1", artifact["payload"], nul=False)
 
 

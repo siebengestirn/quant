@@ -177,7 +177,7 @@ def test_strict_json_duplicate_keys_fail_closed(tmp_path: Path) -> None:
         headers = {}
         content = b'{"status":"success","status":"success","data":{}}'
     q, fake = _client(tmp_path, [])
-    fake.responses.append(RawResponse())  # type: ignore[arg-type]
+    fake.responses.append(RawResponse())
     with pytest.raises(module.QualificationError, match="strict JSON"):
         q.market_status("NSE")
 

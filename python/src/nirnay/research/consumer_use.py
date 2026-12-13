@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+
 """Versioned consumer-use profiles and permission evaluation.
 
 This module implements the proposed NDC v2 consumer model: a job declares a
@@ -53,15 +53,15 @@ RECIPIENT_CLASS = "internal"
 PIT_BASIS = "knowledge_time"
 CONTRACT_VERSION = 2
 
-# Names from the authoritative consumer enumeration; the values are reused,
-# not renamed or extended by this model.
+
+
 READ_RELEASE = "read_release"
 STORE_RESEARCH_COPY = "store_permitted_research_copy"
 REPLAY = "replay"
 INTERNAL_ANALYTICS = "internal_analytics"
 RETAIN_DERIVED_DATA = "retain_permitted_derived_data"
-# Creation is a distinct requested action. It is not a value of
-# CONSUMER_OPERATIONS and is never inferred from a retention grant.
+
+
 CREATE_DERIVED = "create_derived"
 INTRADAY_CAPABILITY = "intraday_capability"
 
@@ -684,11 +684,11 @@ def evaluate_consumer_use(
     return _legacy_preflight_decision(request, True, None, "")
 
 
-# --- W2.1 C1-C3 declaration-level consumer admission preflight ---------------
-# The layer below is additive. It keeps the earlier declaration model intact
-# and adds a fail-closed preflight that binds six independent time axes, exact
-# (action, object) pair coverage and four separate capability facts. It never
-# produces an admission receipt and never claims a verified NDC release.
+
+
+
+
+
 
 PREFLIGHT_DECISION_KIND = "PREFLIGHT_DECISION"
 TIME_AXIS_NAMES: tuple[str, ...] = (
@@ -736,8 +736,8 @@ class PreflightRejectionCode(StrEnum):
     RELEASE_CAPABILITY = "REJECT_RELEASE_CAPABILITY"
     VERIFIED_CAPABILITY = "REJECT_VERIFIED_CAPABILITY"
     CAPABILITY_ASSERTION = "REJECT_CAPABILITY_ASSERTION"
-    # C4-C6 declaration-level refusals. Each names one distinct failure mode;
-    # none claims a cryptographic or byte-level verification ran.
+
+
     CONTRACT_VERSION = "REJECT_CONTRACT_VERSION"
     INVALID_SIGNATURE = "REJECT_INVALID_SIGNATURE"
     DIGEST_MISMATCH = "REJECT_DIGEST_MISMATCH"
@@ -748,13 +748,13 @@ class PreflightRejectionCode(StrEnum):
     WEAKER_PURGE = "REJECT_WEAKER_PURGE"
 
 
-# The legacy evaluator now shares this single typed vocabulary. The former
-# name stays as an alias so callers keep one code type for every refusal.
+
+
 RejectionCode = PreflightRejectionCode
 
 
-# Fixed precedence for simultaneous dimension failures. It does not depend on
-# grant iteration order and defines no "most specific wins" rule.
+
+
 PREFLIGHT_FAILURE_ORDER: tuple[PreflightRejectionCode, ...] = (
     PreflightRejectionCode.RIGHTS_EVIDENCE,
     PreflightRejectionCode.OBJECT_IDENTITY,
@@ -846,8 +846,8 @@ class PreflightGrant:
     effective_from_ns: int | None
     effective_until_ns: int | None
     evidence_reference: str
-    # Kept distinct from operational validity. A written agreement may carry
-    # post-expiry terms; those terms never extend or revive the grant.
+
+
     post_expiry_conditions: tuple[str, ...] = ()
 
 

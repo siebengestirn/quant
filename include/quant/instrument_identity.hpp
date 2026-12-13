@@ -105,6 +105,6 @@ Json::Object RegistryRevisionJson(const RegistryRevision& revision,
                                   bool include_revision_digest = true);
 Json::Object ResolutionProofJson(const ResolutionProof& proof);
 
-}  // namespace quant
+}
 
-#endif  // NIRNAY_QUANT_INSTRUMENT_IDENTITY_HPP_
+#endif

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+
 """Abstract scalar tests for C1-C3 consumer admission conformance.
 
 All values are integers, names and digests. No market observation, fixture,
@@ -620,7 +620,7 @@ def test_time_axis_names_and_rejection_codes_are_stable() -> None:
     assert "REJECT_AMBIGUOUS_GRANTS" in values
 
 
-# --- C4-C6 typed retention, per-dimension coverage and distinct refusals ----
+
 
 
 @pytest.mark.parametrize(
@@ -710,4 +710,4 @@ def test_preflight_decision_cannot_be_used_as_a_release_admission(tmp_path: Path
             tmp_path / "registry.sqlite3",
             dataset_dir=tmp_path / "release",
             admission=decision,
-        )  # type: ignore[arg-type]
+        )

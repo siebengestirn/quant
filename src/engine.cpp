@@ -43,10 +43,6 @@ std::string StripComment(const std::string& line) {
   return pos == std::string::npos ? line : line.substr(0, pos);
 }
 
-// Production market data must name a concrete data provider. Synthetic
-// fixtures and unattributed observations fail closed here. Provider
-// attribution is not provenance verification; each provider feed still needs
-// its provenance checked by the ingestion and qualification gates.
 const char* InadmissibleProviderReason(Provider source) {
   switch (source) {
     case Provider::kFyers:
@@ -61,7 +57,7 @@ const char* InadmissibleProviderReason(Provider source) {
   return "market data source is not an allowed provider";
 }
 
-}  // namespace
+}
 
 bool IsolatedTestAdmissibleQuote(const Quote& source) {
   if (source.quality != "SELFTEST")
@@ -94,7 +90,7 @@ bool EntitlementRefWellFormed(std::string_view ref) {
   return true;
 }
 
-}  // namespace
+}
 
 bool ValidateCaptureProvenance(const std::string& capture_sha256,
                                const std::string& entitlement_ref,
@@ -139,8 +135,7 @@ bool SourceAdmissible(const Quote& source,
       *reason = text;
     return false;
   };
-  // An accepted provider enum is metadata, not proof of provenance. Trusted
-  // ingestion must bind observations to immutable raw payload evidence.
+
   if (source.source == Provider::kSynthetic) {
     if (!isolated_test_admission)
       return fail(
@@ -154,11 +149,7 @@ bool SourceAdmissible(const Quote& source,
                  InadmissibleProviderReason(source.source)) {
     return fail(provider_reason);
   }
-  // R9-017: a provider label is not provenance. Production observations
-  // must bind the exact raw payload bytes (capture digest), the entitlement
-  // under which they were captured, and the wall-clock capture time.
-  // Partial provenance is invalid; only the narrow isolated-synthetic
-  // fixture path above is exempt from requiring it.
+
   {
     const bool isolated_fixture =
         source.source == Provider::kSynthetic && isolated_test_admission;
@@ -288,8 +279,6 @@ bool ParseFloating(const std::string& text, double* out) {
   return true;
 }
 
-// Canonical decimal integer grammar: no sign, no leading zeros, no padding.
-// This keeps one unique representation for every count in canonical CSV.
 bool IsCanonicalUnsignedInteger(std::string_view text) {
   if (text.empty())
     return false;
@@ -382,10 +371,6 @@ double Mean(const std::vector<double>& values) {
          static_cast<double>(values.size());
 }
 
-// Canonical volatility convention for QUANT: population standard deviation
-// (divide by n). q's dev/mdev and Python's statistics.pstdev use the same
-// denominator. Sharpe/Sortino use this same convention so there is exactly
-// one definition of dispersion in the platform.
 double StdDev(const std::vector<double>& values) {
   if (values.empty())
     return 0.0;
@@ -402,7 +387,7 @@ double Clamp(double value, double low, double high) {
   return std::max(low, std::min(high, value));
 }
 
-}  // namespace
+}
 
 std::string ChecksumHex(std::string_view text) {
   std::ostringstream oss;
@@ -410,9 +395,6 @@ std::string ChecksumHex(std::string_view text) {
   return oss.str();
 }
 
-// ---------------------------------------------------------------------------
-// Money.
-// ---------------------------------------------------------------------------
 bool Money::TryFromRupees(double rupees, Money* out) {
   if (out == nullptr || !std::isfinite(rupees))
     return false;
@@ -469,11 +451,8 @@ bool PositivePaise(Money value, int64_t* out) {
   return true;
 }
 
-}  // namespace
+}
 
-// ---------------------------------------------------------------------------
-// Configuration.
-// ---------------------------------------------------------------------------
 std::string_view ModeName(Mode mode) {
   switch (mode) {
     case Mode::kDisabled:
@@ -665,8 +644,7 @@ std::vector<std::string> ValidateConfig(const Config& config) {
     errors.push_back(
         "history, display cap and shortlist sizes must be positive");
   }
-  // UNIVERSE_LIMIT is a display cap; SHORTLIST_SIZE constrains strategy output
-  // independently and no longer depends on the display cap.
+
   if (!std::isfinite(config.max_spread_bps) || config.max_spread_bps < 0.0) {
     errors.push_back("MAX_SPREAD_BPS must be finite and non-negative");
   }
@@ -751,11 +729,6 @@ std::vector<std::string> ValidateConfig(const Config& config) {
   return errors;
 }
 
-// ---------------------------------------------------------------------------
-// Transaction costs: Zerodha equity schedule, version 2026-11-25-v1.
-// VERIFIED against https://zerodha.com/charges/ on 2026-11-25.
-// ESTIMATED where the schedule varies by account/segment (DP, stamp cap).
-// ---------------------------------------------------------------------------
 const char* CalculationStatusName(CalculationStatus status) {
   switch (status) {
     case CalculationStatus::kCalculated:
@@ -774,9 +747,6 @@ const char* CalculationStatusName(CalculationStatus status) {
 
 namespace {
 
-// Exact integer-rational scaling of an integer paise amount. All statutory
-// rates are expressed as rational numbers; no binary floating point is used
-// in their calculation.
 bool ScalePaise(int64_t base_paise,
                 int64_t numerator,
                 int64_t denominator,
@@ -794,10 +764,6 @@ bool ScalePaise(int64_t base_paise,
   return true;
 }
 
-// Zerodha rounds STT to the nearest rupee with 50 paise rounding up.
-// Delivery STT is 0.1% (1/1000 of rupees); intraday sell STT is 0.025%
-// (1/4000 of rupees). With turnover in paise the divisors become 100000 and
-// 400000 respectively, so the whole calculation is exact integer arithmetic.
 bool RoundedSttPaise(int64_t turnover_paise, int64_t divisor, int64_t* out) {
   int64_t rupees = 0;
   if (!ScalePaise(turnover_paise, 1, divisor, &rupees, true))
@@ -805,7 +771,7 @@ bool RoundedSttPaise(int64_t turnover_paise, int64_t divisor, int64_t* out) {
   return money_detail::CheckedMultiply(rupees, 100, out);
 }
 
-}  // namespace
+}
 
 CostBreakdown EstimateCosts(Money turnover,
                             bool delivery,
@@ -836,7 +802,6 @@ CostBreakdown EstimateCosts(Money turnover,
     return result;
   }
   if (value == 0) {
-    // A zero-turnover estimate is a legitimate no-trade result.
     result.status = CalculationStatus::kCalculated;
     return result;
   }
@@ -905,7 +870,7 @@ CostBreakdown EstimateCosts(Money turnover,
   }
 
   if (charge_dp && delivery && !is_buy)
-    result.dp = Money::FromRupees(15.34);  // ESTIMATED: per scrip, per day.
+    result.dp = Money::FromRupees(15.34);
   else
     result.dp = Money::FromPaise(0);
 
@@ -938,8 +903,6 @@ CostBreakdown CostAggregator::Estimate(Money turnover,
                                        double slippage_bps,
                                        const std::string& symbol,
                                        const std::string& session) {
-  // Estimation is pure. DP entitlement is recognised only by
-  // RecognizeExecution when a committed execution is recognized.
   (void)symbol;
   (void)session;
   return EstimateCosts(turnover, delivery, is_buy, slippage_bps, false);
@@ -1006,9 +969,6 @@ std::string FormatCosts(const CostBreakdown& costs) {
   return oss.str();
 }
 
-// ---------------------------------------------------------------------------
-// KDB-X checkpoint contract.
-// ---------------------------------------------------------------------------
 std::string KdbxCheckpointCanonical(const KdbxCheckpoint& checkpoint) {
   std::ostringstream oss;
   oss << checkpoint.version << '|' << checkpoint.journal_watermark << '|'
@@ -1168,9 +1128,6 @@ bool KdbxRecoveryPlan(const KdbxCheckpoint& checkpoint,
   return true;
 }
 
-// ---------------------------------------------------------------------------
-// Instrument reference model. Permanent identity is distinct from ticker.
-// ---------------------------------------------------------------------------
 bool ValidateReferenceInstrument(const ReferenceInstrument& instrument,
                                  std::string* error) {
   auto reject = [error](const char* message) {
@@ -1216,10 +1173,6 @@ bool VenueConformanceSupported(const std::string& venue,
          calendar_id == "NSE-CALENDAR-v1";
 }
 
-// ---------------------------------------------------------------------------
-// Asset and compliance contracts. These describe capability boundaries; they
-// do not authorise any live route.
-// ---------------------------------------------------------------------------
 bool ValidateInstrumentSpec(const InstrumentSpec& spec, std::string* error) {
   auto reject = [error](const char* message) {
     if (error)
@@ -1340,9 +1293,6 @@ InstrumentClass MigrateLegacyInstrumentClass(InstrumentClass instrument_class) {
 
 FieldDisposition ApplicableFieldDisposition(InstrumentClass instrument_class,
                                             std::string_view field) {
-  // Mirrors python taxonomy.applicable_fields for aligned classes. Every
-  // other input fails closed to UNKNOWN: no disposition is inferred from a
-  // legacy coarse class.
   if (!IsTaxonomyAlignedInstrumentClass(instrument_class) ||
       instrument_class == InstrumentClass::kOtherApproved)
     return FieldDisposition::kUnknown;
@@ -1380,11 +1330,8 @@ bool LiveRouteAuthorized(const ComplianceGateState& gate, std::string* error) {
           "risk and sandbox approval with a recorded reference";
     return false;
   }
-  return false;  // Live execution is unconditionally disabled in this build.
+  return false;
 }
-
-// ---------------------------------------------------------------------------
-// Canonical market-data pipeline.
 
 namespace {
 
@@ -1410,7 +1357,6 @@ bool ValidExchangeDate(std::string_view text) {
   return day <= limit;
 }
 
-// 0 < L <= min(O, C) and max(O, C) <= H, volume finite and non-negative.
 bool ValidCanonicalBar(const Candle& candle, const std::string& symbol) {
   if (symbol.empty() || !ValidExchangeDate(candle.date))
     return false;
@@ -1426,13 +1372,12 @@ bool ValidCanonicalBar(const Candle& candle, const std::string& symbol) {
          std::max(open, close) <= high && close > 0.0 && volume >= 0.0;
 }
 
-}  // namespace
+}
 
 bool IsCanonicalExchangeDate(std::string_view text) {
   return ValidExchangeDate(text);
 }
 
-// ---------------------------------------------------------------------------
 const char* PipelineStatusName(PipelineStatus status) {
   switch (status) {
     case PipelineStatus::kComplete:
@@ -1619,8 +1564,7 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
       const int64_t unknown_ordinal = static_cast<int64_t>(Provider::kUnknown);
       const int64_t source_ordinal =
           source == nullptr ? unknown_ordinal : source->as_int(unknown_ordinal);
-      // Preserve an out-of-range ordinal as an out-of-range enum so the
-      // authoritative gate reports it explicitly instead of relabelling it.
+
       const int bounded_source =
           source_ordinal <
                       static_cast<int64_t>(std::numeric_limits<int>::min()) ||
@@ -1638,9 +1582,7 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
       quote.ask = number("ask");
       quote.volume = number("volume");
       const Json* volume_validity = payload.Find("volume_validity");
-      // A legacy quote payload has no validity field. The old provider path
-      // could substitute zero for a missing count, so zero is not proof of a
-      // genuine observation. Fail closed as UNKNOWN.
+
       quote.volume_validity =
           volume_validity == nullptr
               ? VolumeValidity::kUnknown
@@ -1657,8 +1599,7 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
           static_cast<int64_t>(number("receive_wall_clock_ms"));
       const Json* quality = payload.Find("quality");
       quote.quality = quality == nullptr ? "" : quality->as_string();
-      // Legacy payloads without provenance restore as UNBOUND and fail the
-      // admissibility gate below; provenance is never invented on replay.
+
       const Json* capture = payload.Find("provenance_capture_sha256");
       quote.provenance_capture_sha256 =
           capture == nullptr ? "" : capture->as_string();
@@ -1694,8 +1635,7 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
       candle.volume = number("volume");
       const Json* symbol = payload.Find("symbol");
       const Json* source = payload.Find("source");
-      // A candle without source attribution is inadmissible. A hand-appended
-      // event must not become publishable when this field is omitted.
+
       if (source == nullptr || source->is_null()) {
         result.status = PipelineStatus::kFailed;
         result.detail = "replayed candle has no source attribution";
@@ -1703,7 +1643,7 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
           *error = result.detail;
         return result;
       }
-      // Source metadata is gated by the same authoritative rule as quotes.
+
       {
         Quote observed;
         observed.canonical_instrument_id = canonical_id;
@@ -1774,9 +1714,6 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
   return result;
 }
 
-// ---------------------------------------------------------------------------
-// External execution evidence is validated before any ledger posting.
-// ---------------------------------------------------------------------------
 bool ParseFillRecord(const Json& payload, FillRecord* out, std::string* error) {
   auto fail = [error](const char* reason) {
     if (error)
@@ -1854,14 +1791,11 @@ bool ValidateFillRecord(const FillRecord& record,
         existing.price_paise != record.price_paise ||
         existing.notional_paise != record.notional_paise)
       return fail("conflicting duplicate fill identity");
-    return true;  // Identical retry: idempotent no-op.
+    return true;
   }
   return true;
 }
 
-// ---------------------------------------------------------------------------
-// Canonical accounting postings.
-// ---------------------------------------------------------------------------
 namespace {
 Json::Object CostObject(const CostBreakdown& costs) {
   auto integer = [](int64_t value) { return Json::Integer(value); };
@@ -1899,7 +1833,7 @@ bool ReadCostObject(const Json& object, CostBreakdown* costs) {
   costs->status = CalculationStatus::kCalculated;
   return costs->usable();
 }
-}  // namespace
+}
 
 std::string AccountingPayloadDigest(const AccountingPosting& posting) {
   std::ostringstream canonical;
@@ -1991,7 +1925,7 @@ bool RebuildPortfolioFromJournal(Journal* journal,
                    std::to_string(event.sequence);
         return false;
       }
-      continue;  // Exact duplicate is an idempotent retry.
+      continue;
     }
     seen[posting.posting_id] = digest;
     if (!ApplyAccountingPosting(posting, &portfolio, error)) {
@@ -2120,10 +2054,6 @@ bool ApplyAccountingPosting(const AccountingPosting& posting,
       Money::FromPaise(posting.amount_paise), posting.posting_id, error);
 }
 
-// ---------------------------------------------------------------------------
-// Durable daily risk state. The journal is authoritative; snapshots are
-// checksummed recovery accelerators carrying a journal watermark.
-// ---------------------------------------------------------------------------
 std::string RiskSnapshotCanonical(const RiskSnapshot& snapshot) {
   std::ostringstream oss;
   oss << snapshot.version << '|' << snapshot.account_id << '|'
@@ -2438,7 +2368,6 @@ bool RecoverRiskStateFromJournal(const std::string& snapshot_path,
   RiskSnapshot snapshot;
   bool have_snapshot = LoadRiskSnapshot(snapshot_path, &snapshot, error);
   if (!have_snapshot) {
-    // A missing or corrupt snapshot is rebuilt from the authoritative journal.
     if (error)
       error->clear();
     snapshot = RiskSnapshot();
@@ -2570,9 +2499,6 @@ bool RecoverRiskStateFromJournal(const std::string& snapshot_path,
   return true;
 }
 
-// ---------------------------------------------------------------------------
-// Portfolio accounting.
-// ---------------------------------------------------------------------------
 Portfolio::Transaction::Transaction(Portfolio* owner)
     : owner_(owner),
       prior_ledger_(owner->ledger_),
@@ -2988,9 +2914,6 @@ double Portfolio::drawdown_fraction() const {
   return static_cast<double>(loss) / static_cast<double>(peak);
 }
 
-// ---------------------------------------------------------------------------
-// Shared position sizing for the single C++ risk and order authority.
-// ---------------------------------------------------------------------------
 SizingResult SizePosition(const Config& config,
                           const Portfolio& portfolio,
                           const SizingInput& input) {
@@ -3131,9 +3054,6 @@ SizingResult SizePosition(const Config& config,
   return result;
 }
 
-// ---------------------------------------------------------------------------
-// Deterministic event runtime.
-// ---------------------------------------------------------------------------
 namespace {
 
 std::string EnvelopeDigest(const EventEnvelope& event) {
@@ -3152,7 +3072,7 @@ std::string EnvelopeDigest(const EventEnvelope& event) {
   return ChecksumHex(canonical.str());
 }
 
-}  // namespace
+}
 
 EventRuntime::EventRuntime(size_t capacity, QueuePolicy policy)
     : capacity_(capacity), policy_(policy) {
@@ -3184,7 +3104,7 @@ bool EventRuntime::Submit(const EventEnvelope& event, std::string* error) {
   if (prior != digests_.end()) {
     if (prior->second == digest) {
       result_.duplicates += 1;
-      return true;  // Committed idempotent retry: no second transition.
+      return true;
     }
     result_.conflicts += 1;
     result_.quarantined = true;
@@ -3246,7 +3166,7 @@ bool EventRuntime::ProcessOne(std::string* error) {
       *error = "event queue empty";
     return false;
   }
-  // Peek: an event is not dequeued until its commit succeeds.
+
   const EventEnvelope event = queue_.front();
   const auto offset = offsets_.find(event.partition_key);
   const uint64_t committed_offset =
@@ -3265,7 +3185,7 @@ bool EventRuntime::ProcessOne(std::string* error) {
       *error = "committed sequence watermark would regress";
     return false;
   }
-  ++applied_;  // Reducer step succeeded for this deterministic prototype.
+  ++applied_;
   const std::string digest = EnvelopeDigest(event);
   digests_[event.event_id] = digest;
   sequences_[event.partition_key] = event.source_sequence;
@@ -3284,9 +3204,6 @@ RuntimeResult EventRuntime::Drain(std::string* error) {
   return result_;
 }
 
-// ---------------------------------------------------------------------------
-// Central risk engine.
-// ---------------------------------------------------------------------------
 std::shared_ptr<const ExchangeCalendar> ExchangeCalendar::Load(
     const std::string& path,
     const std::string& expected_sha256,
@@ -3426,8 +3343,7 @@ bool ExchangeCalendar::SessionAt(int64_t now_ms,
       *error = "invalid session timestamp or output";
     return false;
   }
-  // NSE has a fixed +05:30 offset and no daylight-saving transition. The
-  // session record itself still comes exclusively from the verified artifact.
+
   const time_t shifted = static_cast<time_t>((now_ms + 19800000) / 1000);
   std::tm local{};
   gmtime_r(&shifted, &local);
@@ -3562,9 +3478,7 @@ RiskDecision RiskEngine::Evaluate(const Signal& signal,
       signal.listing_id.empty() || quote.listing_id.empty() ||
       signal.listing_id != quote.listing_id)
     return reject("signal and quote identity do not match");
-  // Primary identity: provider symbols, keys and permanent_id are only
-  // compatibility aliases. A decision cannot be made for an unknown or
-  // mismatched W1 canonical instrument ID.
+
   if (signal.canonical_instrument_id.empty() ||
       quote.canonical_instrument_id.empty() ||
       signal.canonical_instrument_id != quote.canonical_instrument_id)
@@ -3583,9 +3497,7 @@ RiskDecision RiskEngine::Evaluate(const Signal& signal,
     state_->halt_reason = "invalid portfolio equity";
     return reject(state_->halt_reason);
   }
-  // Persist an exact candidate before publishing it through the shared state.
-  // A failure leaves the last durable values untouched and latches a local
-  // recovery-required poison that normal session rollover cannot clear.
+
   DailyRiskState candidate = *state_;
   auto persist = [&](const char* action) {
     if (journal_ != nullptr) {
@@ -3690,7 +3602,7 @@ RiskDecision RiskEngine::Evaluate(const Signal& signal,
 
   SizingInput sizing;
   sizing.side = side;
-  sizing.price = Money::FromRupees(quote.ask);  // Executable ask for a buy.
+  sizing.price = Money::FromRupees(quote.ask);
   sizing.volatility = signal.features.vol20;
   sizing.stop_distance = config_.stop_loss_fraction;
   sizing.delivery = config_.execution_delivery;
@@ -3710,13 +3622,11 @@ RiskDecision RiskEngine::Evaluate(const Signal& signal,
   return decision;
 }
 
-// Secret salt for authorization binding. Kept in the implementation unit so
-// a caller cannot construct a matching signature from public headers.
 namespace {
 constexpr const char* kAuthorizationSalt =
     "QUANT-RISK-AUTH-V2-2026-11-26-CAPABILITY-9f2c71ad";
 
-}  // namespace
+}
 
 std::string RiskAuthorization::ComputeSignature() const {
   std::string canonical;
@@ -3853,7 +3763,7 @@ RiskAuthorization RiskEngine::Authorize(const Signal& signal,
       Evaluate(signal, quote, portfolio, now_ms, order.side);
   if (!decision.approved || decision.quantity < order.quantity ||
       !decision.notional.valid())
-    return auth;  // Invalid capability: no authority granted.
+    return auth;
   auth.order_id_ = order.id;
   auth.account_id_ = config_.account_id;
   auth.instrument_id_ = order.instrument_key;
@@ -3883,9 +3793,6 @@ RiskAuthorization RiskEngine::Authorize(const Signal& signal,
   return auth;
 }
 
-// ---------------------------------------------------------------------------
-// Features and strategies.
-// ---------------------------------------------------------------------------
 FeatureSet ComputeFeatures(const std::vector<Candle>& candles) {
   FeatureSet features;
   if (candles.size() < 21)
@@ -4013,23 +3920,17 @@ double RegimeScore(const std::vector<Candle>& index_candles) {
 }
 
 double EnsembleScore(const FeatureSet& f, double regime) {
-  // A = w1*M + w2*B + w3*V + w4*R - w5*C + w6*Q, fixed research weights.
-  // ESTIMATED weights: not fitted. Validated weights require walk-forward data.
   const double momentum = CrossSectionalMomentumScore(f);
   const double breakout = TimeSeriesMomentumScore(f);
   const double volume = VolumeBreakoutScore(f);
-  const double residual =
-      momentum - 0.5 * regime;  // crude market-adjusted alpha.
+  const double residual = momentum - 0.5 * regime;
   const double quality = f.valid ? 1.0 : -1.0;
-  const double cost = 0.12;  // normalised cost penalty, see cost model.
+  const double cost = 0.12;
   const double score = 0.30 * momentum + 0.22 * breakout + 0.18 * volume +
                        0.12 * residual + 0.10 * quality - 0.08 * cost;
   return Clamp(score, -1.0, 1.0);
 }
 
-// ---------------------------------------------------------------------------
-// Deterministic event-driven backtester.
-// ---------------------------------------------------------------------------
 std::vector<double> BootstrapSharpeCI(const std::vector<double>& returns,
                                       uint64_t seed,
                                       size_t draws) {
@@ -4065,8 +3966,6 @@ std::vector<double> BootstrapSharpeCI(const std::vector<double>& returns,
 double ConservativeSharpeHaircut(double sharpe,
                                  size_t trials,
                                  size_t observations) {
-  // ESTIMATED: transparent conservative multiple-testing haircut, not the full
-  // Bailey-Lopez de Prado DSR (which needs the full trial return distribution).
   if (observations < 3)
     return 0.0;
   const double denominator = std::log(static_cast<double>(observations) + 1.0);
@@ -4077,12 +3976,7 @@ double ConservativeSharpeHaircut(double sharpe,
   return sharpe * factor;
 }
 
-// ---------------------------------------------------------------------------
-// Journal.
-// ---------------------------------------------------------------------------
 uint64_t Checksum(std::string_view text) {
-  // FNV-1a detects accidental journal corruption only. It is deliberately not
-  // represented as a cryptographic authenticity or tamper-resistance control.
   uint64_t hash = 0xcbf29ce484222325ULL;
   for (unsigned char c : text) {
     hash ^= c;
@@ -4096,8 +3990,6 @@ namespace {
 constexpr int32_t kSupportedSchemaVersion = 1;
 constexpr size_t kMaxEventPayloadBytes = 1u << 20;
 
-// The single authoritative event contract. Append and Replay both call this
-// validator, so no event can be acknowledged that the reader would reject.
 bool ValidateEventFields(const Event& event, std::string* error) {
   auto reject = [error](const char* message) {
     if (error)
@@ -4224,10 +4116,6 @@ bool AllHex(const std::string& value, bool lowercase_only = false) {
   });
 }
 
-// A missing newline alone is not permission to discard arbitrary bytes. The
-// tail must still be a strict byte prefix of a possible next canonical record.
-// If all checksum bytes are present, validate the complete record instead: a
-// checksum mismatch is corruption, never a recoverable crash tail.
 bool ProvablyIncompleteJournalTail(const std::string& tail,
                                    uint64_t expected_sequence,
                                    std::string* error) {
@@ -4383,7 +4271,7 @@ bool QuarantineJournalTail(int dir_fd,
   return true;
 }
 
-}  // namespace
+}
 
 std::string EventId(uint64_t sequence, std::string_view payload) {
   std::ostringstream oss;
@@ -4459,9 +4347,7 @@ bool Journal::Open(const std::string& path, std::string* error) {
       close(dir_fd_);
     dir_fd_ = -1;
   };
-  // Create the journal file explicitly. A file created later by Append would
-  // only be file-synced, leaving its directory entry undurable on first
-  // creation. Establish the entry before the journal is declared healthy.
+
   struct stat path_status{};
   const bool existed =
       fstatat(
@@ -4612,8 +4498,7 @@ bool Journal::Append(Event* event, std::string* error) {
       *error = "journal sequence exhausted";
     return false;
   }
-  // Build the complete candidate first, then validate it. The caller's event
-  // is only updated once every field is known to satisfy the reader contract.
+
   Event candidate = *event;
   candidate.sequence = next_sequence_;
   if (candidate.id.empty())
@@ -4631,7 +4516,6 @@ bool Journal::Append(Event* event, std::string* error) {
             << '|' << candidate.schema_version << '|' << candidate.payload;
   candidate.checksum = ChecksumHex(canonical.str());
 
-  // Durability boundary: the caller's Event is updated only after fsync.
   const std::string record =
       std::to_string(candidate.sequence) + '|' + candidate.id + '|' +
       std::to_string(static_cast<int>(candidate.type)) + '|' +
@@ -4721,9 +4605,6 @@ std::vector<Event> Journal::Replay(std::string* error) const {
   return events;
 }
 
-// ---------------------------------------------------------------------------
-// Minimal JSON parser.
-// ---------------------------------------------------------------------------
 class JsonParser {
  public:
   explicit JsonParser(std::string_view text) : text_(text) {
@@ -4960,7 +4841,7 @@ class JsonParser {
         return false;
       ++pos_;
       if (values.find(key) != values.end())
-        return false;  // Duplicate object keys are rejected by the contract.
+        return false;
       Json value;
       if (!Value(&value))
         return false;
@@ -5137,9 +5018,6 @@ std::string Json::Dump() const {
   return "";
 }
 
-// ---------------------------------------------------------------------------
-// Reports and file IO.
-// ---------------------------------------------------------------------------
 std::string WriteTextFile(const std::string& path, const std::string& content) {
   const size_t slash = path.find_last_of('/');
   if (slash != std::string::npos) {
@@ -5216,8 +5094,7 @@ bool ReadCsvText(const std::string& text,
       return false;
     }
     candle.volume = static_cast<double>(exact_volume);
-    // Volume is a non-negative integral count. Doubles above 2^53 cannot
-    // represent every integer, so larger counts are rejected, not rounded.
+
     if (!std::isfinite(candle.open) || !std::isfinite(candle.high) ||
         !std::isfinite(candle.low) || !std::isfinite(candle.close) ||
         !std::isfinite(candle.volume) || candle.low <= 0.0 ||
@@ -5315,4 +5192,4 @@ std::string RenderReport(const DailyReport& report) {
   return oss.str();
 }
 
-}  // namespace quant
+}

@@ -58,7 +58,7 @@ const Json::Object& Object(const Json::Object& object, const char* key) {
   return found->second.object();
 }
 
-}  // namespace
+}
 
 bool VerifySignedRiskAuthorization(const RiskAuthorization& authorization,
                                    const OrderProposal& proposal,
@@ -154,4 +154,4 @@ bool VerifySignedRiskAuthorization(const RiskAuthorization& authorization,
   }
 }
 
-}  // namespace nirnay
+}

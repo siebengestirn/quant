@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+
 """Explicit observation-coverage statuses for scheduled bars.
 
 A scheduled bar can be absent because an instrument did not trade, was not

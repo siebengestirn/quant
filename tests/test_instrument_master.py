@@ -527,7 +527,7 @@ def test_identity_collision_is_ambiguous_and_ineligible(upstox_data):
     assert report.status_counts[im.AMBIGUOUS] == 1
     instrument = report.instruments[0]
     assert instrument.crosswalk_status == im.AMBIGUOUS
-    # One provider cannot supply cross-provider conformance, even twice.
+
     assert instrument.conformance_status == im.INCOMPLETE
     assert instrument.provider_coverage == im.SINGLE_SOURCE
     assert not im.is_eligible(instrument)
@@ -1202,7 +1202,7 @@ def test_tampered_snapshot_fails_resolution_and_report(
         )
         == 1
     )
-    # A report forced over the known root must still expose the failure.
+
     monkeypatch.setattr(
         fetcher,
         "resolve_evidence",
@@ -1983,8 +1983,8 @@ def _provider_record(**changes):
 
 def test_taxonomy_validator_is_wired_into_production_admission():
     """R9-023: the taxonomy identity schema gates snapshot admission."""
-    # A whitespace-only series passes the historical presence check but is
-    # not a present taxonomy observation, so admission quarantines it.
+
+
     record = _provider_record(trading_series="   ")
     assert im._identity_reason(record) == im.TAXONOMY_IDENTITY_INVALID
     assert im.identity_components(record) is None

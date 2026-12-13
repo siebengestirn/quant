@@ -62,7 +62,7 @@ bool ValidIp(const std::string& value) {
          inet_pton(AF_INET6, value.c_str(), address) == 1;
 }
 
-}  // namespace
+}
 
 bool ParseUpstoxProfileReadOnly(const Json& data,
                                 UpstoxReadOnlySnapshot* snapshot) {
@@ -213,4 +213,4 @@ UpstoxReadOnlySnapshot UpstoxReadOnlyGateway::Check() const {
   return snapshot;
 }
 
-}  // namespace nirnay
+}

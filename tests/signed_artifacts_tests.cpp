@@ -120,7 +120,7 @@ std::string Hex(const std::string& bytes) {
   return out;
 }
 
-}  // namespace
+}
 
 int main() {
   try {

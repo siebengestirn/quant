@@ -1,11 +1,4 @@
-/ QUANT KDB-X schema and analytical layer.
-/ Single primary q source file. Schema version is explicit and auditable.
-/ This process is a data/analytics server only: it has no broker, risk or
-/ order-submission capability.
-/ IPC is bound by the launcher to loopback (see `quant db start`).
 
-/ Runtime identity handshake. An isolated test process receives a unique id on
-/ its command line; clients must verify this before issuing write operations.
 .quant.cliArg:{[name]
   hits:where .z.x ~\: name;
   if[0=count hits; :""];
@@ -20,34 +13,13 @@
   .j.j `instanceId`schemaVersion!(.quant.instanceId;.quant.schemaVersion)}
 
 .quant.version:1
-/ Schema v3 keeps canonicalInstrumentId as the primary identity and keys bars
-/ by (date,canonicalInstrumentId); symbol is an attribute column only, so a
-/ symbol rename cannot split the history of one canonical instrument.
-/ v2 generations MUST be re-pinned/migrated before they can be verified;
-/ recovery of old generations fails closed by design. Observed or unverified
-/ calendars cannot establish completeness: a missing bar or quote is never
-/ evidence that a session or instrument was complete.
 .quant.schemaVersion:3
 
-/ Provider labels emitted by src/kdbx.cpp ProviderName. Only these three are
-/ admitted in production. SYNTHETIC is admitted only after the explicit
-/ .quant.setTestMode[] switch; UNKNOWN and every other label stay rejected.
 .quant.allowedSources:`UPSTOX`FYERS`ZERODHA
 .quant.testMode:0b
 .quant.setTestMode:{[] .quant.testMode::1b}
-/ Isolated test processes may reset the one-way switch; production callers
-/ never receive this hook and cannot relax the production allow-list.
 .quant.clearTestMode:{[] .quant.testMode::0b}
 
-/ ---------------------------------------------------------------------------
-/ Canonical tables. Timestamps are q `timestamp` nanoseconds since 2000-01-01;
-/ C++ converts from Unix epoch milliseconds before publication. Prices and
-/ volumes are floats for analytical use; authoritative money remains fixed
-/ point integer paise in C++ and is never recomputed here.
-/ ---------------------------------------------------------------------------
-/ Provider symbols and keys are versioned aliases. canonicalInstrumentId is
-/ the primary identity on every table; an empty symbol means explicitly unknown
-/ and never falls back to an alias.
 quotes:([]seq:`long$();eventId:`symbol$();canonicalInstrumentId:`symbol$();
   symbol:`symbol$();source:`symbol$();exchangeNs:`long$();
   providerNs:`long$();lastTradeNs:`long$();recvNs:`long$();
@@ -62,9 +34,6 @@ depth:([]seq:`long$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   exchangeNs:`long$();bid:`float$();bidQty:`float$();ask:`float$();
   askQty:`float$())
 
-/ date retains the market_date (IST session date). The key is identity plus
-/ date; symbol is retained only as an attribute column so a rename updates a
-/ series instead of splitting it. One series is one canonical instrument.
 bars:([date:`date$();canonicalInstrumentId:`symbol$()]
   symbol:`symbol$();open:`float$();high:`float$();low:`float$();
   close:`float$();volume:`float$();dataVintage:`long$())
@@ -72,8 +41,6 @@ bars:([date:`date$();canonicalInstrumentId:`symbol$()]
 instruments:([]canonicalInstrumentId:`symbol$();symbol:`symbol$();
   isin:`symbol$();exchange:`symbol$();eligible:`boolean$();asOf:`date$())
 
-/ Exchange-level events keep their timestamp/exchange semantics; the canonical
-/ id is optional context and never becomes the sole key of an event table.
 marketStatus:([]ts:`timestamp$();canonicalInstrumentId:`symbol$();
   exchange:`symbol$();status:`symbol$())
 
@@ -84,11 +51,6 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   ret20:`float$();ret60:`float$();ret120:`float$();vol20:`float$();
   volSurprise:`float$();vwapDev:`float$())
 
-/ ---------------------------------------------------------------------------
-/ Ingestion state. `seen` enforces idempotency by event sequence; maxSeq
-/ allows out-of-order events to be retained and flagged rather than silently
-/ reordered.
-/ ---------------------------------------------------------------------------
 .quant.seen:([eventKey:`symbol$()] eventId:`symbol$();digest:())
 .quant.eventKey:{[src;seq] `$((string src),":",string seq)}
 .quant.maxSeq:0
@@ -104,8 +66,6 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
     :`invalid_journal_identity];
   .quant.journalIdentity::text;
   `ok}
-/ Rejection counters are auditable through .quant.state[] and survive reset
-/ only as far as the caller chooses: reset clears them with the tables.
 .quant.sourceRejections:0
 .quant.identityRejections:0
 .quant.valueRejections:0
@@ -123,13 +83,8 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   .quant.valueRejections:0; .quant.barRejections:0;
   `reset}
 
-/ Callers send q symbols (C++ ks(); Python pykx.SymbolAtom).
 .quant.asSymbol:{[v] v}
 
-/ ---------------------------------------------------------------------------
-/ Inbound validation (schema v3). Every check is pure and runs before any
-/ mutation, so a rejected event cannot touch quotes, bars or ingestion state.
-/ ---------------------------------------------------------------------------
 .quant.symbolText:{[v]
   t:type v;
   if[not t in (-11h;11h); :""];
@@ -254,10 +209,6 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   `ok}
 
 
-/ Versioned single-payload write interface used by the C++ client. JSON is
-/ parsed with q's .j.k; all canonical fields remain explicit and auditable.
-/ Null/missing JSON values become an empty symbol, never an alias fallback;
-/ the shared validators then reject them as explicit symbols.
 .quant.jsonSymbol:{[d;k]
   if[not k in key d; :`];
   v:d k; t:type v;
@@ -286,10 +237,6 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
     .quant.jsonSymbol[d;`symbol]; (d`open); (d`high); (d`low);
     (d`close); (d`volume))]}
 
-/ ---------------------------------------------------------------------------
-/ Auditable query surface. Only these functions are exposed over IPC; no
-/ arbitrary q source execution is permitted by the C++/Python clients.
-/ ---------------------------------------------------------------------------
 .quant.counts:{[]
   `quotes`trades`depth`bars`instruments`marketStatus`signals`features!
     (count quotes;count trades;count depth;count bars;count instruments;
@@ -310,15 +257,6 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 
 .quant.quoteRange:{[lo;hi] select from quotes where seq>=lo,seq<=hi}
 
-/ Point-in-time feature contract (version 2).
-/ Returns are P_t/P_(t-n)-1 using sessions available at the decision time.
-/ vol20 is a 20-observation rolling population deviation
-/ of daily simple returns.
-/ Both sides of the as-of join are sorted by symbol then feature timestamp.
-/ vwapDev is a daily OHLCV volume-weighted typical-price proxy,
-/ not intraday VWAP.
-/ A feature computed from session D is available only at the next exchange
-/ session boundary, taken from the next bar in the instrument's own series.
 .quant.safeRet:{[c;n;k]
   if[n<=k; :0f];
   base:c[(n-1)-k];
@@ -347,8 +285,6 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 .quant.barKeys:{[]
   :exec distinct canonicalInstrumentId from bars}
 
-/ One series is one canonical identity, never a symbol alone. Symbol is read
-/ from the series as an attribute so a rename cannot split its history.
 .quant.seriesFeatureHistory:{[cid]
   b:select from bars where canonicalInstrumentId=cid;
   n:count b;
@@ -399,22 +335,14 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   h:`canonicalInstrumentId`symbol`featureTs xasc h;
   :aj[`canonicalInstrumentId`symbol`featureTs; quotes2; h]}
 
-/ Breadth: fraction of eligible symbols with positive 20-session return.
 .quant.breadth:{[]
   f:.quant.featureTable[];
   if[0=count f; :`no_data];
   (`long$sum f`ret20>0)%count f}
 
-/ ---------------------------------------------------------------------------
-/ Historical persistence: date-partitioned on reconciled quote date.
-/ HDB path is supplied by the caller; all writes are explicit and auditable.
-/ ---------------------------------------------------------------------------
 .quant.pathString:{[v] $[10h=type v; v; string v]}
 .quant.filePath:{[dir;name] hsym `$((string dir),"/",string name)}
 
-/ Canonical path grammar. Only absolute paths with a reviewed character set
-/ are accepted. Relative inputs are resolved against the process working
-/ directory and dot segments are removed lexically, never by a shell glob.
 .quant.pathAlphabet:"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 .quant.pathAlphabet,:"0123456789._:-"
 .quant.canonicalPath:{[p]
@@ -449,9 +377,6 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   if[not count c; '`unsafe_path];
   :"'",c,"'"}
 
-/ Strong content identity. SHA-256 replaces the former MD5 digest; the
-/ computation is delegated to the checked quant CLI so both languages use
-/ the same algorithm. Digests detect corruption but are not authentication.
 .quant.quantBin:{[] .quant.cliArg["-quantBin"]}
 .quant.executableAlphabet:
   "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-"
@@ -505,7 +430,6 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   :get pointer}
 .quant.componentNames:`quotes`bars`features`seen`state`meta
 
-/ One verifier shared by recovery AND ordinary historical loading.
 .quant.verifyComponent:{[p;g;acc;name]
   if[not acc; :0b];
   if[not name in .quant.componentNames; :0b];
@@ -533,10 +457,6 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   :.quant.verifyComponent[p;g]/[1b;.quant.componentNames]}
 
 
-/ Cross-process writer lock with a numeric identity record. The owner file is
-/ written with q file APIs (never shell interpolation) and contains a bounded
-/ positive PID plus a fencing token. A lock without an owner file is an
-/ explicit orphan and is never guessed or silently removed by acquire.
 .quant.ownerPath:{[p] .quant.canonicalPath[p],"/.writer.lock/owner"}
 .quant.validPid:{[text]
   if[not (count text)>0; :0b];
@@ -627,8 +547,6 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   lock:.quant.canonicalPath[p],"/.writer.lock";
   :.quant.checkedSystem[("mkdir -p ",.quant.quotePath lock)]}
 
-/ Immutable generation: components are written to a staging directory, synced,
-/ then atomically renamed before the current pointer is published.
 .quant.persist:{[path]
   p:.quant.pathString path;
   if[not .quant.safePath p; :`unsafe_path];
@@ -689,7 +607,6 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   .quant.writerRelease[.quant.activePath];
   :result}
 
-/ Uncommitted staging generations are never promoted; remove them explicitly.
 
 .quant.stagingNameValid:{[name]
   s:$[10h=type name; name; string name];
@@ -769,8 +686,6 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   `version`schemaVersion`tables!(".quant.version";.quant.schemaVersion;
     key .quant.counts[])}
 
-/ JSON-encoded query surface: stable, typed string results over IPC. Using
-/ .j.j here avoids client-side q type decoding and keeps conversions auditable.
 .quant.countsJson:{[] .j.j .quant.counts[]}
 .quant.stateJson:{[] .j.j .quant.state[]}
 .quant.featuresJson:{[] .j.j .quant.featureTable[]}
@@ -785,12 +700,6 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   .j.j $[0=count bars; "";
     string first exec canonicalInstrumentId from bars]}
 
-/ ---------------------------------------------------------------------------
-/ Isolated self-check. Run only in a dedicated q process started with a
-/ unique -instanceId (see tests/test_kdbx.py). It confirms that SYNTHETIC is
-/ rejected in production mode and accepted after .quant.setTestMode[], then
-/ restores every touched global so no row or counter leaks into the caller.
-/ ---------------------------------------------------------------------------
 .quant.selfTestPayload:{[]
   (1j;`selftest_event;`SELFTEST;`$"NSE-CASH-SELFTEST";`SYNTHETIC;
     1j;1j;1j;1j;100.0;99.9;100.1;10.0;`ok)}
@@ -850,8 +759,6 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   if[not all value result; '`self_test_failed];
   :result}
 
-/ Typed IPC boundary. Built-in -U authentication happens before these handlers;
-/ the handlers then restrict every authenticated connection to named operations.
 .quant.productionIpcCalls:raze (
   `.quant.instanceJson`.quant.countsJson`.quant.stateJson`.quant.featuresJson;
   `.quant.dbStatusJson`.quant.historicalJson`.quant.recoverJson;
@@ -910,5 +817,4 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 .z.pg:.quant.ipcInvoke
 .z.ps:.quant.ipcInvoke
 
-/ Load-time verification marker used by integration tests.
 .quant.loaded:1b

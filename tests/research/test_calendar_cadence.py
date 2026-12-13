@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+
 """Generalized real-market cadence validation fixtures and falsifiers.
 
 Every record in this file is a new test registration. No committed evidence,

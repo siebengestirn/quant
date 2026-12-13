@@ -120,9 +120,9 @@ def _seg(code: str, calendar_id: str, classes: tuple[str, ...]) -> Segment:
     return Segment(code, calendar_id, frozenset(classes))
 
 
-# Registry immutability: the venue registry is an immutable mapping of frozen Venue/Segment
-# objects. Callers cannot add/remove/replace venues at runtime; a new registry
-# version is a code/schema change, not in-process mutation.
+
+
+
 _VENUES: dict[str, Venue] = {
     "NSE": Venue(
         "NSE", "XNSE", "IN", "Asia/Kolkata",
@@ -144,8 +144,8 @@ _VENUES: dict[str, Venue] = {
         ),
     ),
     "MCX": Venue(
-        # MIC registry validation: ISO 10383 MIC for Multi Commodity Exchange of India is XIMC
-        # (XMCE is an expired Spanish market in the same dataset).
+
+
         "MCX", "XIMC", "IN", "Asia/Kolkata",
         (_seg("MCX_COM", "mcx:commodity", ("COMMODITY_FUTURE", "COMMODITY_OPTION")),),
     ),
@@ -168,7 +168,7 @@ _VENUES: dict[str, Venue] = {
         ),
     ),
     "ARCA": Venue(
-        # MIC registry validation: NYSE Arca MIC is ARCX (ISO 10383); XASE is NYSE American.
+
         "ARCA", "ARCX", "US", "America/New_York",
         (_seg("ARCA_EQ", "us:arca-equity", ("ETF",)),),
     ),
@@ -191,7 +191,7 @@ _VENUES: dict[str, Venue] = {
             ),
         ),
     ),
-    # Pseudo-venues for non-exchange-traded fund units (no MIC).
+
     "FUND_IN": Venue(
         "FUND_IN", "NONE", "IN", "Asia/Kolkata",
         (_seg("MF_IN", "fund:in", ("MUTUAL_FUND",)),),
@@ -266,9 +266,9 @@ def _positive_decimal(value: Any) -> bool:
     return number.is_finite() and number > 0
 
 
-# Identity fields used only on the v2 derivation path.
-# Rule immutability: canonical derivation rules are immutable at runtime. Rule changes
-# are versioned code/schema changes, never in-process mutation.
+
+
+
 V2_IDENTITY_FIELDS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "CASH_EQUITY": ("identifier_scheme", "identifier_value", "series"),
@@ -286,7 +286,7 @@ def _normalize_v2_fields(instrument_class: str, fields: Mapping[str, Any]) -> di
         raise TaxonomyError("fields must be an object")
     allowed = set(V2_IDENTITY_FIELDS[instrument_class])
     if instrument_class == "MUTUAL_FUND":
-        # ISIN is optional for funds; scheme identity is an alternative.
+
         allowed |= {"isin", "fund_house_id", "scheme_id"}
     unknown = set(fields) - allowed
     if unknown:
@@ -299,9 +299,9 @@ def _normalize_v2_fields(instrument_class: str, fields: Mapping[str, Any]) -> di
         normalized[name] = _token(value, name) if not isinstance(value, str) else value.strip()
     required = set(V2_IDENTITY_FIELDS[instrument_class])
     if instrument_class == "MUTUAL_FUND":
-        # Mutual fund identity basis: ISIN alone, or AMC/scheme pair alone.
-        # Both bases together are a conflicting combination and are rejected
-        # so equivalent inputs cannot derive different ids.
+
+
+
         if "isin" in normalized and (
             "fund_house_id" in normalized or "scheme_id" in normalized
         ):
@@ -348,10 +348,10 @@ def _normalize_v2_fields(instrument_class: str, fields: Mapping[str, Any]) -> di
     return normalized
 
 
-# --- Identifier-standard validation --------------------------------
-# Derivation enforces identifier *shape* only. Admission-grade validation
-# (check digits) lives here and in validate_identity_record; synthetic XX
-# fixture identifiers are shape-valid test material, not admission evidence.
+
+
+
+
 
 
 def _isin_check_digit(body11: str) -> int:
@@ -364,7 +364,7 @@ def _isin_check_digit(body11: str) -> int:
             digits.append(value // 10)
             digits.append(value % 10)
     total = 0
-    # Double every second digit counting from the right of the body.
+
     for index, digit in enumerate(reversed(digits)):
         doubled = digit * 2 if index % 2 == 0 else digit
         total += doubled // 10 + doubled % 10
@@ -416,12 +416,12 @@ def validate_identifier(scheme: Any, value: Any) -> list[str]:
             return ["CUSIP check digit mismatch"]
         return []
     if scheme == "FIGI":
-        # Format/namespace only (12 chars, alphanumeric). No FIGI check-digit
-        # claim is made here; see spec s2.1 layering note.
+
+
         if not _FIGI_RE.fullmatch(candidate):
             return ["malformed FIGI: expected 12-character FIGI"]
         return []
-    # CIK: 1-10 digit SEC identifier, no check digit.
+
     if not candidate.isdigit() or len(candidate) > 10:
         return ["malformed CIK: expected 1-10 digit identifier"]
     return []
@@ -449,7 +449,7 @@ def derive_instrument_id_v2(
     if cls in V1_CLASSES and not (
         cls == "CASH_EQUITY" and not _is_legacy_cash(cls, venue_code, segment_code)
     ):
-        # Exact legacy derivation (covers legacy cash + all v1 generic scopes).
+
         return derive_instrument_id(cls, venue_code, segment_code, fields)
     normalized = _normalize_v2_fields(cls, fields)
     definition = {
@@ -522,7 +522,7 @@ def validate_identity_record(record: Any) -> list[str]:
         derived = derive_instrument_id_v2(cls, venue_code, segment_code, fields)
     except TaxonomyError as exc:
         return sorted([*errors, str(exc)])
-    # Identifier-standard check digits (admission-grade layer).
+
     scheme = fields.get("identifier_scheme")
     if scheme is not None and fields.get("identifier_value") is not None:
         errors.extend(validate_identifier(scheme, fields["identifier_value"]))
@@ -735,7 +735,7 @@ def validate_contract_fields(instrument_class: Any, fields: Mapping[str, Any]) -
     return ContractValidation("VALID", (), ())
 
 
-# --- Effective-dated aliases -------------------------------------------------
+
 
 ALIAS_SCHEMES = frozenset(
     {"EXCHANGE_SYMBOL", "PROVIDER_TOKEN", "BROKER_TOKEN", "ISIN", "CUSIP", "FIGI", "CIK"}
@@ -766,7 +766,7 @@ class InstrumentAlias:
             raise TaxonomyError("instrument_id must be a non-empty string")
         if not isinstance(self.value, str) or not self.value.strip():
             raise TaxonomyError("alias value must be a non-empty string")
-        # Alias scheme validation: value must satisfy its declared scheme standard.
+
         if self.scheme in {"ISIN", "CUSIP", "FIGI", "CIK"}:
             id_errors = validate_identifier(self.scheme, self.value)
             if id_errors:
@@ -841,7 +841,7 @@ class AliasRegistry:
 
     def __init__(self) -> None:
         self._aliases: list[InstrumentAlias] = []
-        # (closed alias, correction known_from_ns, corrected alias)
+
         self._closures: list[tuple[InstrumentAlias, int, InstrumentAlias]] = []
 
     def _effective_known_to(self, alias: InstrumentAlias) -> int | None:
@@ -911,9 +911,9 @@ class AliasRegistry:
         corrected.validate()
         if previous not in self._aliases:
             raise TaxonomyError("correction previous alias is not registered")
-        # Correction scope: ordinary correction applies only to the current ACTIVE
-        # head with an open knowledge interval. Historical repair of
-        # superseded/retired records needs a distinct audited operation.
+
+
+
         if previous.status != "ACTIVE":
             raise TaxonomyError("correction previous alias must be ACTIVE")
         if self._effective_known_to(previous) is not None:
@@ -983,7 +983,7 @@ class AliasRegistry:
         return tuple(a for a in self._aliases if a.instrument_id == instrument_id)
 
 
-# --- Capability registry (declarative, default DENY) --------------------------
+
 
 CAPABILITY_OPERATIONS = frozenset(
     {
@@ -1015,11 +1015,11 @@ _MINIMUM_STATE: Mapping[str, str] = MappingProxyType({
 })
 
 
-# Provider registry: canonical provider identifiers (versioned registry).
-# Grammar: lowercase snake_case token. Known providers map to their primary
-# role; provider_kind on a record declares the role claimed for that scope.
-# Case variants ("Upstox") are rejected, never silently normalized, so one
-# provider cannot fork into multiple capability scopes.
+
+
+
+
+
 PROVIDERS: Mapping[str, str] = MappingProxyType(
     {
         "upstox": "BROKER",
@@ -1028,9 +1028,9 @@ PROVIDERS: Mapping[str, str] = MappingProxyType(
     }
 )
 PROVIDER_KINDS = frozenset({"BROKER", "DATA_VENDOR", "EXCHANGE", "DISTRIBUTOR", "CLEARING", "OTHER"})
-# Jurisdiction registry: extensible jurisdiction codes (ISO 3166-1 alpha-2 registry +
-# MULTI pseudo for future multi-jurisdiction constructs). HK is a valid
-# code; no HK venue is seeded, so HK scopes remain unresolvable/default-deny.
+
+
+
 JURISDICTIONS = frozenset({"IN", "US", "HK", "MULTI"})
 _PROVIDER_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 
@@ -1099,7 +1099,7 @@ class CapabilityRecord:
         return sha256_hex(canonical_json(self.as_dict()))
 
     def validate(self) -> None:
-        # Capability scope fields must be canonical and scope-consistent.
+
         for name in ("jurisdiction", "venue", "segment"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip() or value != value.strip():
@@ -1107,9 +1107,9 @@ class CapabilityRecord:
         canonical_provider(self.provider)
         if self.provider_kind not in PROVIDER_KINDS:
             raise TaxonomyError(f"unknown provider_kind: {self.provider_kind!r}")
-        # Provider kind validation: known providers must declare their registered primary
-        # kind; unknown providers may exist only at DISCOVERED (no lifecycle
-        # progression until formally registered).
+
+
+
         if self.provider in PROVIDERS:
             if self.provider_kind != PROVIDERS[self.provider]:
                 raise TaxonomyError(
@@ -1260,8 +1260,8 @@ class CapabilityRegistry:
                     f"lifecycle must advance one adjacent gate: "
                     f"{previous.state} -> {record.state} is not permitted"
                 )
-            # Gate evidence required at registration time (presence only;
-            # evaluation additionally requires verifier success).
+
+
             if _STATE_RANK[record.state] >= _STATE_RANK["RIGHTS_APPROVED"] and not (
                 record.rights_ref and record.rights_ref.strip()
             ):

@@ -7,8 +7,6 @@
 namespace nirnay {
 namespace {
 
-// Checks both signs before evaluating left-right. The additions in the guards
-// cannot overflow: min+positive and max+negative remain inside int64_t.
 bool CheckedSubtract(int64_t left, int64_t right, int64_t* difference) {
   if (difference == nullptr) {
     return false;
@@ -23,8 +21,6 @@ bool CheckedSubtract(int64_t left, int64_t right, int64_t* difference) {
   return true;
 }
 
-// The ordered subtraction produces a nonnegative signed difference, so no
-// absolute-value negation (including the INT64_MIN case) is needed.
 bool CheckedAbsoluteDifference(int64_t left,
                                int64_t right,
                                uint64_t* difference) {
@@ -42,7 +38,7 @@ bool CheckedAbsoluteDifference(int64_t left,
   return true;
 }
 
-}  // namespace
+}
 
 ExecutionClockValidator::ExecutionClockValidator(int64_t max_skew_ns)
     : max_skew_ns_(max_skew_ns) {
@@ -150,4 +146,4 @@ bool ExecutionClockAuthority::Read(int64_t* authoritative_utc_ns,
   return validator_.Validate(sample, authoritative_utc_ns, error);
 }
 
-}  // namespace nirnay
+}

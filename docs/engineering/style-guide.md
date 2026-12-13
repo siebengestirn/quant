@@ -19,6 +19,19 @@ fragmentation.
 These references guide new work and remediation; they do not authorize a change
 to an immutable contract, schema, fixture, or historical evidence record.
 
+## Code comments
+
+Code files contain no comments, in any language: no C++ `//` or block
+comments, no Python `#` comments, no q `/` comments, no shell or CMake
+comments, and no SQL comments in standalone SQL files. The binding gate
+is `code-comments` in `scripts/style_contract.py`. Two forms are not
+comments and remain: shebang lines (functional interpreter directives)
+and Python docstrings (string literals). SQL text embedded in C++
+string literals is digest-pinned schema data, not code comments:
+changing it would break migration checksums, so it is neither stripped
+nor scanned by the gate. `.clang-format` sets
+`FixNamespaceComments: false` so formatting never re-adds comments.
+
 ## C++ contract
 
 - Target C++20 without compiler-specific extensions. Keep headers
@@ -168,3 +181,6 @@ Measured against this contract and the reference policies above:
 - clang-tidy: NOT RUN. The binary is unavailable locally and CI does
   not invoke it, so the "warnings are errors" rule is currently
   unenforced (TD-054).
+- Code comments: removed everywhere (526 Python, 1,106 C++, 94 q;
+  shell and CMake files contained none beyond shebangs) and enforced
+  by the `code-comments` gate. Docstrings and shebangs remain.

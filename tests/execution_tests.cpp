@@ -31,8 +31,7 @@ using nirnay::TransportResult;
 int checks = 0;
 int failures = 0;
 constexpr int64_t kSecNs = 1000000000LL;
-// Fixtures are relative to the real clock: stored execution operations own
-// their time internally, so tests cannot (and must not) inject timestamps.
+
 int64_t NowNs() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(
              std::chrono::system_clock::now().time_since_epoch())
@@ -87,8 +86,6 @@ class FixtureVerifier final : public nirnay::OrderAdmissionVerifier {
                                 const OrderProposal&,
                                 nirnay::AccountSnapshotUpdate* update,
                                 std::string*) const override {
-    // Test-only authority: production signed admission performs complete
-    // snapshot freshness and active-order census checks instead.
     observed_active_orders = state.active_orders;
     if (update == nullptr)
       return false;
@@ -286,8 +283,6 @@ class UnexpectedDispatchStore final : public nirnay::ExecutionStore {
   }
 };
 
-// Test-only evidence authenticator. Production callers must provide a real
-// broker evidence verifier; no raw BrokerFill is accepted by the store API.
 class FixtureExecutionVerifier final : public nirnay::BrokerExecutionVerifier {
  public:
   bool Verify(const nirnay::BrokerExecutionEvidence& evidence,
@@ -627,10 +622,6 @@ std::string TextScalar(const std::string& sql, const std::string& argument) {
   return value;
 }
 
-// One committed order is corrupted in exactly one way. Dispatch must fail
-// closed with no transport call, no partial projection transition, no
-// reservation release and no financial posting. Most corruptions must also
-// make an otherwise exact commit retry fail rather than hide the damage.
 void ExpectCorruptDispatchRejected(const std::string& suffix,
                                    const std::string& mutation,
                                    const char* message,
@@ -739,7 +730,7 @@ void RunCrossRecordIntegration() {
       "UPDATE execution.reservations SET expires_at_utc_ns=1 "
       "WHERE proposal_id=$1",
       "expired reservation rejected at dispatch",
-      /*retry_must_fail=*/false);
+      false);
   ExpectCorruptDispatchRejected(
       "released-reservation",
       "UPDATE execution.reservations SET status='RELEASED',"
@@ -847,9 +838,6 @@ void RunCrossRecordIntegration() {
       "orders/outbox dispatch-attempt disagreement rejected at dispatch");
 }
 
-// Completion failures are induced by triggers only after DISPATCHING is
-// durable. A later order/reservation failure must roll back the earlier
-// outbox update in the same completion transaction.
 void ExpectCompletionRollback(const std::string& suffix,
                               const std::string& failing_table,
                               TransportResult::Outcome outcome,
@@ -1010,13 +998,10 @@ void RunReservationRaceIntegration() {
       Authorization(proposal, permission, "reservation-race"),
       proposal,
       verifier);
-  // Complete worker construction/migrations before the modifier takes its
-  // lock; the intended wait must be dispatch's reservation row lock.
+
   PostgresExecutionStore thread_store(std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"),
                                       "nirnay-test-reservation-race");
-  // Hold an uncommitted reservation modification while dispatch waits on the
-  // same row, then roll it back. Dispatch may proceed only against the proven
-  // original reservation, never the uncommitted modification.
+
   PGconn* modifier = PQconnectdb(std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
   PGresult* result = PQexec(modifier, "BEGIN");
   PQclear(result);
@@ -1669,11 +1654,6 @@ void RunMigrationIntegrityIntegration() {
       "UPDATE execution.schema_migrations SET checksum=$1 WHERE version=3",
       checksum);
 
-  // The consolidated financial cutover is the replay boundary. Older migration
-  // versions are checksummed history, but cannot be independently replayed
-  // after the reservation column rename. Validate the current cutover and all
-  // final constraints instead of reconstructing a contradictory intermediate
-  // schema.
   const std::string lifecycle_checksum = TextScalar(
       "SELECT checksum FROM execution.schema_migrations WHERE version=$1", "9");
   ExecuteFixture(
@@ -1714,7 +1694,7 @@ void RunMigrationIntegrityIntegration() {
   }
   Check(legacy_rejected,
         "populated legacy authority is rejected before financial cutover");
-  // This migration fixture contains exactly one order.
+
   ExecuteFixture("UPDATE execution.orders SET authorization_json=$1",
                  original_authorization);
   ExecuteFixture(
@@ -1743,9 +1723,7 @@ void RunConcurrentVerificationIntegration() {
   const FixtureVerifier verifier;
   const RoutePermission permission = Permission();
   std::string error;
-  // Concurrent commits and verification through independent stores. Every
-  // verifier result comes from one repeatable-read snapshot, so legitimate
-  // writer activity must not look like partial projection corruption.
+
   {
     PostgresExecutionStore writer(std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
     PostgresExecutionStore reader(std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
@@ -1788,9 +1766,7 @@ void RunConcurrentVerificationIntegration() {
           "concurrent order commits never cause false verification failure");
     reader.VerifyProjection();
   }
-  // The same guarantee while orders transition through DISPATCHING to a typed
-  // completion. A snapshot may precede or follow either transaction, never a
-  // mixture of their individual projection updates.
+
   {
     PostgresExecutionStore dispatcher(
         std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
@@ -2065,8 +2041,6 @@ void RunJournalMigrationIntegration() {
       "UPDATE execution.schema_migrations SET checksum=$1 WHERE version=5",
       v5_checksum);
 
-  // Convert one complete committed order event to V1 without changing its
-  // payload, then append a new V2 order and verify the mixed chain end to end.
   Reset(migrated);
   const OrderProposal legacy_proposal = Proposal("legacy-chain");
   (void)migrated.CommitAuthorizedOrder(
@@ -2209,7 +2183,6 @@ void RunJournalRetryIntegration() {
     store.VerifyProjection();
   }
 
-  // A later aggregate-head failure rolls back the event and global-head update.
   PostgresExecutionStore store(std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
   Reset(store);
   const OrderProposal proposal = Proposal("head-rollback");
@@ -2317,8 +2290,6 @@ void RunJournalVersionTransitionIntegration() {
   store.VerifyProjection();
   Check(true, "a valid V1 history followed by V2 verifies independently");
 
-  // V2,V1 with a matching final V1 global head. Every hash and projection is
-  // otherwise valid, so only the forbidden downgrade can reject this history.
   Reset(store);
   (void)commit("downgrade-first");
   const OrderProposal final_v1 = Proposal("downgrade-final");
@@ -2331,8 +2302,6 @@ void RunJournalVersionTransitionIntegration() {
   expect_rejected(
       "V2 followed by otherwise-valid V1 is rejected as a downgrade");
 
-  // V2,V1,V2: repair the final V2 link and global head after inserting V1 so
-  // the only remaining defect is the non-monotonic version transition.
   Reset(store);
   (void)commit("middle-first");
   const OrderProposal middle = Proposal("middle-v1");
@@ -2543,8 +2512,6 @@ std::string TestProxyDsn(int proxy_port) {
   return output.str();
 }
 
-// Minimal localhost TCP fault proxy for PostgreSQL simple-Query COMMIT and
-// ROLLBACK. It never interprets financial payloads and uses no fixed sleeps.
 class TransactionFaultProxy {
  public:
   enum class Mode { kRollbackDisconnect, kCommitResponseDrop };
@@ -2635,8 +2602,7 @@ class TransactionFaultProxy {
       const ssize_t size = recv(server_fd_.load(), buffer, sizeof(buffer), 0);
       if (size <= 0)
         break;
-      // PostgreSQL has processed COMMIT before emitting its result. Drop that
-      // result and disconnect to create committed-but-unconfirmed evidence.
+
       if (mode_ == Mode::kCommitResponseDrop && commit_sent_.load()) {
         CloseBoth();
         return;
@@ -2736,9 +2702,6 @@ void RunRetryCleanupFailureIntegration() {
           "independent clean store succeeds after rollback-failure quarantine");
   }
 
-  // Successful COMMIT response is forwarded by PostgreSQL but dropped by the
-  // proxy. The client must quarantine, and reconciliation must find exactly
-  // one already-committed order/reservation/journal aggregate.
   {
     PostgresExecutionStore store(std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
     Reset(store);
@@ -2778,7 +2741,7 @@ void RunRetryCleanupFailureIntegration() {
 void RunTransactionFinalizationIntegration() {
   const FixtureVerifier verifier;
   const RoutePermission permission = Permission();
-  // Deferred constraints execute during COMMIT, not during the earlier INSERT.
+
   for (const std::string& state :
        {std::string("40001"), std::string("40P01")}) {
     PostgresExecutionStore store(std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
@@ -2818,8 +2781,6 @@ void RunTransactionFinalizationIntegration() {
     store.VerifyProjection();
   }
 
-  // Non-retryable COMMIT error: clean connection, then a different command can
-  // proceed. The failed logical command must not appear in financial state.
   {
     PostgresExecutionStore store(std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
     Reset(store);
@@ -2856,8 +2817,6 @@ void RunTransactionFinalizationIntegration() {
     store.VerifyProjection();
   }
 
-  // Retry exhaustion remains bounded, and the last definite failure still
-  // leaves a clean connection usable by a subsequent independent command.
   {
     PostgresExecutionStore store(std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
     Reset(store);
@@ -2895,9 +2854,6 @@ void RunTransactionFinalizationIntegration() {
     store.VerifyProjection();
   }
 
-  // Backend termination during deferred COMMIT evaluation loses the result.
-  // The original store must be permanently quarantined. A new connection can
-  // reconcile the same logical command without creating a duplicate.
   {
     PostgresExecutionStore store(std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
     Reset(store);
@@ -3508,8 +3464,6 @@ void RunFinancialLifecycleIntegration() {
   FixtureExecutionVerifier execution_verifier;
   PostgresExecutionStore store(std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
 
-  // BUY: all-in cash consumption, exact rational average, and duplicate
-  // revalidation both before and after a later completing fill.
   Reset(store);
   auto buy = Proposal("financial-buy");
   buy.quantity = 4;
@@ -3626,8 +3580,6 @@ void RunFinancialLifecycleIntegration() {
       "overfill after completion is rejected without new accounting rows");
   store.VerifyProjection();
 
-  // Zero-cash SELL: quantity is the only reservation dimension and UNKNOWN
-  // route ambiguity survives partial and complete executions.
   Reset(store);
   auto sell = Proposal("financial-sell");
   sell.side = "SELL";
@@ -3711,7 +3663,6 @@ void RunFinancialLifecycleIntegration() {
   Check(exhausted_census_found,
         "cash-exhausted residual BUY remains in the next admission census");
 
-  // Rejection releases all remaining holds while preserving original amounts.
   Reset(store);
   const auto rejected_proposal = Proposal("financial-rejected");
   const auto rejected_commit = store.CommitAuthorizedOrder(
@@ -3874,8 +3825,6 @@ void RunFinancialLifecycleIntegration() {
   expect_corruption("corrupt-terminal-lease",
                     "UPDATE execution.outbox SET lease_expires_at_utc_ns=1");
 
-  // Corruption in a different fill must also block duplicate success: replay is
-  // global to the financial schema, not limited to the supplied execution ID.
   Reset(store);
   auto non_target = Proposal("corrupt-non-target");
   non_target.quantity = 3;
@@ -3929,7 +3878,6 @@ void RunFinancialLifecycleIntegration() {
                      recovery_proposal.proposal_id) == "DISPATCHING",
       "recovery cannot append UNKNOWN over corrupted attempt ownership");
 
-  // Failure in the evidence write rolls back every financial and journal write.
   Reset(store);
   auto rollback = Proposal("financial-rollback");
   (void)CompleteRoute(
@@ -4059,11 +4007,6 @@ void RunDispatchInterlockOffline() {
         "explicit test policy reaches the store before any transport call");
 }
 
-// TD-044..TD-047 integrated adversarial acceptance: stale/invalid trust
-// cannot commit, a consumed risk authorization cannot be replayed for a
-// second proposal, fabricated broker evidence cannot create accounting
-// effects, an UNKNOWN order cannot be blindly redispatched after reopen,
-// and balances reconstruct from the journal after store reopen.
 void RunAdversarialAcceptanceIntegration() {
   const FixtureVerifier verifier;
   FixtureExecutionVerifier execution_verifier;
@@ -4178,8 +4121,6 @@ void RunAdversarialAcceptanceIntegration() {
           "over-route-max proposal leaves no order row");
   }
 
-  // A consumed risk authorization (same signed-artifact replay scope)
-  // cannot be rebound to a second proposal.
   Reset(store);
   {
     auto first = Proposal("adv-replay-a");
@@ -4202,7 +4143,6 @@ void RunAdversarialAcceptanceIntegration() {
     store.VerifyProjection();
   }
 
-  // Fabricated or mutated broker evidence creates no accounting effects.
   Reset(store);
   {
     auto buy = Proposal("adv-fill");
@@ -4284,9 +4224,6 @@ void RunAdversarialAcceptanceIntegration() {
     store.VerifyProjection();
   }
 
-  // Recovery reconstruction: reopen the store after a partial fill on an
-  // UNKNOWN (ambiguous) route; projection, duplicate detection and the
-  // no-blind-resubmission rule all survive, and completion reconstructs.
   Reset(store);
   {
     auto sell = Proposal("adv-recover");
@@ -4374,9 +4311,6 @@ void RunIntegration() {
                 nirnay::RiskAuthorizationDigest(authorization),
         "committed order persists route and risk authorization digests");
 
-  // Persisted dispatch authorization integrity (assessment section 12):
-  // every substitution below must be rejected before any transport call,
-  // and must leave the committed order dispatchable with its original values.
   ScriptedTransport battery_transport(store,
                                       TransportResult::Outcome::kAcknowledged);
   ExecutionGateway battery_gateway(
@@ -4611,9 +4545,6 @@ void RunIntegration() {
   Check(Scalar("SELECT COUNT(*) FROM execution.journal_events", "") == 6,
         "journal contains exact commit and dispatch event counts");
 
-  // Expired risk authorization at dispatch: commit with a 2-second
-  // authorization, wait past expiry, dispatch must reject with no transport
-  // call. There is no caller timestamp parameter to backdate.
   {
     const OrderProposal short_proposal = Proposal("short-lived");
     RiskAuthorization short_auth =
@@ -4637,8 +4568,6 @@ void RunIntegration() {
           "expired risk authorization rejected at dispatch");
   }
 
-  // Stored-JSON tamper: rewriting the persisted permission account must be
-  // detected by digest comparison even though caller values are unchanged.
   {
     const OrderProposal tamper_proposal = Proposal("tamper");
     const CommittedOrder tamper_commit = store.CommitAuthorizedOrder(
@@ -4683,8 +4612,6 @@ void RunIntegration() {
     store.VerifyProjection();
   }
 
-  // Concurrent dispatch of one committed order via two independent
-  // connections/stores: exactly one dispatch may reach a transport.
   {
     const OrderProposal race_proposal = Proposal("race");
     const CommittedOrder race_commit = store.CommitAuthorizedOrder(
@@ -4698,7 +4625,7 @@ void RunIntegration() {
       try {
         PostgresExecutionStore thread_store(
             std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
-        // Count via a transport wrapping the scripted outcome.
+
         struct CountingTransport final : RouteTransport {
           std::atomic<int>* total;
           TransportResult Submit(const CommittedOrder&,
@@ -4765,7 +4692,7 @@ void RunIntegration() {
         "projection mismatch is detected independently of event presence");
 }
 
-}  // namespace
+}
 
 int main() {
   try {
