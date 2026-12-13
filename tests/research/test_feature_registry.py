@@ -90,3 +90,32 @@ def test_list_features_cli_prints_canonical_specs(capsys):
         "volatility.v1",
         "statistical.v1",
     }
+
+
+def test_make_batch_binds_lineage_to_registry_spec():
+    from nirnay.research.features._common import FeatureRow, make_batch
+
+    rows = [FeatureRow(timestamp_ns=1000, values={"roc": 0.1})]
+    batch = make_batch(
+        "technical.v1",
+        rows,
+        family="technical",
+        declared_config={"window": 5, "fast": 3, "slow": 10},
+    )
+    assert batch.lineage.definition_sha256 == spec_digest(
+        get_feature_spec("technical.v1")
+    )
+    with pytest.raises(ValueError, match="unknown feature_version"):
+        make_batch("features.v1", rows, family="technical")
+    with pytest.raises(ValueError, match="does not match registered family"):
+        make_batch("technical.v1", rows, family="volatility")
+    with pytest.raises(ValueError, match="undeclared feature parameters"):
+        make_batch(
+            "technical.v1",
+            rows,
+            family="technical",
+            declared_config={"nope": 1},
+        )
+    bad_rows = [FeatureRow(timestamp_ns=1000, values={"nope": 0.1})]
+    with pytest.raises(ValueError, match="undeclared feature outputs"):
+        make_batch("technical.v1", bad_rows, family="technical")
