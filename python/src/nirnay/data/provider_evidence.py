@@ -20,28 +20,34 @@ def _validate_entries(entries: Sequence[ProviderEvidenceEntry]) -> list[str]:
     """Return validation errors for an entry sequence as a ledger."""
     errors: list[str] = []
     seen: dict[str, ProviderEvidenceEntry] = {}
+    superseded_by: dict[str, str] = {}
     for entry in entries:
         errors.extend(validate_entry(entry.to_dict()))
         if entry.entry_id in seen:
             errors.append(f"duplicate evidence entry: {entry.entry_id}")
-        seen[entry.entry_id] = entry
-    for entry in entries:
         if entry.supersedes is None:
             if entry.revision != 1:
                 errors.append(
                     f"root evidence entry {entry.entry_id} revision must be 1"
                 )
-            continue
-        target = seen.get(entry.supersedes)
-        if target is None:
-            errors.append(
-                f"evidence entry {entry.entry_id} supersedes unknown entry"
-            )
-        elif entry.revision != target.revision + 1:
-            errors.append(
-                f"evidence entry {entry.entry_id} revision must follow "
-                "its superseded entry"
-            )
+        else:
+            target = seen.get(entry.supersedes)
+            if target is None:
+                errors.append(
+                    f"evidence entry {entry.entry_id} supersedes unknown entry"
+                )
+            elif entry.revision != target.revision + 1:
+                errors.append(
+                    f"evidence entry {entry.entry_id} revision must follow "
+                    "its superseded entry"
+                )
+            if entry.supersedes in superseded_by:
+                errors.append(
+                    f"evidence entry {entry.supersedes} is superseded by multiple entries"
+                )
+            else:
+                superseded_by[entry.supersedes] = entry.entry_id
+        seen[entry.entry_id] = entry
     return errors
 
 
@@ -77,18 +83,32 @@ class ProviderEvidenceLedger:
         self, captured_before: str
     ) -> tuple[ProviderEvidenceEntry, ...]:
         """Select the latest known revision per lineage as of a cutoff."""
-        latest: dict[tuple[str, str, str], ProviderEvidenceEntry] = {}
+        roots: dict[str, str] = {}
+        latest: dict[str, ProviderEvidenceEntry] = {}
         for entry in self._entries:
             if entry.capture_timestamp_utc > captured_before:
                 continue
-            key = (
-                entry.provider_or_exchange,
-                entry.source_reference,
+            root_id = roots.get(entry.supersedes, entry.entry_id) if entry.supersedes else entry.entry_id
+            roots[entry.entry_id] = root_id
+            current = latest.get(root_id)
+            rank = (entry.revision, entry.capture_timestamp_utc, entry.entry_id)
+            if current is None or rank > (
+                current.revision,
+                current.capture_timestamp_utc,
+                current.entry_id,
+            ):
+                latest[root_id] = entry
+        return tuple(
+            sorted(
+                latest.values(),
+                key=lambda item: (
+                    item.provider_or_exchange,
+                    item.source_reference,
+                    item.market_date,
+                    item.entry_id,
+                ),
             )
-            current = latest.get(key)
-            if current is None or entry.revision > current.revision:
-                latest[key] = entry
-        return tuple(latest[key] for key in sorted(latest))
+        )
 
 
 def entry_from_snapshot_pin(pin: dict) -> ProviderEvidenceEntry:

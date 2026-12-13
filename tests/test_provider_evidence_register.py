@@ -85,6 +85,7 @@ def test_fully_qualified_entry_requires_every_gate():
         validation_status="VERIFIED",
         reconciliation_status="PASS",
         reconciliation_report_digest=SHA_B,
+        fetcher_commit="f" * 64,
     )
     assert qualified.qualified() is True
     base = {
@@ -94,6 +95,7 @@ def test_fully_qualified_entry_requires_every_gate():
         "validation_status": "VERIFIED",
         "reconciliation_status": "PASS",
         "reconciliation_report_digest": SHA_B,
+        "fetcher_commit": "f" * 64,
     }
     for changes in (
         {"data_classification": "OFFICIAL_PUBLIC_REFERENCE_SNAPSHOT"},
@@ -102,6 +104,11 @@ def test_fully_qualified_entry_requires_every_gate():
         {"validation_status": "UNVERIFIED"},
         {"reconciliation_status": "NOT_RUN"},
         {"raw_sha256": "UNKNOWN"},
+        {"decoded_sha256": "UNKNOWN"},
+        {"reconciliation_report_digest": "UNKNOWN"},
+        {"fetcher_commit": "UNKNOWN"},
+        {"entitlement_ref": "UNKNOWN"},
+        {"licensing_and_retention_status": "DENIED"},
     ):
         downgraded = valid_entry(**{**base, **changes})
         assert downgraded.qualified() is False, changes
@@ -181,3 +188,46 @@ def test_governed_register_matches_snapshot_pins():
     pin_entry = entry_from_snapshot_pin(pins[0])
     assert pin_entry.raw_sha256 == pins[0]["original_sha256"]
     assert pin_entry.decoded_sha256 == pins[0]["decoded_sha256"]
+
+
+def test_missing_source_url_is_validation_error_not_keyerror():
+    document = valid_entry().to_dict()
+    del document["source_url"]
+    assert "source_url must be a string" in validate_entry(document)
+    blank = valid_entry().to_dict()
+    blank["source_reference"] = "  "
+    assert any("source_reference" in error for error in validate_entry(blank))
+
+
+def test_ledger_rejects_forks_and_forward_references():
+    first = valid_entry()
+    successor_a = valid_entry(
+        capture_timestamp_utc="2026-12-11T09:00:00Z",
+        market_date="2026-12-11",
+        revision=2,
+        supersedes=first.entry_id,
+    )
+    successor_b = valid_entry(
+        capture_timestamp_utc="2026-12-11T10:00:00Z",
+        market_date="2026-12-11",
+        revision=2,
+        supersedes=first.entry_id,
+        source_reference="synthetic-feed-fork",
+    )
+    with pytest.raises(ValueError, match="superseded by multiple"):
+        ProviderEvidenceLedger([first, successor_a, successor_b])
+    with pytest.raises(ValueError, match="supersedes unknown"):
+        ProviderEvidenceLedger([successor_a, first])
+
+
+def test_as_known_follows_supersession_across_source_reference_change():
+    first = valid_entry()
+    successor = valid_entry(
+        capture_timestamp_utc="2026-12-11T09:00:00Z",
+        market_date="2026-12-11",
+        revision=2,
+        supersedes=first.entry_id,
+        source_reference="synthetic-feed-renamed",
+    )
+    ledger = ProviderEvidenceLedger([first, successor])
+    assert ledger.as_known("2026-12-12T00:00:00Z") == (successor,)

@@ -3,12 +3,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from nirnay.contracts.provider_evidence import ProviderEvidenceEntry
+from nirnay.data.provider_evidence import ProviderEvidenceLedger
 from nirnay.research.cli import main
 from nirnay.research.dataset_admission import (
     CONSUMER_OPERATIONS,
@@ -732,3 +735,97 @@ def test_none_is_not_an_absent_or_unlimited_policy() -> None:
     assert retention_covered(untyped, bounded) is False
     assert retention_covered(bounded, untyped) is False
     assert retention_covered(unlimited, untyped) is False
+
+
+def _qualified_ledger(*, qualified: bool = True) -> ProviderEvidenceLedger:
+    entry = ProviderEvidenceEntry(
+        provider_or_exchange="provider-a",
+        source_url="https://example.invalid/feed.json",
+        source_reference="abstract-feed-2026",
+        data_classification="EXCHANGE_OFFICIAL_CAPTURE",
+        capture_timestamp_utc="2026-12-10T09:00:00Z",
+        market_date="2026-12-10",
+        entitlement_ref="ENTITLEMENT-1",
+        licensing_and_retention_status="RETAIN_OK",
+        raw_sha256=hashlib.sha256(b"raw").hexdigest(),
+        decoded_sha256=hashlib.sha256(b"decoded").hexdigest(),
+        schema_version="abstract-v1",
+        fetcher_commit="f" * 64,
+        original_bytes=3,
+        decoded_bytes=7,
+        validation_status="VERIFIED" if qualified else "UNVERIFIED",
+        reconciliation_status="PASS" if qualified else "NOT_RUN",
+        reconciliation_report_digest=hashlib.sha256(b"report").hexdigest(),
+        parent_artifact_digests=(),
+        revision=1,
+        supersedes=None,
+    )
+    return ProviderEvidenceLedger([entry])
+
+
+def _record_with_evidence(ledger: ProviderEvidenceLedger) -> dict[str, Any]:
+    payload = _record()
+    payload["provider_evidence"] = {
+        "register_digest": ledger.digest,
+        "entry_ids": [entry.entry_id for entry in ledger.entries],
+    }
+    return payload
+
+
+def test_provider_evidence_section_binds_qualified_ledger() -> None:
+    ledger = _qualified_ledger()
+    receipt = validate_dataset_admission(
+        _record_with_evidence(ledger),
+        provider_evidence_ledger=ledger,
+        require_provider_evidence=True,
+    )
+    assert receipt.provider_evidence_register_digest == ledger.digest
+    assert receipt.provider_evidence_entry_ids == (ledger.entries[0].entry_id,)
+    assert receipt.as_dict()["provider_evidence_entry_ids"] == [
+        ledger.entries[0].entry_id
+    ]
+
+
+def test_provider_evidence_binding_failures() -> None:
+    ledger = _qualified_ledger()
+    payload = _record_with_evidence(ledger)
+    payload["provider_evidence"]["register_digest"] = DIGEST_A
+    with pytest.raises(DatasetAdmissionError, match="register digest mismatch"):
+        validate_dataset_admission(
+            payload,
+            provider_evidence_ledger=ledger,
+            require_provider_evidence=True,
+        )
+    with pytest.raises(DatasetAdmissionError, match="section is required"):
+        validate_dataset_admission(
+            _record(),
+            provider_evidence_ledger=ledger,
+            require_provider_evidence=True,
+        )
+    with pytest.raises(DatasetAdmissionError, match="requires a provider evidence ledger"):
+        validate_dataset_admission(_record_with_evidence(ledger))
+    unqualified = _qualified_ledger(qualified=False)
+    with pytest.raises(DatasetAdmissionError, match="not qualified"):
+        validate_dataset_admission(
+            _record_with_evidence(unqualified),
+            provider_evidence_ledger=unqualified,
+            require_provider_evidence=True,
+        )
+
+
+def test_cli_for_research_requires_provider_evidence_register(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    admission_path = tmp_path / "admission.json"
+    admission_path.write_text(json.dumps(_record(), sort_keys=True), encoding="utf-8")
+    code = main(
+        [
+            "verify-dataset",
+            str(tmp_path / "absent"),
+            "--for-research",
+            "--admission",
+            str(admission_path),
+        ]
+    )
+    assert code == 2
+    assert "--provider-evidence-register" in capsys.readouterr().err

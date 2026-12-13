@@ -184,6 +184,8 @@ class AdmissionReceipt:
     coverage_certificate_reference: str
     lineage_basis: str
     as_of_ns: int
+    provider_evidence_register_digest: str | None = None
+    provider_evidence_entry_ids: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         """Return the receipt as a canonical JSON-ready mapping."""
@@ -199,6 +201,8 @@ class AdmissionReceipt:
             "coverage_certificate_reference": self.coverage_certificate_reference,
             "lineage_basis": self.lineage_basis,
             "as_of_ns": self.as_of_ns,
+            "provider_evidence_register_digest": self.provider_evidence_register_digest,
+            "provider_evidence_entry_ids": list(self.provider_evidence_entry_ids),
         }
 
 
@@ -655,7 +659,81 @@ def _validate_lineage(
     return basis
 
 
-def validate_dataset_admission(payload: object) -> AdmissionReceipt:
+def _validate_provider_evidence(
+    record: Mapping[str, Any],
+    ledger: object | None,
+    *,
+    require: bool,
+) -> tuple[str | None, tuple[str, ...]]:
+    section = record.get("provider_evidence")
+    if section is None:
+        if require:
+            raise DatasetAdmissionError(
+                "provider_evidence section is required for qualified admission"
+            )
+        return None, ()
+    if ledger is None:
+        raise DatasetAdmissionError(
+            "provider_evidence section requires a provider evidence ledger"
+        )
+    section = _object(section, "provider_evidence")
+    if set(section) != {"register_digest", "entry_ids"}:
+        raise DatasetAdmissionError(
+            "provider_evidence must declare register_digest and entry_ids"
+        )
+    register_digest = _digest(section, "register_digest", "provider_evidence.register_digest")
+    if register_digest != ledger.digest:
+        raise DatasetAdmissionError("provider evidence register digest mismatch")
+    raw_ids = section.get("entry_ids")
+    if not isinstance(raw_ids, list) or not raw_ids:
+        raise DatasetAdmissionError("provider_evidence.entry_ids must be a non-empty list")
+    entry_ids: list[str] = []
+    for item in raw_ids:
+        entry_ids.append(
+            _digest({"value": item}, "value", "provider_evidence.entry_ids")
+        )
+    known = {entry.entry_id for entry in ledger.entries}
+    unknown = [entry_id for entry_id in entry_ids if entry_id not in known]
+    if unknown:
+        raise DatasetAdmissionError("provider_evidence references unknown entries")
+    latest_qualified = {
+        entry.entry_id
+        for entry in ledger.as_known("9999-12-31T23:59:59Z")
+        if entry.qualified()
+    }
+    unqualified = [entry_id for entry_id in entry_ids if entry_id not in latest_qualified]
+    if unqualified:
+        raise DatasetAdmissionError(
+            "provider_evidence entries are not qualified latest-known evidence"
+        )
+    return register_digest, tuple(entry_ids)
+
+
+def load_provider_evidence_ledger(path: str | Path) -> object:
+    """Load a governed provider evidence register without following redirects."""
+    from nirnay.data.provider_evidence import ledger_from_dict
+
+    target = Path(path)
+    if target.is_symlink() or not target.is_file():
+        raise DatasetAdmissionError("provider evidence register is missing or redirected")
+    try:
+        document = strict_json_loads(target.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError, ValidationError) as exc:
+        raise DatasetAdmissionError(
+            f"provider evidence register is unreadable or not valid JSON: {exc}"
+        ) from exc
+    try:
+        return ledger_from_dict(document)
+    except ValueError as exc:
+        raise DatasetAdmissionError(f"provider evidence register is invalid: {exc}") from exc
+
+
+def validate_dataset_admission(
+    payload: object,
+    *,
+    provider_evidence_ledger: object | None = None,
+    require_provider_evidence: bool = False,
+) -> AdmissionReceipt:
     """Validate a scalar admission record; refuse every missing or denied field."""
     record = _object(payload, "admission record")
     version = record.get("contract_version")
@@ -682,6 +760,11 @@ def validate_dataset_admission(payload: object) -> AdmissionReceipt:
         record, dataset_id, dataset_version, manifest_sha256, data_sha256
     )
     basis = _validate_lineage(record, scope, universe_id, as_of_ns)
+    evidence_digest, evidence_ids = _validate_provider_evidence(
+        record,
+        provider_evidence_ledger,
+        require=require_provider_evidence,
+    )
     return AdmissionReceipt(
         contract_version=version,
         dataset_id=dataset_id,
@@ -694,6 +777,8 @@ def validate_dataset_admission(payload: object) -> AdmissionReceipt:
         coverage_certificate_reference=certificate,
         lineage_basis=basis,
         as_of_ns=as_of_ns,
+        provider_evidence_register_digest=evidence_digest,
+        provider_evidence_entry_ids=evidence_ids,
     )
 
 
@@ -708,14 +793,24 @@ def load_admission(path: str | Path) -> object:
         raise DatasetAdmissionError("admission record is unreadable or not valid JSON") from exc
 
 
-def admit_published_dataset(dataset_dir: str | Path, admission_path: str | Path) -> dict[str, Any]:
+def admit_published_dataset(
+    dataset_dir: str | Path,
+    admission_path: str | Path,
+    *,
+    provider_evidence_ledger: object | None = None,
+    require_provider_evidence: bool = False,
+) -> dict[str, Any]:
     """Bind a validated admission record to the exact published release."""
     from nirnay.research.experiments.reproducibility import (
         bind_published_dataset,
     )
     from nirnay.research.point_in_time import verify_published_dataset
 
-    receipt = validate_dataset_admission(load_admission(admission_path))
+    receipt = validate_dataset_admission(
+        load_admission(admission_path),
+        provider_evidence_ledger=provider_evidence_ledger,
+        require_provider_evidence=require_provider_evidence,
+    )
     root = Path(dataset_dir)
     if root.is_symlink() or not root.is_dir():
         raise DatasetAdmissionError("published dataset directory is missing or redirected")

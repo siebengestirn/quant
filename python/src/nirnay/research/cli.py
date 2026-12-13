@@ -19,6 +19,7 @@ from nirnay.research.alpha_search import AlphaCosts, Bar
 from nirnay.research.dataset_admission import (
     DatasetAdmissionError,
     admit_published_dataset,
+    load_provider_evidence_ledger,
 )
 from nirnay.research.experiments.registry import ExperimentRegistry
 from nirnay.research.experiments.schema import load_experiment
@@ -616,6 +617,11 @@ def _cmd_verify_dataset(args: argparse.Namespace) -> int:
         raise DatasetAdmissionError(
             "research verification requires --admission with a valid dataset-admission record"
         )
+    if args.for_research and args.provider_evidence_register is None:
+        raise DatasetAdmissionError(
+            "research verification requires --provider-evidence-register "
+            "with qualified provider evidence"
+        )
     trusted: dict[str, str] = {}
     for item in args.trusted_key:
         key_id, separator, public_key = item.partition("=")
@@ -624,13 +630,34 @@ def _cmd_verify_dataset(args: argparse.Namespace) -> int:
         trusted[key_id] = public_key
     result = verify_published_dataset(args.dataset, trusted_public_keys=trusted or None)
     if args.admission is not None:
-        result["admission"] = admit_published_dataset(args.dataset, args.admission)
+        ledger = (
+            load_provider_evidence_ledger(args.provider_evidence_register)
+            if args.provider_evidence_register is not None
+            else None
+        )
+        result["admission"] = admit_published_dataset(
+            args.dataset,
+            args.admission,
+            provider_evidence_ledger=ledger,
+            require_provider_evidence=args.provider_evidence_register is not None
+            or args.for_research,
+        )
     print(json.dumps(result, sort_keys=True, indent=2))
     return 0
 
 
 def _cmd_admit_dataset(args: argparse.Namespace) -> int:
-    receipt = admit_published_dataset(args.dataset, args.admission)
+    ledger = (
+        load_provider_evidence_ledger(args.provider_evidence_register)
+        if args.provider_evidence_register is not None
+        else None
+    )
+    receipt = admit_published_dataset(
+        args.dataset,
+        args.admission,
+        provider_evidence_ledger=ledger,
+        require_provider_evidence=args.provider_evidence_register is not None,
+    )
     print(json.dumps(receipt, sort_keys=True, indent=2))
     return 0
 
@@ -861,6 +888,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="refuse verification unless a valid admission record is supplied",
     )
+    verify.add_argument(
+        "--provider-evidence-register",
+        type=Path,
+        help="governed provider evidence register; required with --for-research",
+    )
     verify.set_defaults(handler=_cmd_verify_dataset)
 
     admit = sub.add_parser(
@@ -871,6 +903,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     admit.add_argument(
         "--admission", type=Path, required=True, help="versioned dataset-admission record"
+    )
+    admit.add_argument(
+        "--provider-evidence-register",
+        type=Path,
+        help="governed provider evidence register to bind qualified evidence",
     )
     admit.set_defaults(handler=_cmd_admit_dataset)
 
