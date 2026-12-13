@@ -10,6 +10,7 @@ from nirnay.research.alpha_search import AlphaCosts
 from nirnay.research.experiments import (
     ExperimentError,
     ExperimentRegistry,
+    build_acceptance_criteria,
     build_search_space,
     calendar_binding,
     content_hash,
@@ -90,6 +91,9 @@ def _registered(count: int = 4) -> dict:
         "annualization_basis": "synthetic_declared",
         "periods_per_year": 525_600.0,
         "point_in_time_basis": "chronological_only",
+        "acceptance_criteria": build_acceptance_criteria(
+            require_statistical_significance=False
+        ),
     }
 
 
@@ -98,7 +102,23 @@ def _spec() -> dict:
 
 
 def _evaluate(config: dict) -> dict:
-    return {"validation_net_mean": float(config["lookback"]) / 100.0, "status": "screened"}
+    lookback = config["lookback"]
+    series = [0.001 * (((index + lookback) % 3) - 1) for index in range(24)]
+    return {
+        "validation_net_mean": float(lookback) / 100.0,
+        "validation_p_value": 0.01,
+        "validation_return_series": series,
+        "status": "screened",
+    }
+
+
+def _holdout_evaluate(config: dict) -> dict:
+    return {
+        "holdout_net_mean": -0.001,
+        "holdout_sharpe": 0.5,
+        "holdout_p_value": 0.5,
+        "holdout_observations": 10,
+    }
 
 
 def test_generate_configs_is_deterministic_and_refuses_empty_axes():
@@ -112,7 +132,9 @@ def test_generate_configs_is_deterministic_and_refuses_empty_axes():
 def test_grid_search_persists_all_attempts_including_losers(tmp_path):
     registry = ExperimentRegistry(tmp_path / "registry.sqlite3")
     registry.register(_registered())
-    report, receipt = grid_search(_spec(), _evaluate, registry, "GRID-0001")
+    report, receipt = grid_search(
+        _spec(), _evaluate, registry, "GRID-0001", evaluate_holdout=_holdout_evaluate
+    )
     assert receipt.status == "rejected"
     assert report["candidate_family_size"] == 4
     assert_report_hash(report)
@@ -172,5 +194,138 @@ def test_nonfinite_evaluator_outcome_is_refused(tmp_path):
         return {"validation_net_mean": float("nan")}
 
     with pytest.raises(ExperimentError, match="non-canonical outcome"):
-        grid_search(_spec(), bad_evaluate, registry, "GRID-0001")
+        grid_search(
+            _spec(),
+            bad_evaluate,
+            registry,
+            "GRID-0001",
+            evaluate_holdout=_holdout_evaluate,
+        )
     assert registry.record("GRID-0001").status == "registered"
+
+
+@pytest.fixture
+def _grid_calendar(monkeypatch):
+    monkeypatch.setitem(
+        globals(),
+        "calendar_binding",
+        lambda calendar_id: {
+            "calendar_id": calendar_id,
+            "calendar_source": "checked_in_fixture",
+            "calendar_timezone": "UTC",
+            "calendar_sha256": "a" * 64,
+        },
+    )
+
+
+def test_grid_search_enforces_criteria_and_consumes_holdout_once(tmp_path, _grid_calendar):
+    registry = ExperimentRegistry(tmp_path / "registry.sqlite3")
+    registry.register(_registered())
+    holdout_calls: list[dict] = []
+
+    def holdout(config: dict) -> dict:
+        holdout_calls.append(config)
+        return {
+            "holdout_net_mean": 0.002,
+            "holdout_sharpe": 1.0,
+            "holdout_p_value": 0.01,
+            "holdout_observations": 10,
+        }
+
+    report, receipt = grid_search(
+        _spec(), _evaluate, registry, "GRID-0001", evaluate_holdout=holdout
+    )
+    assert receipt.status == "completed"
+    assert len(holdout_calls) == 1
+    assert holdout_calls[0]["lookback"] == 6
+    stored = registry.record("GRID-0001")
+    assert stored.body["result"]["acceptance_evaluation"]["passed"] is True
+    selected = [
+        attempt for attempt in stored.body["attempted_configs"]
+        if attempt["outcome"]["selected"]
+    ]
+    assert len(selected) == 1
+    assert selected[0]["outcome"]["holdout_net_mean"] == 0.002
+    assert report["selected"]["lookback"] == 6
+    assert registry.holdout_evaluation(stored.body["holdout_key"]) is not None
+    with pytest.raises(ExperimentError, match="already terminal"):
+        grid_search(
+            _spec(), _evaluate, registry, "GRID-0001", evaluate_holdout=holdout
+        )
+
+
+def test_grid_search_refuses_without_criteria_or_holdout_evaluator(
+    tmp_path, _grid_calendar
+):
+    calls: list[dict] = []
+
+    def evaluate(config: dict) -> dict:
+        calls.append(config)
+        return _evaluate(config)
+
+    registry = ExperimentRegistry(tmp_path / "registry.sqlite3")
+    record = _registered()
+    record.pop("acceptance_criteria")
+    registry.register(record)
+    with pytest.raises(ExperimentError, match="acceptance_criteria are required"):
+        grid_search(
+            _spec(), evaluate, registry, "GRID-0001", evaluate_holdout=_holdout_evaluate
+        )
+    assert calls == []
+    assert registry.holdout_evaluation(record["holdout_key"]) is None
+
+    second = ExperimentRegistry(tmp_path / "second.sqlite3")
+    second_record = _registered()
+    second.register(second_record)
+    with pytest.raises(ExperimentError, match="requires an evaluate_holdout"):
+        grid_search(_spec(), evaluate, second, "GRID-0001")
+    assert calls == []
+    assert second.holdout_evaluation(second_record["holdout_key"]) is None
+
+
+def test_grid_search_rejects_holdout_keys_in_validation(tmp_path, _grid_calendar):
+    registry = ExperimentRegistry(tmp_path / "registry.sqlite3")
+    record = _registered()
+    registry.register(record)
+
+    def leaking_evaluate(config: dict) -> dict:
+        outcome = _evaluate(config)
+        outcome["holdout_net_mean"] = 1.0
+        return outcome
+
+    with pytest.raises(ExperimentError, match="holdout keys"):
+        grid_search(
+            _spec(),
+            leaking_evaluate,
+            registry,
+            "GRID-0001",
+            evaluate_holdout=_holdout_evaluate,
+        )
+    assert registry.record("GRID-0001").status == "registered"
+    assert registry.holdout_evaluation(record["holdout_key"]) is None
+
+
+def test_grid_search_impossible_sharpe_criterion_rejects(tmp_path, _grid_calendar):
+    registry = ExperimentRegistry(tmp_path / "registry.sqlite3")
+    record = _registered()
+    record["acceptance_criteria"] = build_acceptance_criteria(
+        minimum_holdout_sharpe=999.0,
+        require_statistical_significance=False,
+    )
+    registry.register(record)
+    _, receipt = grid_search(
+        _spec(),
+        _evaluate,
+        registry,
+        "GRID-0001",
+        evaluate_holdout=lambda config: {
+            "holdout_net_mean": 0.002,
+            "holdout_sharpe": 1.0,
+            "holdout_p_value": 0.01,
+        },
+    )
+    assert receipt.status == "rejected"
+    evaluation = registry.record("GRID-0001").body["result"]["acceptance_evaluation"]
+    assert evaluation["passed"] is False
+    assert evaluation["checks"]["holdout_sharpe"] is False
+    assert registry.verify_integrity()["record_count"] == 2
