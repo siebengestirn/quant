@@ -463,6 +463,13 @@ Quote MarketQuoteFor(const OrderIntent& order) {
   quote.ask_qty = 1000000;
   quote.bid_qty = 1000000;
   quote.sequence = 7;
+  // Deterministic fixture provenance: authorization and snapshot quotes are
+  // built by separate MarketQuoteFor calls, and R9-017 binds the observed-at
+  // time, so a wall-clock-derived value would flake across millisecond
+  // boundaries. Freshness still uses the now-based provider timestamps.
+  quote.provenance_capture_sha256 = Sha256Hex("TEST-ONLY-QUOTE-FIXTURE");
+  quote.provenance_entitlement_ref = "TEST-ONLY-FIXTURE-ENTITLEMENT";
+  quote.provenance_observed_at_ms = 1700000000000LL;
   return quote;
 }
 
