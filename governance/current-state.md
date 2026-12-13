@@ -76,8 +76,19 @@ below; production and independent acceptance remain absent.
   zero store transitions and zero transport calls.
 - Fourteen non-PostgreSQL CTest tests passed; the separate PostgreSQL execution
   test also passed, covering all 15 configured tests.
-- PostgreSQL execution integration on Release and ASan/UBSan: **334 passed, 0
+- PostgreSQL execution integration on Release and ASan/UBSan: **370 passed, 0
   failures** on each lane.
+- Adversarial acceptance (TD-044 to TD-047, local):
+  `RunAdversarialAcceptanceIntegration` pins stale/invalid trust commit
+  rejection (not-yet-valid permission, expired authorization,
+  proposal/route binding mismatch, understated reservation, out-of-scope,
+  over-route-max), risk-authorization replay consumption, fabricated-fill
+  rejection (forged token, extra field, side mismatch, wrong proposal,
+  cash overrun) with zero accounting effects, and UNKNOWN
+  no-redispatch plus projection reconstruction after store reopen. Runs
+  against a disposable loopback PostgreSQL cluster created for the test;
+  the fixture verifier remains test-only and production trust/broker
+  evidence remains open.
 - Signed admission on Release and ASan/UBSan: **32 passed, 0 failures** on each
   lane, including 21 PostgreSQL checks.
 - ASan/UBSan component checks: signed artifacts 136, trust root 8,
