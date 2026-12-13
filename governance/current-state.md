@@ -343,7 +343,7 @@ real money disabled. Milestone status against that contract:
 | NP-02 qualified daily data release | In progress locally (evidence register next); authoritative captures external |
 | NP-03 research acceptance engine | Structured acceptance criteria, registered-cost/threshold authority, research-job register-before-execute and one-time sealed-holdout consumption implemented locally; TD-004 remains open and no strategy accepted |
 | NP-04 portfolio construction | Estimators plus volatility/turnover constraints implemented locally; integration pending NP-03 |
-| NP-05 paper/shadow operation | Not yet an operational product |
+| NP-05 paper/shadow operation | Daily paper runner implemented locally (next-open target-weight execution, Decimal accounting, schema-validated run records); continuous/session operation pending NP-02 authoritative data |
 | NP-06 production broker execution | Blocked on NP-05 and external gates (TD-044–049) |
 | NP-07 production infrastructure/DR | Pending NP-06; `NirnayRuntime` not implemented |
 | NP-08 independent G3/G8 | External; NOT ACCEPTED |
