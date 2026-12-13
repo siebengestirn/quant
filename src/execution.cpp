@@ -4105,10 +4105,34 @@ void PostgresExecutionStore::VerifyProjection() {
   verification.Commit();
 }
 
+ConfigDispatchAuthorizationPolicy::ConfigDispatchAuthorizationPolicy(
+    quant::Config config,
+    quant::ComplianceGateState gate)
+    : config_(std::move(config)), gate_(std::move(gate)) {
+}
+
+bool ConfigDispatchAuthorizationPolicy::AuthorizeDispatch(
+    const RoutePermission& permission,
+    std::string* error) const {
+  (void)permission;
+  if (!config_.live_trading_enabled || config_.mode != quant::Mode::kLive) {
+    if (error != nullptr)
+      *error = "LIVE_TRADING_ENABLED=false or EXECUTION_MODE is not LIVE";
+    return false;
+  }
+  // LiveRouteAuthorized currently returns false unconditionally. Keeping this
+  // call here makes the root approval chain mandatory for future composition.
+  return quant::LiveRouteAuthorized(gate_, error);
+}
+
 ExecutionGateway::ExecutionGateway(ExecutionStore& store,
                                    const RouteAuthorizationVerifier& verifier,
-                                   RouteTransport* transport)
-    : store_(store), verifier_(verifier), transport_(transport) {
+                                   RouteTransport* transport,
+                                   const DispatchAuthorizationPolicy* policy)
+    : store_(store),
+      verifier_(verifier),
+      transport_(transport),
+      policy_(policy) {
 }
 
 CommittedOrder ExecutionGateway::Dispatch(const CommittedOrder& command,
@@ -4119,6 +4143,28 @@ CommittedOrder ExecutionGateway::Dispatch(const CommittedOrder& command,
   if (transport_ == nullptr) {
     if (error != nullptr)
       *error = "LIVE_ROUTE_DISABLED: no independently qualified transport";
+    return command;
+  }
+  if (policy_ == nullptr) {
+    if (error != nullptr)
+      *error = "LIVE_ROUTE_DISABLED: no dispatch authorization policy";
+    return command;
+  }
+  bool authorized = false;
+  std::string policy_error;
+  try {
+    authorized = policy_->AuthorizeDispatch(permission, &policy_error);
+  } catch (...) {
+    if (error != nullptr)
+      *error = "LIVE_ROUTE_DISABLED: dispatch authorization policy failure";
+    return command;
+  }
+  if (!authorized) {
+    if (error != nullptr) {
+      *error = policy_error.empty()
+                   ? "LIVE_ROUTE_DISABLED: dispatch authorization rejected"
+                   : "LIVE_ROUTE_DISABLED: " + policy_error.substr(0, 256);
+    }
     return command;
   }
   // Transport receives only values reconstructed from committed DB state.

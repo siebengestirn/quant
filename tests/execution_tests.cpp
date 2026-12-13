@@ -104,6 +104,29 @@ class FixtureVerifier final : public nirnay::OrderAdmissionVerifier {
   mutable std::vector<nirnay::ActiveAdmissionOrder> observed_active_orders;
 };
 
+class FixtureDispatchPolicy final : public nirnay::DispatchAuthorizationPolicy {
+ public:
+  explicit FixtureDispatchPolicy(bool allowed, bool throws = false)
+      : allowed(allowed), throws(throws) {
+  }
+
+  bool AuthorizeDispatch(const RoutePermission&,
+                         std::string* error) const override {
+    ++calls;
+    if (throws)
+      throw std::runtime_error("fixture policy failure");
+    if (!allowed && error != nullptr)
+      *error = "fixture dispatch policy denied";
+    return allowed;
+  }
+
+  bool allowed;
+  bool throws;
+  mutable std::atomic<int> calls{0};
+};
+
+FixtureDispatchPolicy allow_dispatch(true);
+
 class ScriptedTransport final : public RouteTransport {
  public:
   explicit ScriptedTransport(PostgresExecutionStore& store,
@@ -199,6 +222,70 @@ class ThrowTransport final : public RouteTransport {
     throw std::runtime_error("broker disconnected with \"uncertain\" result");
   }
   int calls = 0;
+};
+
+class UnexpectedDispatchStore final : public nirnay::ExecutionStore {
+ public:
+  nirnay::CommittedOrder CommitAuthorizedOrder(
+      const RoutePermission&,
+      const RiskAuthorization&,
+      const OrderProposal&,
+      const nirnay::RouteAuthorizationVerifier&) override {
+    Fail();
+  }
+
+  std::optional<nirnay::CommittedOrder> QueryCommittedOrder(
+      const std::string&) override {
+    return std::nullopt;
+  }
+
+  nirnay::PreparedDispatch BeginDispatch(
+      const nirnay::CommittedOrder&,
+      const OrderProposal&,
+      const RoutePermission&,
+      const nirnay::RouteAuthorizationVerifier&,
+      const std::string&) override {
+    ++begin_calls;
+    Fail();
+  }
+
+  nirnay::CommittedOrder CompleteDispatch(
+      const nirnay::CommittedOrder&,
+      const TransportResult&) override {
+    Fail();
+  }
+
+  nirnay::CommittedOrder HeartbeatDispatch(
+      const nirnay::CommittedOrder&, const std::string&) override {
+    Fail();
+  }
+
+  nirnay::CommittedOrder RecoverAbandonedDispatch(
+      const std::string&, const std::string&) override {
+    Fail();
+  }
+
+  nirnay::CommittedOrder ExpireUndispatchedOrder(
+      const std::string&) override {
+    Fail();
+  }
+
+  nirnay::ExecutionIngestResult IngestBrokerExecution(
+      const nirnay::BrokerExecutionEvidence&,
+      const nirnay::BrokerExecutionVerifier&) override {
+    Fail();
+  }
+
+  void VerifyProjection() override {
+    Fail();
+  }
+
+  int begin_calls = 0;
+
+ private:
+  [[noreturn]] static void Fail() {
+    throw std::logic_error("unexpected dispatch store transition");
+  }
 };
 
 // Test-only evidence authenticator. Production callers must provide a real
@@ -577,7 +664,7 @@ void ExpectCorruptDispatchRejected(const std::string& suffix,
       "AND status='RELEASED'",
       proposal.proposal_id);
   ScriptedTransport transport(store, TransportResult::Outcome::kAcknowledged);
-  ExecutionGateway gateway(store, verifier, &transport);
+  ExecutionGateway gateway(store, verifier, &transport, &allow_dispatch);
   std::string error;
   bool rejected = false;
   try {
@@ -877,7 +964,8 @@ void RunExternalIdentifierReadIntegration() {
       verifier);
   ScriptedTransport rejected_transport(store,
                                        TransportResult::Outcome::kRejected);
-  ExecutionGateway rejected_gateway(store, verifier, &rejected_transport);
+  ExecutionGateway rejected_gateway(
+      store, verifier, &rejected_transport, &allow_dispatch);
   const CommittedOrder rejected_order =
       rejected_gateway.Dispatch(rejected_commit,
                                 rejected_proposal,
@@ -967,7 +1055,8 @@ void RunReservationRaceIntegration() {
         }
       } thread_transport;
       thread_transport.calls = &transport_calls;
-      ExecutionGateway gateway(thread_store, verifier, &thread_transport);
+      ExecutionGateway gateway(
+          thread_store, verifier, &thread_transport, &allow_dispatch);
       std::string error;
       (void)gateway.Dispatch(
           committed, proposal, permission, "worker-lock", &error);
@@ -1073,7 +1162,7 @@ void RunDispatchExpiryContentionIntegration() {
   PQclear(result);
   ScriptedTransport transport(worker_store,
                               TransportResult::Outcome::kAcknowledged);
-  ExecutionGateway gateway(worker_store, verifier, &transport);
+  ExecutionGateway gateway(worker_store, verifier, &transport, &allow_dispatch);
   std::atomic<bool> dispatched{false};
   std::atomic<bool> finished{false};
   std::string error;
@@ -1722,7 +1811,7 @@ void RunConcurrentVerificationIntegration() {
     }
     ScriptedTransport transport(dispatcher,
                                 TransportResult::Outcome::kAcknowledged);
-    ExecutionGateway gateway(dispatcher, verifier, &transport);
+    ExecutionGateway gateway(dispatcher, verifier, &transport, &allow_dispatch);
     std::atomic<bool> start{false};
     std::atomic<int> dispatch_errors{0};
     std::atomic<int> verify_errors{0};
@@ -2882,7 +2971,7 @@ void RunPhaseZeroIntegration() {
         proposal,
         verifier);
     ErrorTransport transport;
-    ExecutionGateway gateway(store, verifier, &transport);
+    ExecutionGateway gateway(store, verifier, &transport, &allow_dispatch);
     const CommittedOrder unknown = gateway.Dispatch(
         committed, proposal, permission, "worker-transport-error", &error);
     Check(
@@ -2908,7 +2997,7 @@ void RunPhaseZeroIntegration() {
         proposal,
         verifier);
     ThrowTransport transport;
-    ExecutionGateway gateway(store, verifier, &transport);
+    ExecutionGateway gateway(store, verifier, &transport, &allow_dispatch);
     const CommittedOrder unknown = gateway.Dispatch(
         committed, proposal, permission, "worker-transport-throw", &error);
     Check(
@@ -2946,7 +3035,7 @@ void RunPhaseZeroIntegration() {
               retry.journal_sequence == committed.journal_sequence,
           "exact retry returns the committed order after proposal expiry");
     ScriptedTransport transport(store, TransportResult::Outcome::kAcknowledged);
-    ExecutionGateway gateway(store, verifier, &transport);
+    ExecutionGateway gateway(store, verifier, &transport, &allow_dispatch);
     bool dispatch_rejected = false;
     try {
       (void)gateway.Dispatch(
@@ -3001,7 +3090,7 @@ void RunPhaseZeroIntegration() {
         proposal,
         verifier);
     ScriptedTransport transport(store, TransportResult::Outcome::kAcknowledged);
-    ExecutionGateway gateway(store, verifier, &transport);
+    ExecutionGateway gateway(store, verifier, &transport, &allow_dispatch);
     const std::string nul_worker("bad\0worker", 10);
     bool rejected = false;
     try {
@@ -3065,7 +3154,7 @@ void RunApiEvidenceClosureIntegration() {
     ContractTransport transport;
     transport.supplied = supplied;
     transport.transport_error = transport_error;
-    ExecutionGateway gateway(store, verifier, &transport);
+    ExecutionGateway gateway(store, verifier, &transport, &allow_dispatch);
     return std::make_pair(
         gateway.Dispatch(
             committed, proposal, permission, "worker-evidence", &error),
@@ -3279,7 +3368,7 @@ void RunEvidenceIntegrityIntegration() {
     ContractTransport transport;
     transport.supplied = input;
     transport.transport_error = diagnostic;
-    ExecutionGateway gateway(store, verifier, &transport);
+    ExecutionGateway gateway(store, verifier, &transport, &allow_dispatch);
     return std::make_pair(gateway.Dispatch(committed,
                                            proposal,
                                            permission,
@@ -3889,6 +3978,89 @@ void RunFinancialLifecycleIntegration() {
   store.VerifyProjection();
 }
 
+void RunDispatchInterlockOffline() {
+  FixtureVerifier verifier;
+  UnexpectedDispatchStore store;
+  ContractTransport transport;
+  const OrderProposal proposal = Proposal("dispatch-interlock-offline");
+  const RoutePermission permission = Permission();
+  CommittedOrder command;
+  command.proposal_id = proposal.proposal_id;
+  command.status = "COMMITTED";
+  std::string error;
+
+  ExecutionGateway missing_policy(store, verifier, &transport);
+  const CommittedOrder missing = missing_policy.Dispatch(
+      command, proposal, permission, "offline-worker", &error);
+  Check(missing.status == "COMMITTED" && store.begin_calls == 0 &&
+            transport.calls == 0 &&
+            error.find("LIVE_ROUTE_DISABLED") != std::string::npos,
+        "missing dispatch policy blocks store and transport side effects");
+
+  FixtureDispatchPolicy denied_policy(false);
+  ExecutionGateway denied(store, verifier, &transport, &denied_policy);
+  error.clear();
+  const CommittedOrder denied_result = denied.Dispatch(
+      command, proposal, permission, "offline-worker", &error);
+  Check(denied_result.status == "COMMITTED" && store.begin_calls == 0 &&
+            transport.calls == 0 && denied_policy.calls == 1 &&
+            error.find("LIVE_ROUTE_DISABLED") != std::string::npos,
+        "denied dispatch policy blocks store and transport side effects");
+
+  FixtureDispatchPolicy throwing_policy(false, true);
+  ExecutionGateway throwing(store, verifier, &transport, &throwing_policy);
+  error.clear();
+  const CommittedOrder throwing_result = throwing.Dispatch(
+      command, proposal, permission, "offline-worker", &error);
+  Check(throwing_result.status == "COMMITTED" && store.begin_calls == 0 &&
+            transport.calls == 0 && throwing_policy.calls == 1 &&
+            error.find("LIVE_ROUTE_DISABLED") != std::string::npos,
+        "throwing dispatch policy fails closed before side effects");
+
+  quant::ComplianceGateState gate;
+  gate.written_broker_approval = true;
+  gate.compliance_signoff = true;
+  gate.operational_risk_signoff = true;
+  gate.sandbox_certified = true;
+  gate.approval_ref = "OFFLINE-SIGN-OFF";
+  quant::Config config;
+  nirnay::ConfigDispatchAuthorizationPolicy config_policy(config, gate);
+  ExecutionGateway config_disabled(store, verifier, &transport, &config_policy);
+  error.clear();
+  const CommittedOrder config_result = config_disabled.Dispatch(
+      command, proposal, permission, "offline-worker", &error);
+  Check(config_result.status == "COMMITTED" && store.begin_calls == 0 &&
+            transport.calls == 0 &&
+            error.find("LIVE_TRADING_ENABLED") != std::string::npos,
+        "root disabled flags block an injected transport before side effects");
+
+  config.live_trading_enabled = true;
+  config.mode = quant::Mode::kLive;
+  nirnay::ConfigDispatchAuthorizationPolicy live_looking_policy(config, gate);
+  ExecutionGateway live_looking(
+      store, verifier, &transport, &live_looking_policy);
+  error.clear();
+  const CommittedOrder live_result = live_looking.Dispatch(
+      command, proposal, permission, "offline-worker", &error);
+  Check(live_result.status == "COMMITTED" && store.begin_calls == 0 &&
+            transport.calls == 0 &&
+            error.find("LIVE_ROUTE_DISABLED") != std::string::npos,
+        "complete live-looking approval remains disabled in this build");
+
+  FixtureDispatchPolicy allowed_policy(true);
+  ExecutionGateway allowed(store, verifier, &transport, &allowed_policy);
+  bool reached_store = false;
+  try {
+    (void)allowed.Dispatch(
+        command, proposal, permission, "offline-worker", &error);
+  } catch (const std::logic_error&) {
+    reached_store = true;
+  }
+  Check(reached_store && store.begin_calls == 1 && transport.calls == 0 &&
+            allowed_policy.calls == 1,
+        "explicit test policy reaches the store before any transport call");
+}
+
 void RunIntegration() {
   const FixtureVerifier verifier;
   PostgresExecutionStore store(std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
@@ -3924,7 +4096,8 @@ void RunIntegration() {
   // and must leave the committed order dispatchable with its original values.
   ScriptedTransport battery_transport(store,
                                       TransportResult::Outcome::kAcknowledged);
-  ExecutionGateway battery_gateway(store, verifier, &battery_transport);
+  ExecutionGateway battery_gateway(
+      store, verifier, &battery_transport, &allow_dispatch);
   auto expect_reject = [&](const CommittedOrder& c,
                            const OrderProposal& pr,
                            const RoutePermission& pe,
@@ -4051,7 +4224,7 @@ void RunIntegration() {
   ScriptedTransport acknowledged_transport(
       store, TransportResult::Outcome::kAcknowledged);
   ExecutionGateway acknowledged_gateway(
-      store, verifier, &acknowledged_transport);
+      store, verifier, &acknowledged_transport, &allow_dispatch);
   const CommittedOrder acknowledged = acknowledged_gateway.Dispatch(
       committed, proposal, permission, "worker-1", &error);
   Check(acknowledged.status == "ACKNOWLEDGED" &&
@@ -4100,7 +4273,8 @@ void RunIntegration() {
       permission, ambiguous_authorization, ambiguous_proposal, verifier);
   ScriptedTransport ambiguous_transport(store,
                                         TransportResult::Outcome::kAmbiguous);
-  ExecutionGateway ambiguous_gateway(store, verifier, &ambiguous_transport);
+  ExecutionGateway ambiguous_gateway(
+      store, verifier, &ambiguous_transport, &allow_dispatch);
   const CommittedOrder unknown = ambiguous_gateway.Dispatch(
       ambiguous_commit, ambiguous_proposal, permission, "worker-2", &error);
   Check(unknown.status == "UNKNOWN" && ambiguous_transport.calls == 1,
@@ -4167,7 +4341,8 @@ void RunIntegration() {
     std::this_thread::sleep_for(std::chrono::seconds(3));
     ScriptedTransport short_transport(store,
                                       TransportResult::Outcome::kAcknowledged);
-    ExecutionGateway short_gateway(store, verifier, &short_transport);
+    ExecutionGateway short_gateway(
+        store, verifier, &short_transport, &allow_dispatch);
     bool expired_rejected = false;
     try {
       (void)short_gateway.Dispatch(
@@ -4207,7 +4382,8 @@ void RunIntegration() {
     PQfinish(connection);
     ScriptedTransport tamper_transport(store,
                                        TransportResult::Outcome::kAcknowledged);
-    ExecutionGateway tamper_gateway(store, verifier, &tamper_transport);
+    ExecutionGateway tamper_gateway(
+        store, verifier, &tamper_transport, &allow_dispatch);
     bool tamper_rejected = false;
     try {
       (void)tamper_gateway.Dispatch(
@@ -4254,7 +4430,8 @@ void RunIntegration() {
           }
         } transport;
         transport.total = &transport_calls;
-        ExecutionGateway gateway(thread_store, verifier, &transport);
+        ExecutionGateway gateway(
+            thread_store, verifier, &transport, &allow_dispatch);
         (void)gateway.Dispatch(
             race_commit, race_proposal, permission, "worker-race", &error);
         successes.fetch_add(1);
@@ -4309,6 +4486,7 @@ void RunIntegration() {
 
 int main() {
   try {
+    RunDispatchInterlockOffline();
     const OrderProposal proposal = Proposal("unit");
     nirnay::ValidateOrderProposal(proposal, NowNs());
     Check(true, "valid proposal passes offline validation");

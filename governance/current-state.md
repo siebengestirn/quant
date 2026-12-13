@@ -47,6 +47,9 @@ fresh local verification performed for the G0 correction is separately scoped
 below; production and independent acceptance remain absent.
 
 - Native C++ checks under ASan/UBSan: **14,811 passed, 0 failures**.
+- ExecutionGateway interlock checks passed on Release, ASan/UBSan, and the
+  q-enabled build: missing, denied, throwing, and root-disabled policies cause
+  zero store transitions and zero transport calls.
 - Fourteen non-PostgreSQL CTest tests passed; the separate PostgreSQL execution
   test also passed, covering all 15 configured tests.
 - PostgreSQL execution integration on Release and ASan/UBSan: **334 passed, 0
@@ -178,9 +181,10 @@ working tree or a current release.
 
 ## Remaining production blockers
 
-1. A universal ExecutionGateway dispatch interlock that enforces disabled or
-   unauthorized policy before any non-null production transport can be called
-   (`TD-052` / `SEC-024`). Missing composition alone is not the target control.
+1. Production composition and independent qualification of the new default-deny
+   ExecutionGateway interlock (`TD-052` / `SEC-024`). Offline tests prove that
+   missing, denied, throwing, and root-disabled policies cause no store or
+   transport calls; no production transport exists.
 2. Actual Upstox order/fill transport, response schemas, a production execution
    verifier, and UNKNOWN reconciliation.
 3. Authenticated production trust-root distribution, key custody, and rotation.

@@ -218,6 +218,28 @@ class RouteTransport {
                                  std::string* error) = 0;
 };
 
+class DispatchAuthorizationPolicy {
+ public:
+  virtual ~DispatchAuthorizationPolicy() = default;
+  // Read-only process policy. It must not mutate financial state or call a
+  // transport; the gateway invokes it before any dispatch transition.
+  virtual bool AuthorizeDispatch(const RoutePermission& permission,
+                                 std::string* error) const = 0;
+};
+
+class ConfigDispatchAuthorizationPolicy final
+    : public DispatchAuthorizationPolicy {
+ public:
+  ConfigDispatchAuthorizationPolicy(quant::Config config,
+                                    quant::ComplianceGateState gate);
+  bool AuthorizeDispatch(const RoutePermission& permission,
+                         std::string* error) const override;
+
+ private:
+  quant::Config config_;
+  quant::ComplianceGateState gate_;
+};
+
 class ExecutionStore {
  public:
   virtual ~ExecutionStore() = default;
@@ -296,7 +318,8 @@ class ExecutionGateway {
  public:
   ExecutionGateway(ExecutionStore& store,
                    const RouteAuthorizationVerifier& verifier,
-                   RouteTransport* transport = nullptr);
+                   RouteTransport* transport = nullptr,
+                   const DispatchAuthorizationPolicy* policy = nullptr);
   CommittedOrder Dispatch(const CommittedOrder& command,
                           const OrderProposal& proposal,
                           const RoutePermission& permission,
@@ -307,6 +330,7 @@ class ExecutionGateway {
   ExecutionStore& store_;
   const RouteAuthorizationVerifier& verifier_;
   RouteTransport* transport_;  // No production transport exists by default.
+  const DispatchAuthorizationPolicy* policy_;  // Default deny.
 };
 
 std::string OrderProposalDigest(const OrderProposal& proposal);
