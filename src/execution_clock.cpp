@@ -7,17 +7,17 @@
 namespace nirnay {
 namespace {
 
-bool CheckedSubtract(int64_t left, int64_t right, int64_t* difference) {
+bool CheckedSubtract(int64_t minuend, int64_t subtrahend, int64_t* difference) {
   if (difference == nullptr) {
     return false;
   }
   constexpr int64_t kMin = std::numeric_limits<int64_t>::min();
   constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
-  if ((right > 0 && left < kMin + right) ||
-      (right < 0 && left > kMax + right)) {
+  if ((subtrahend > 0 && minuend < kMin + subtrahend) ||
+      (subtrahend < 0 && minuend > kMax + subtrahend)) {
     return false;
   }
-  *difference = left - right;
+  *difference = minuend - subtrahend;
   return true;
 }
 

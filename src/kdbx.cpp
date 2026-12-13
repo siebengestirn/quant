@@ -500,7 +500,7 @@ bool KdbxClient::QueryJson(const std::string& function,
                                                  ".quant.dbStatusJson",
                                                  ".quant.historicalJson",
                                                  ".quant.instanceJson"};
-  if (kAllowed.count(function) == 0) {
+  if (!kAllowed.contains(function)) {
     if (error)
       *error = "q function not whitelisted: " + function;
     return false;
@@ -679,10 +679,7 @@ bool KdbxClient::Benchmark(std::string* report, std::string* error) {
     quote.receive_timestamp_ms = now;
     quote.quality = "SELFTEST";
     const auto started = std::chrono::steady_clock::now();
-    if (!IngestQuote(quote,
-                     static_cast<uint64_t>(i + 1),
-                     "bench-" + std::to_string(i),
-                     error)) {
+    if (!IngestQuote(quote, i + 1, "bench-" + std::to_string(i), error)) {
       return false;
     }
     latencies_ms.push_back(std::chrono::duration<double, std::milli>(

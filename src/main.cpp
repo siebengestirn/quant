@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -31,7 +32,9 @@
 #include <sstream>
 #include <thread>
 
+#if defined(__APPLE__)
 extern char** environ;
+#endif
 
 namespace quant {
 bool SyncParentDirectory(const std::string& path, std::string* error);
@@ -59,6 +62,8 @@ struct App {
   Journal journal;
   DatasetVerification dataset_status;
   bool ready = false;
+  App() = default;
+  ~App() noexcept = default;
 };
 
 App Initialize(std::string* error) {
@@ -943,12 +948,15 @@ DailyReport BuildReport(App& app, bool* ok) {
   if (app.dataset_status.status != DatasetStatus::kComplete ||
       !app.dataset_status.calendar_verified ||
       !app.dataset_status.errors.empty()) {
-    const std::string reason =
-        !app.dataset_status.calendar_verified
-            ? "calendar authority unverified; observed sessions are not a "
-              "verified exchange calendar"
-        : app.dataset_status.errors.empty() ? "dataset not verified COMPLETE"
-                                            : app.dataset_status.errors.front();
+    std::string reason;
+    if (!app.dataset_status.calendar_verified)
+      reason =
+          "calendar authority unverified; observed sessions are not a "
+          "verified exchange calendar";
+    else if (app.dataset_status.errors.empty())
+      reason = "dataset not verified COMPLETE";
+    else
+      reason = app.dataset_status.errors.front();
     report.decision = "NO TRADE";
     report.decision_reason = "dataset contract failed: " + reason;
     *ok = false;
@@ -1384,5 +1392,13 @@ int RunCli(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
-  return quant::RunCli(argc, argv);
+  try {
+    return quant::RunCli(argc, argv);
+  } catch (const std::exception& exception) {
+    std::cerr << "fatal: " << exception.what() << "\n";
+    return 1;
+  } catch (...) {
+    std::cerr << "fatal: unknown exception\n";
+    return 1;
+  }
 }

@@ -87,7 +87,7 @@ bool VerifySignedRiskAuthorization(const RiskAuthorization& authorization,
     if (artifact.payload.size() != keys.size())
       Fail("signed risk payload is incomplete or has extras");
     for (const auto& [key, value] : artifact.payload)
-      if (keys.count(key) == 0)
+      if (!keys.contains(key))
         Fail("unknown signed risk payload field");
     const std::string authorization_id =
         Text(artifact.payload, "authorization_id");

@@ -1,5 +1,7 @@
 #include "quant.hpp"
 
+#include <ranges>
+
 #include <atomic>
 #include <cerrno>
 #include <charconv>
@@ -71,23 +73,16 @@ namespace {
 bool CaptureDigestWellFormed(std::string_view digest) {
   if (digest.size() != 64)
     return false;
-  for (const char c : digest) {
-    const bool digit = c >= '0' && c <= '9';
-    const bool lower_hex = c >= 'a' && c <= 'f';
-    if (!digit && !lower_hex)
-      return false;
-  }
-  return true;
+  return std::ranges::all_of(digest, [](char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+  });
 }
 
 bool EntitlementRefWellFormed(std::string_view ref) {
   if (ref.empty() || ref.size() > 128)
     return false;
-  for (const unsigned char c : ref) {
-    if (c <= ' ' || c == 127)
-      return false;
-  }
-  return true;
+  return std::ranges::all_of(
+      ref, [](unsigned char c) { return c > ' ' && c != 127; });
 }
 
 }
@@ -286,11 +281,7 @@ bool IsCanonicalUnsignedInteger(std::string_view text) {
     return true;
   if (text.front() < '1' || text.front() > '9')
     return false;
-  for (char c : text) {
-    if (c < '0' || c > '9')
-      return false;
-  }
-  return true;
+  return std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
 }
 
 int64_t IntegerOr(const std::map<std::string, std::string>& values,
@@ -395,7 +386,7 @@ std::string ChecksumHex(std::string_view text) {
   return oss.str();
 }
 
-bool Money::TryFromRupees(double rupees, Money* out) {
+bool Money::TryFromRupees(double rupees, Money* out) noexcept {
   if (out == nullptr || !std::isfinite(rupees))
     return false;
   constexpr double kMaxRupees = 9.0e16;
@@ -408,7 +399,7 @@ bool Money::TryFromRupees(double rupees, Money* out) {
   return true;
 }
 
-Money Money::FromRupees(double rupees) {
+Money Money::FromRupees(double rupees) noexcept {
   Money result;
   if (!TryFromRupees(rupees, &result))
     return Invalid();
@@ -517,7 +508,10 @@ ConfigResult LoadConfig(const std::string& path) {
     if (value.size() >= 2 && value.front() == '"' && value.back() == '"') {
       value = value.substr(1, value.size() - 2);
     }
-    values[section + "." + key] = value;
+    std::string compound_key = section;
+    compound_key += '.';
+    compound_key += key;
+    values[compound_key] = value;
   }
   if (!pending.empty()) {
     result.errors.push_back("unterminated array in config: " + pending);
@@ -627,7 +621,7 @@ std::vector<std::string> ValidateConfig(const Config& config) {
     errors.push_back("INITIAL_CAPITAL_INR must be a valid positive amount");
   }
   auto fraction = [&errors](double value, const char* name) {
-    if (!(value >= 0.0 && value <= 1.0)) {
+    if (value < 0.0 || value > 1.0) {
       errors.push_back(std::string(name) + " must be in [0, 1]");
     }
   };
@@ -652,12 +646,12 @@ std::vector<std::string> ValidateConfig(const Config& config) {
     errors.push_back("SLIPPAGE_BPS must be finite and non-negative");
   }
   if (!std::isfinite(config.stop_loss_fraction) ||
-      !(config.stop_loss_fraction > 0.0 && config.stop_loss_fraction <= 0.5)) {
+      config.stop_loss_fraction <= 0.0 || config.stop_loss_fraction > 0.5) {
     errors.push_back("STOP_LOSS_FRACTION must be finite and in (0, 0.5]");
   }
   if (!std::isfinite(config.max_participation_fraction) ||
-      !(config.max_participation_fraction > 0.0 &&
-        config.max_participation_fraction <= 1.0)) {
+      config.max_participation_fraction <= 0.0 ||
+      config.max_participation_fraction > 1.0) {
     errors.push_back("MAX_PARTICIPATION_FRACTION must be finite and in (0, 1]");
   }
   if (!std::isfinite(config.min_traded_value_inr) ||
@@ -665,7 +659,7 @@ std::vector<std::string> ValidateConfig(const Config& config) {
       config.min_traded_value_inr > 1.0e12) {
     errors.push_back("MIN_TRADED_VALUE_INR must be finite and bounded");
   }
-  if (config.queue_capacity == 0 || config.queue_capacity > (1u << 20)) {
+  if (config.queue_capacity == 0 || config.queue_capacity > (1U << 20)) {
     errors.push_back("QUEUE_CAPACITY must be in [1, 1048576]");
   }
   if (config.stale_quote_seconds <= 0 || config.stale_quote_seconds > 86400) {
@@ -677,7 +671,7 @@ std::vector<std::string> ValidateConfig(const Config& config) {
   if (config.kdbx.timeout_ms <= 0 || config.kdbx.timeout_ms > 3600000) {
     errors.push_back("KDB-X timeout must be in [1, 3600000]");
   }
-  if (config.kdbx.batch_size == 0 || config.kdbx.batch_size > (1u << 20)) {
+  if (config.kdbx.batch_size == 0 || config.kdbx.batch_size > (1U << 20)) {
     errors.push_back("KDB-X batch size must be in [1, 1048576]");
   }
   if (config.data_dir.empty() || config.journal_path.empty() ||
@@ -921,7 +915,7 @@ bool CostAggregator::RecognizeExecution(const std::string& symbol,
       *error = "execution requires symbol and session identity";
     return false;
   }
-  if (!(delivery && !is_buy))
+  if (!delivery || is_buy)
     return true;
   const std::string key = session + "|" + symbol;
   if (dp_charged_.find(key) != dp_charged_.end())
@@ -1271,13 +1265,14 @@ bool InstrumentClassFromTaxonomyName(std::string_view name,
       {"COMMODITY_OPTION", InstrumentClass::kCommodityOption},
       {"OTHER_APPROVED", InstrumentClass::kOtherApproved},
   };
-  for (const Entry& entry : kEntries) {
-    if (name == entry.name) {
-      *out = entry.value;
-      return true;
-    }
-  }
-  return false;
+  const auto* const found = std::find_if(
+      std::begin(kEntries), std::end(kEntries), [&name](const Entry& entry) {
+        return name == entry.name;
+      });
+  if (found == std::end(kEntries))
+    return false;
+  *out = found->value;
+  return true;
 }
 
 InstrumentClass MigrateLegacyInstrumentClass(InstrumentClass instrument_class) {
@@ -1565,14 +1560,17 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
       const int64_t source_ordinal =
           source == nullptr ? unknown_ordinal : source->as_int(unknown_ordinal);
 
-      const int bounded_source =
-          source_ordinal <
-                      static_cast<int64_t>(std::numeric_limits<int>::min()) ||
-                  source_ordinal >
-                      static_cast<int64_t>(std::numeric_limits<int>::max())
-              ? std::numeric_limits<int>::max()
-              : static_cast<int>(source_ordinal);
-      quote.source = static_cast<Provider>(bounded_source);
+      if (source_ordinal < 0 ||
+          source_ordinal > static_cast<int64_t>(Provider::kUnknown)) {
+        result.status = PipelineStatus::kFailed;
+        result.detail =
+            "replayed quote has an inadmissible source: market data "
+            "source is not an allowed provider";
+        if (error)
+          *error = result.detail;
+        return result;
+      }
+      quote.source = static_cast<Provider>(source_ordinal);
       auto number = [&payload](const char* field) {
         const Json* value = payload.Find(field);
         return value == nullptr ? 0.0 : value->as_double(0.0);
@@ -1608,8 +1606,7 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
           entitlement == nullptr ? "" : entitlement->as_string();
       const Json* observed_at = payload.Find("provenance_observed_at_ms");
       quote.provenance_observed_at_ms =
-          observed_at == nullptr ? 0
-                                 : static_cast<int64_t>(observed_at->as_int(0));
+          observed_at == nullptr ? 0 : observed_at->as_int(0);
       std::string admissibility_error;
       if (!SourceAdmissible(quote, &admissibility_error)) {
         result.status = PipelineStatus::kFailed;
@@ -1650,14 +1647,17 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
         observed.symbol = symbol == nullptr ? "" : symbol->as_string();
         const int64_t raw_source =
             source->as_int(static_cast<int64_t>(Provider::kUnknown));
-        const int bounded_source =
-            raw_source <
-                        static_cast<int64_t>(std::numeric_limits<int>::min()) ||
-                    raw_source >
-                        static_cast<int64_t>(std::numeric_limits<int>::max())
-                ? std::numeric_limits<int>::max()
-                : static_cast<int>(raw_source);
-        observed.source = static_cast<Provider>(bounded_source);
+        if (raw_source < 0 ||
+            raw_source > static_cast<int64_t>(Provider::kUnknown)) {
+          result.status = PipelineStatus::kFailed;
+          result.detail =
+              "replayed candle has an inadmissible source: market data "
+              "source is not an allowed provider";
+          if (error)
+            *error = result.detail;
+          return result;
+        }
+        observed.source = static_cast<Provider>(raw_source);
         observed.last = candle.close;
         observed.bid = std::min(candle.open, candle.close);
         observed.ask = std::max(candle.open, candle.close);
@@ -1681,9 +1681,7 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
             entitlement == nullptr ? "" : entitlement->as_string();
         const Json* observed_at = payload.Find("provenance_observed_at_ms");
         observed.provenance_observed_at_ms =
-            observed_at == nullptr
-                ? 0
-                : static_cast<int64_t>(observed_at->as_int(0));
+            observed_at == nullptr ? 0 : observed_at->as_int(0);
         std::string admissibility_error;
         if (!SourceAdmissible(observed, &admissibility_error)) {
           result.status = PipelineStatus::kFailed;
@@ -2506,9 +2504,13 @@ Portfolio::Transaction::Transaction(Portfolio* owner)
 }
 
 Portfolio::Transaction::~Transaction() {
-  if (!committed_ && owner_ != nullptr) {
-    owner_->ledger_ = prior_ledger_;
-    owner_->positions_ = prior_positions_;
+  try {
+    if (!committed_ && owner_ != nullptr) {
+      owner_->ledger_ = prior_ledger_;
+      owner_->positions_ = prior_positions_;
+    }
+  } catch (...) {
+    std::abort();
   }
 }
 
@@ -3225,7 +3227,7 @@ std::shared_ptr<const ExchangeCalendar> ExchangeCalendar::Load(
   struct stat status{};
   std::string content;
   bool read_ok = fstat(fd, &status) == 0 && S_ISREG(status.st_mode) &&
-                 status.st_size >= 0 && status.st_size <= 16 * 1024 * 1024 &&
+                 status.st_size >= 0 && status.st_size <= 16LL * 1024 * 1024 &&
                  (status.st_mode & 0022) == 0;
   char buffer[16384];
   while (read_ok) {
@@ -3785,7 +3787,7 @@ RiskAuthorization RiskEngine::Authorize(const Signal& signal,
   auth.max_notional_paise_ = notional;
   auth.policy_version_ = state_->policy_version;
   auth.state_revision_ = state_->journal_sequence;
-  constexpr int64_t kAuthorizationTtlMs = 5 * 60 * 1000;
+  constexpr int64_t kAuthorizationTtlMs = 5LL * 60 * 1000;
   if (!money_detail::CheckedAdd(now_ms, kAuthorizationTtlMs, &auth.expiry_ms_))
     return auth;
   auth.signature_ = auth.ComputeSignature();
@@ -3988,7 +3990,7 @@ uint64_t Checksum(std::string_view text) {
 namespace {
 
 constexpr int32_t kSupportedSchemaVersion = 1;
-constexpr size_t kMaxEventPayloadBytes = 1u << 20;
+constexpr size_t kMaxEventPayloadBytes = 1U << 20;
 
 bool ValidateEventFields(const Event& event, std::string* error) {
   auto reject = [error](const char* message) {
@@ -4183,7 +4185,7 @@ bool ProvablyIncompleteJournalTail(const std::string& tail,
         break;
       }
       case 4:
-        if (value != "1" && !(value.empty() && !terminated))
+        if (value != "1" && (!value.empty() || terminated))
           return reject("incomplete journal tail has an invalid schema");
         break;
       case 5:
@@ -4289,9 +4291,13 @@ bool Journal::Open(const std::string& path, std::string* error) {
   path_ = path;
   healthy_ = false;
   const size_t slash = path_.find_last_of('/');
-  std::string directory = slash == std::string::npos
-                              ? "."
-                              : (slash == 0 ? "/" : path_.substr(0, slash));
+  std::string directory;
+  if (slash == std::string::npos)
+    directory = ".";
+  else if (slash == 0)
+    directory = "/";
+  else
+    directory = path_.substr(0, slash);
   if (slash != std::string::npos)
     std::filesystem::create_directories(directory);
   journal_name_ = slash == std::string::npos ? path_ : path_.substr(slash + 1);
@@ -4400,10 +4406,10 @@ bool Journal::Open(const std::string& path, std::string* error) {
   }
   std::vector<Event> existing;
   std::string validation_error;
-  size_t committed_size = content.size();
   if (!content.empty() && content.back() != '\n') {
     const size_t last_newline = content.rfind('\n');
-    committed_size = last_newline == std::string::npos ? 0 : last_newline + 1;
+    const size_t committed_size =
+        last_newline == std::string::npos ? 0 : last_newline + 1;
     const std::string tail = content.substr(committed_size);
     const std::string prefix = content.substr(0, committed_size);
     if (!DecodeCommittedJournal(prefix, &existing, &validation_error)) {
@@ -4457,8 +4463,12 @@ void Journal::Close() {
   journal_inode_ = 0;
 }
 
-Journal::~Journal() {
-  Close();
+Journal::~Journal() noexcept {
+  try {
+    Close();
+  } catch (...) {
+    std::abort();
+  }
 }
 
 bool Journal::Append(Event* event, std::string* error) {
@@ -4971,8 +4981,8 @@ bool Json::as_uinteger(uint64_t* out) const {
   }
   return false;
 }
-std::string Json::as_string(std::string fallback) const {
-  return type_ == Type::kString ? string_ : std::move(fallback);
+std::string Json::as_string(const std::string& fallback) const {
+  return type_ == Type::kString ? string_ : fallback;
 }
 const Json* Json::Find(std::string_view key) const {
   if (type_ != Type::kObject)

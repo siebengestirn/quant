@@ -48,7 +48,7 @@ generation is adopted voluntarily following EO 14028 practice.
 | PO.4 governance | PR-only merges to main, exact-head CI evidence, governance registers |
 | PO.5 environments | Separate research/data/identity/provider/execution authorities; disposable test databases only |
 | PS.1 protect code | Git repository with signed merge history via GitHub PRs; no direct main pushes |
-| PS.2 integrity info | `scripts/generate_sbom.py` CycloneDX SBOM from pinned constraints (EO 14028 practice) |
+| PS.2 integrity info | `scripts/generate_sbom.py` CycloneDX SBOM: pinned Python set, probed native versions, OS/compiler/build provenance, dependency graph, optional artifact SHA-256 (SBOM-02) |
 | PS.3 archive provenance | Release-state evidence records, exact-head test logs, tagged baseline |
 | PW.1 design and PW.2 review | Architecture docs under `docs/architecture/`; PR self-review checklist |
 | PW.4 acquire/create securely | Pinned dependencies only; no unpinned installs in the test environment |
@@ -64,8 +64,11 @@ generation is adopted voluntarily following EO 14028 practice.
   assessor; Indian channels are CERT-In empanelled auditors or
   STQC-ecosystem independent testing. Self-review never substitutes.
 - Hosted native-q and hosted TSan evidence require governed runners.
-- Dependency vulnerability scanning is not yet wired locally or in CI
-  (TD-055); SSDF RV.1/PW.4.4 remain partially met until it is.
+- Dependency vulnerability scanning runs in CI via pinned pip-audit
+  over the pinned constraints (TD-055); native-dependency scanning
+  beyond version recording remains future work.
+- clang-tidy runs in CI at a pinned version with warnings as errors
+  under the adopted check set in `.clang-tidy` (TD-054).
 - SEBI algorithmic-trading, broker, and CERT-In duties bind at the
   production gate (G9) and must be verified against primary texts
   before any live operation. Until then: NO_ROUTE, NO_TRADE,

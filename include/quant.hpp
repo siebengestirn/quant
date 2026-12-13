@@ -96,8 +96,8 @@ class Money {
   static constexpr Money FromPaise(int64_t paise) {
     return Money(paise, true);
   }
-  static Money FromRupees(double rupees);
-  static bool TryFromRupees(double rupees, Money* out);
+  static Money FromRupees(double rupees) noexcept;
+  static bool TryFromRupees(double rupees, Money* out) noexcept;
   static constexpr Money Invalid() {
     return Money(0, false);
   }
@@ -609,12 +609,12 @@ CostBreakdown EstimateCosts(Money turnover,
 
 class CostAggregator {
  public:
-  CostBreakdown Estimate(Money turnover,
-                         bool delivery,
-                         bool is_buy,
-                         double slippage_bps,
-                         const std::string& symbol,
-                         const std::string& session);
+  static CostBreakdown Estimate(Money turnover,
+                                bool delivery,
+                                bool is_buy,
+                                double slippage_bps,
+                                const std::string& symbol,
+                                const std::string& session);
 
   bool RecognizeExecution(const std::string& symbol,
                           const std::string& session,
@@ -1040,7 +1040,7 @@ class Journal {
   const std::string& path() const {
     return path_;
   }
-  ~Journal();
+  ~Journal() noexcept;
 
  private:
   std::string path_;
@@ -1216,7 +1216,7 @@ class Json {
   bool is_exact_integer() const {
     return type_ == Type::kInteger || type_ == Type::kUInteger;
   }
-  std::string as_string(std::string fallback = "") const;
+  std::string as_string(const std::string& fallback = "") const;
   const std::vector<Json>& array() const {
     return array_;
   }
@@ -1530,9 +1530,9 @@ class KdbxClient {
                  const std::string& symbol,
                  const std::string& canonical_instrument_id,
                  std::string* error);
-  bool QueryJson(const std::string& function,
-                 std::string* out,
-                 std::string* error);
+  static bool QueryJson(const std::string& function,
+                        std::string* out,
+                        std::string* error);
   bool Persist(std::string* error);
   bool LoadHistorical(std::string* out, std::string* error);
   bool SelfTest(std::string* report, std::string* error);
@@ -1541,7 +1541,7 @@ class KdbxClient {
  private:
   struct Impl;
 
-  bool EnableIsolatedTestMode(std::string* error);
+  static bool EnableIsolatedTestMode(std::string* error);
   bool DisableIsolatedTestMode(std::string* error);
   std::unique_ptr<Impl> impl_;
 };

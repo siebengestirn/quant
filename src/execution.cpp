@@ -109,15 +109,19 @@ Json::Object ProposalJson(const OrderProposal& proposal) {
 
 Json::Object PermissionJson(const RoutePermission& permission) {
   std::vector<Json> approvers;
+  approvers.reserve(permission.approvers.size());
   for (const auto& value : permission.approvers)
     approvers.push_back(Json::String(value));
   std::vector<Json> instruments;
+  instruments.reserve(permission.instrument_scope.size());
   for (const auto& value : permission.instrument_scope)
     instruments.push_back(Json::String(value));
   std::vector<Json> order_types;
+  order_types.reserve(permission.order_types.size());
   for (const auto& value : permission.order_types)
     order_types.push_back(Json::String(value));
   std::vector<Json> validity;
+  validity.reserve(permission.time_in_force.size());
   for (const auto& value : permission.time_in_force)
     validity.push_back(Json::String(value));
   return {
@@ -248,7 +252,7 @@ void RequireExactKeys(const Json& object,
     Fail(std::string(what) + " is incomplete or has extras");
   for (const auto& [key, value] : object.object()) {
     (void)value;
-    if (expected.count(key) == 0)
+    if (!expected.contains(key))
       Fail(std::string(what) + " has an unknown field");
   }
 }
@@ -388,7 +392,7 @@ bool ValidReasonCode(const std::string& value) {
                                                 "broker_unavailable",
                                                 "invalid_response",
                                                 "provider_unclassified"};
-  return allowed.count(value) != 0;
+  return allowed.contains(value);
 }
 
 void NormalizeTransportOutcome(TransportResult* result) {
@@ -600,10 +604,9 @@ void ValidatePermission(const RoutePermission& permission,
   for (const auto& value : permission.instrument_scope)
     if (!ValidIdentifier(value, 256))
       Fail("route instrument scope is invalid");
-  if (permission.instrument_scope.count(proposal.canonical_instrument_id) ==
-          0 ||
-      permission.order_types.count(proposal.order_type) == 0 ||
-      permission.time_in_force.count(proposal.time_in_force) == 0 ||
+  if (!permission.instrument_scope.contains(proposal.canonical_instrument_id) ||
+      !permission.order_types.contains(proposal.order_type) ||
+      !permission.time_in_force.contains(proposal.time_in_force) ||
       permission.product != proposal.product ||
       permission.max_notional_paise < proposal.max_notional_paise)
     Fail("order proposal is outside route permission");
@@ -1110,62 +1113,77 @@ struct PostgresExecutionStore::Impl {
     }
 
     const std::vector<std::string> integrity_statements = {
-        "ALTER TABLE execution.orders ADD COLUMN IF NOT EXISTS "
-        "route_permission_sha256 TEXT",
-        "ALTER TABLE execution.orders ADD COLUMN IF NOT EXISTS "
-        "risk_authorization_sha256 TEXT",
-        "ALTER TABLE execution.outbox ADD COLUMN IF NOT EXISTS "
-        "route_permission_sha256 TEXT",
-        "ALTER TABLE execution.outbox ADD COLUMN IF NOT EXISTS "
-        "risk_authorization_sha256 TEXT",
-        "ALTER TABLE execution.reservations ADD COLUMN IF NOT EXISTS "
-        "account_id TEXT",
-        "ALTER TABLE execution.reservations ADD COLUMN IF NOT EXISTS "
-        "legal_entity TEXT",
-        "ALTER TABLE execution.reservations ADD COLUMN IF NOT EXISTS "
-        "broker TEXT",
-        "ALTER TABLE execution.reservations ADD COLUMN IF NOT EXISTS "
-        "venue TEXT",
-        "ALTER TABLE execution.reservations ADD COLUMN IF NOT EXISTS "
-        "segment TEXT",
-        "ALTER TABLE execution.reservations ADD COLUMN IF NOT EXISTS "
-        "currency TEXT",
-        "ALTER TABLE execution.reservations ADD COLUMN IF NOT EXISTS "
-        "route_permission_sha256 TEXT",
-        "ALTER TABLE execution.reservations ADD CONSTRAINT "
-        "reservations_order_fk FOREIGN KEY(proposal_id) REFERENCES "
-        "execution.orders(proposal_id) ON DELETE RESTRICT ON UPDATE RESTRICT "
-        "NOT VALID",
-        "ALTER TABLE execution.outbox ADD CONSTRAINT outbox_order_fk "
-        "FOREIGN KEY(proposal_id) REFERENCES execution.orders(proposal_id) "
-        "ON DELETE RESTRICT ON UPDATE RESTRICT NOT VALID",
-        "ALTER TABLE execution.orders ADD CONSTRAINT "
-        "orders_authorization_digest_format CHECK(command_sha256 ~ "
-        "'^[0-9a-f]{64}$' AND route_permission_sha256 ~ '^[0-9a-f]{64}$' "
-        "AND risk_authorization_sha256 ~ '^[0-9a-f]{64}$') NOT VALID",
-        "ALTER TABLE execution.outbox ADD CONSTRAINT "
-        "outbox_authorization_digest_format CHECK(command_sha256 ~ "
-        "'^[0-9a-f]{64}$' AND route_permission_sha256 ~ '^[0-9a-f]{64}$' "
-        "AND risk_authorization_sha256 ~ '^[0-9a-f]{64}$') NOT VALID",
-        "ALTER TABLE execution.orders ADD CONSTRAINT orders_state_valid "
-        "CHECK(status IN "
-        "('COMMITTED','DISPATCHING','ACKNOWLEDGED','REJECTED','UNKNOWN') "
-        "AND fencing_epoch > 0 AND journal_sequence >= 0 AND "
-        "dispatch_attempts >= 0) NOT VALID",
-        "ALTER TABLE execution.outbox ADD CONSTRAINT outbox_state_valid "
-        "CHECK(status IN "
-        "('COMMITTED','DISPATCHING','ACKNOWLEDGED','REJECTED','UNKNOWN') "
-        "AND fencing_epoch > 0 AND journal_sequence >= 0 AND "
-        "dispatch_attempts >= 0) NOT VALID",
-        "ALTER TABLE execution.reservations ADD CONSTRAINT "
-        "reservations_ownership_required CHECK(account_id IS NOT NULL AND "
-        "legal_entity IS NOT NULL AND broker IS NOT NULL AND venue IS NOT "
-        "NULL AND segment IS NOT NULL AND currency = 'INR' AND "
-        "route_permission_sha256 ~ '^[0-9a-f]{64}$' AND amount_paise > 0 "
-        "AND expires_at_utc_ns > 0) NOT VALID",
-        "ALTER TABLE execution.reservations ADD CONSTRAINT "
-        "reservations_state_valid CHECK(status IN ('RESERVED','RELEASED')) "
-        "NOT VALID",
+        std::string("ALTER TABLE execution.orders ADD COLUMN IF NOT EXISTS ") +
+            "route_permission_sha256 TEXT",
+        std::string("ALTER TABLE execution.orders ADD COLUMN IF NOT EXISTS ") +
+            "risk_authorization_sha256 TEXT",
+        std::string("ALTER TABLE execution.outbox ADD COLUMN IF NOT EXISTS ") +
+            "route_permission_sha256 TEXT",
+        std::string("ALTER TABLE execution.outbox ADD COLUMN IF NOT EXISTS ") +
+            "risk_authorization_sha256 TEXT",
+        std::string(
+            "ALTER TABLE execution.reservations ADD COLUMN IF NOT EXISTS ") +
+            "account_id TEXT",
+        std::string(
+            "ALTER TABLE execution.reservations ADD COLUMN IF NOT EXISTS ") +
+            "legal_entity TEXT",
+        std::string(
+            "ALTER TABLE execution.reservations ADD COLUMN IF NOT EXISTS ") +
+            "broker TEXT",
+        std::string(
+            "ALTER TABLE execution.reservations ADD COLUMN IF NOT EXISTS ") +
+            "venue TEXT",
+        std::string(
+            "ALTER TABLE execution.reservations ADD COLUMN IF NOT EXISTS ") +
+            "segment TEXT",
+        std::string(
+            "ALTER TABLE execution.reservations ADD COLUMN IF NOT EXISTS ") +
+            "currency TEXT",
+        std::string(
+            "ALTER TABLE execution.reservations ADD COLUMN IF NOT EXISTS ") +
+            "route_permission_sha256 TEXT",
+        std::string("ALTER TABLE execution.reservations ADD CONSTRAINT ") +
+            "reservations_order_fk FOREIGN KEY(proposal_id) REFERENCES " +
+            "execution.orders(proposal_id) ON DELETE RESTRICT ON UPDATE "
+            "RESTRICT " +
+            "NOT VALID",
+        std::string(
+            "ALTER TABLE execution.outbox ADD CONSTRAINT outbox_order_fk ") +
+            "FOREIGN KEY(proposal_id) REFERENCES "
+            "execution.orders(proposal_id) " +
+            "ON DELETE RESTRICT ON UPDATE RESTRICT NOT VALID",
+        std::string("ALTER TABLE execution.orders ADD CONSTRAINT ") +
+            "orders_authorization_digest_format CHECK(command_sha256 ~ " +
+            "'^[0-9a-f]{64}$' AND route_permission_sha256 ~ '^[0-9a-f]{64}$' " +
+            "AND risk_authorization_sha256 ~ '^[0-9a-f]{64}$') NOT VALID",
+        std::string("ALTER TABLE execution.outbox ADD CONSTRAINT ") +
+            "outbox_authorization_digest_format CHECK(command_sha256 ~ " +
+            "'^[0-9a-f]{64}$' AND route_permission_sha256 ~ '^[0-9a-f]{64}$' " +
+            "AND risk_authorization_sha256 ~ '^[0-9a-f]{64}$') NOT VALID",
+        std::string(
+            "ALTER TABLE execution.orders ADD CONSTRAINT orders_state_valid ") +
+            "CHECK(status IN " +
+            "('COMMITTED','DISPATCHING','ACKNOWLEDGED','REJECTED','UNKNOWN') " +
+            "AND fencing_epoch > 0 AND journal_sequence >= 0 AND " +
+            "dispatch_attempts >= 0) NOT VALID",
+        std::string(
+            "ALTER TABLE execution.outbox ADD CONSTRAINT outbox_state_valid ") +
+            "CHECK(status IN " +
+            "('COMMITTED','DISPATCHING','ACKNOWLEDGED','REJECTED','UNKNOWN') " +
+            "AND fencing_epoch > 0 AND journal_sequence >= 0 AND " +
+            "dispatch_attempts >= 0) NOT VALID",
+        std::string("ALTER TABLE execution.reservations ADD CONSTRAINT ") +
+            "reservations_ownership_required CHECK(account_id IS NOT NULL "
+            "AND " +
+            "legal_entity IS NOT NULL AND broker IS NOT NULL AND venue IS "
+            "NOT " +
+            "NULL AND segment IS NOT NULL AND currency = 'INR' AND " +
+            "route_permission_sha256 ~ '^[0-9a-f]{64}$' AND amount_paise > 0 " +
+            "AND expires_at_utc_ns > 0) NOT VALID",
+        std::string("ALTER TABLE execution.reservations ADD CONSTRAINT ") +
+            "reservations_state_valid CHECK(status IN "
+            "('RESERVED','RELEASED')) " +
+            "NOT VALID",
     };
     std::string integrity_sql;
     for (const auto& statement : integrity_statements)
@@ -1329,17 +1347,18 @@ struct PostgresExecutionStore::Impl {
       migration.Commit();
     }
     const std::vector<std::string> recovery_statements = {
-        "ALTER TABLE execution.outbox ADD COLUMN IF NOT EXISTS "
-        "dispatch_attempt_id TEXT",
-        "ALTER TABLE execution.outbox ADD COLUMN IF NOT EXISTS "
-        "recovery_token_sha256 TEXT",
-        "ALTER TABLE execution.outbox ADD COLUMN IF NOT EXISTS "
-        "lease_expires_at_utc_ns BIGINT",
-        "ALTER TABLE execution.outbox ADD COLUMN IF NOT EXISTS "
-        "heartbeat_at_utc_ns BIGINT",
-        "CREATE UNIQUE INDEX IF NOT EXISTS outbox_dispatch_attempt_unique "
-        "ON execution.outbox(dispatch_attempt_id) "
-        "WHERE dispatch_attempt_id IS NOT NULL"};
+        std::string("ALTER TABLE execution.outbox ADD COLUMN IF NOT EXISTS ") +
+            "dispatch_attempt_id TEXT",
+        std::string("ALTER TABLE execution.outbox ADD COLUMN IF NOT EXISTS ") +
+            "recovery_token_sha256 TEXT",
+        std::string("ALTER TABLE execution.outbox ADD COLUMN IF NOT EXISTS ") +
+            "lease_expires_at_utc_ns BIGINT",
+        std::string("ALTER TABLE execution.outbox ADD COLUMN IF NOT EXISTS ") +
+            "heartbeat_at_utc_ns BIGINT",
+        std::string("CREATE UNIQUE INDEX IF NOT EXISTS "
+                    "outbox_dispatch_attempt_unique ") +
+            "ON execution.outbox(dispatch_attempt_id) " +
+            "WHERE dispatch_attempt_id IS NOT NULL"};
     std::string recovery_sql;
     for (const auto& statement : recovery_statements)
       recovery_sql += statement + ";\n";
@@ -1356,12 +1375,12 @@ struct PostgresExecutionStore::Impl {
       Execute("BEGIN", {}, PGRES_COMMAND_OK);
       for (const auto& statement : recovery_statements)
         Execute(statement, {}, PGRES_COMMAND_OK);
-      Execute(
-          "INSERT INTO "
-          "execution.schema_migrations(version,checksum,applied_at_utc_ns) "
-          "VALUES(8,$1,$2)",
-          {recovery_checksum, std::to_string(NowUtcNs())},
-          PGRES_COMMAND_OK);
+      Execute(std::string("INSERT INTO ") +
+                  "execution.schema_migrations(version,checksum,applied_at_utc_"
+                  "ns) " +
+                  "VALUES(8,$1,$2)",
+              {recovery_checksum, std::to_string(NowUtcNs())},
+              PGRES_COMMAND_OK);
       migration.Commit();
     }
 
@@ -1371,32 +1390,35 @@ struct PostgresExecutionStore::Impl {
         PGRES_TUPLES_OK);
     if (PQntuples(lifecycle_prior.get()) == 0) {
       auto legacy_orders = Execute(
-          "SELECT COUNT(*) FROM execution.orders o JOIN execution.reservations "
-          "r "
-          "USING(proposal_id) WHERE "
-          "NOT "
-          "jsonb_exists(o.proposal_json::jsonb,'instrument_resolution_proof') "
-          "OR NOT "
-          "jsonb_exists(o.proposal_json::jsonb,'provider_instrument_id') "
-          "OR NOT jsonb_exists(o.proposal_json::jsonb,'market_date') "
-          "OR NOT jsonb_exists(o.authorization_json::jsonb,'signed_artifact') "
-          "OR NOT "
-          "jsonb_exists(o.authorization_json::jsonb,'reservation_cash_paise') "
-          "OR NOT "
-          "jsonb_exists(o.authorization_json::jsonb,'reservation_sell_quantity'"
-          ") "
-          "OR o.route_permission_sha256 IS NULL OR "
-          "o.risk_authorization_sha256 IS NULL OR r.account_id IS NULL OR "
-          "r.legal_entity IS NULL OR r.broker IS NULL OR r.venue IS NULL OR "
-          "r.segment IS NULL OR r.currency IS NULL OR "
-          "r.route_permission_sha256 IS NULL",
+          std::string("SELECT COUNT(*) FROM execution.orders o JOIN "
+                      "execution.reservations ") +
+              "r " + "USING(proposal_id) WHERE " + "NOT " +
+              "jsonb_exists(o.proposal_json::jsonb,'instrument_resolution_"
+              "proof') " +
+              "OR NOT " +
+              "jsonb_exists(o.proposal_json::jsonb,'provider_instrument_id') " +
+              "OR NOT jsonb_exists(o.proposal_json::jsonb,'market_date') " +
+              "OR NOT "
+              "jsonb_exists(o.authorization_json::jsonb,'signed_artifact') " +
+              "OR NOT " +
+              "jsonb_exists(o.authorization_json::jsonb,'reservation_cash_"
+              "paise') " +
+              "OR NOT " +
+              "jsonb_exists(o.authorization_json::jsonb,'reservation_sell_"
+              "quantity'" +
+              ") " + "OR o.route_permission_sha256 IS NULL OR " +
+              "o.risk_authorization_sha256 IS NULL OR r.account_id IS NULL "
+              "OR " +
+              "r.legal_entity IS NULL OR r.broker IS NULL OR r.venue IS NULL "
+              "OR " +
+              "r.segment IS NULL OR r.currency IS NULL OR " +
+              "r.route_permission_sha256 IS NULL",
           {},
           PGRES_TUPLES_OK);
       if (U64(legacy_orders.get(), 0, 0) != 0)
-        Fail(
-            "legacy orders lack audited execution authority; financial "
-            "migration "
-            "requires explicit reauthorization");
+        Fail(std::string(
+                 "legacy orders lack audited execution authority; financial ") +
+             "migration " + "requires explicit reauthorization");
       auto legacy_executions = Execute(
           "SELECT COUNT(*) FROM execution.execution_ids", {}, PGRES_TUPLES_OK);
       if (U64(legacy_executions.get(), 0, 0) != 0)
@@ -1404,142 +1426,187 @@ struct PostgresExecutionStore::Impl {
     }
 
     const std::vector<std::string> lifecycle_statements = {
-        "DO $$ BEGIN IF to_regclass('execution.ledger_postings') IS NOT NULL "
-        "THEN "
-        "EXECUTE 'SELECT 1 FROM execution.ledger_postings LIMIT 1'; IF FOUND "
-        "THEN "
-        "RAISE EXCEPTION 'legacy ledger postings require an explicit audited "
-        "import'; END IF; END IF; END $$",
+        std::string("DO $$ BEGIN IF to_regclass('execution.ledger_postings') "
+                    "IS NOT NULL ") +
+            "THEN " +
+            "EXECUTE 'SELECT 1 FROM execution.ledger_postings LIMIT 1'; IF "
+            "FOUND " +
+            "THEN " +
+            "RAISE EXCEPTION 'legacy ledger postings require an explicit "
+            "audited " +
+            "import'; END IF; END IF; END $$",
         "DROP TABLE IF EXISTS execution.ledger_postings",
-        "ALTER TABLE execution.reservations DROP CONSTRAINT IF EXISTS "
-        "reservations_amount_paise_check",
-        "ALTER TABLE execution.reservations DROP CONSTRAINT IF EXISTS "
-        "reservations_amount_nonnegative",
-        "ALTER TABLE execution.reservations DROP CONSTRAINT IF EXISTS "
-        "reservations_ownership_required",
-        "ALTER TABLE execution.reservations DROP CONSTRAINT IF EXISTS "
-        "reservations_ownership_nonempty",
-        "ALTER TABLE execution.reservations DROP CONSTRAINT IF EXISTS "
-        "reservations_state_valid",
-        "ALTER TABLE execution.orders DROP CONSTRAINT IF EXISTS "
-        "orders_state_valid",
-        "ALTER TABLE execution.outbox DROP CONSTRAINT IF EXISTS "
-        "outbox_state_valid",
-        "ALTER TABLE execution.reservations RENAME COLUMN amount_paise TO "
-        "reserved_cash_paise",
-        "ALTER TABLE execution.reservations ADD COLUMN remaining_cash_paise "
-        "BIGINT",
-        "ALTER TABLE execution.reservations ADD COLUMN reserved_quantity "
-        "BIGINT",
-        "ALTER TABLE execution.reservations ADD COLUMN remaining_quantity "
-        "BIGINT",
-        "UPDATE execution.reservations r SET reserved_quantity="
-        "(o.authorization_json::jsonb->>'reservation_sell_quantity')::BIGINT,"
-        "remaining_cash_paise=CASE WHEN r.status='RESERVED' THEN "
-        "r.reserved_cash_paise ELSE 0 END,remaining_quantity=CASE WHEN "
-        "r.status='RESERVED' THEN (o.authorization_json::jsonb->>"
-        "'reservation_sell_quantity')::BIGINT ELSE 0 END FROM execution.orders "
-        "o "
-        "WHERE o.proposal_id=r.proposal_id",
-        "ALTER TABLE execution.reservations ALTER COLUMN remaining_cash_paise "
-        "SET NOT NULL",
-        "ALTER TABLE execution.reservations ALTER COLUMN reserved_quantity SET "
-        "NOT NULL",
-        "ALTER TABLE execution.reservations ALTER COLUMN remaining_quantity "
-        "SET NOT NULL",
-        "ALTER TABLE execution.reservations ADD CONSTRAINT "
-        "reservations_ownership_valid CHECK(authorization_id IS NOT NULL AND "
-        "btrim(authorization_id)<>'' AND proposal_id IS NOT NULL AND "
-        "btrim(proposal_id)<>'' AND account_id IS NOT NULL AND "
-        "btrim(account_id)<>'' AND legal_entity IS NOT NULL AND "
-        "btrim(legal_entity)<>'' AND broker IS NOT NULL AND btrim(broker)<>'' "
-        "AND venue IS NOT NULL AND btrim(venue)<>'' AND segment IS NOT NULL "
-        "AND "
-        "btrim(segment)<>'' AND currency IS NOT NULL AND currency='INR' AND "
-        "route_permission_sha256 IS NOT NULL AND route_permission_sha256 ~ "
-        "'^[0-9a-f]{64}$' AND expires_at_utc_ns>0)",
-        "ALTER TABLE execution.reservations ADD CONSTRAINT "
-        "reservations_state_valid CHECK(status IN ('RESERVED','RELEASED'))",
-        "ALTER TABLE execution.reservations ADD CONSTRAINT "
-        "reservations_cash_valid CHECK(reserved_cash_paise>=0 AND "
-        "remaining_cash_paise>=0 AND remaining_cash_paise<=reserved_cash_paise "
-        "AND (status='RESERVED' OR remaining_cash_paise=0))",
-        "ALTER TABLE execution.reservations ADD CONSTRAINT "
-        "reservations_quantity_valid CHECK(reserved_quantity>=0 AND "
-        "remaining_quantity>=0 AND remaining_quantity<=reserved_quantity AND "
-        "(status='RESERVED' OR remaining_quantity=0))",
-        "ALTER TABLE execution.reservations ADD CONSTRAINT "
-        "reservations_dimension_valid CHECK((reserved_cash_paise>0 AND "
-        "reserved_quantity=0) OR (reserved_cash_paise=0 AND "
-        "reserved_quantity>0))",
-        "ALTER TABLE execution.orders ADD COLUMN execution_status TEXT NOT "
-        "NULL "
-        "DEFAULT 'UNFILLED'",
-        "ALTER TABLE execution.orders ADD CONSTRAINT orders_state_valid "
-        "CHECK(status IN ('COMMITTED','DISPATCHING','ACKNOWLEDGED','REJECTED',"
-        "'UNKNOWN','EXPIRED') AND execution_status IN "
-        "('UNFILLED','PARTIALLY_FILLED','FILLED') AND fencing_epoch>0 AND "
-        "journal_sequence>=0 AND dispatch_attempts>=0 AND filled_quantity>=0 "
-        "AND ((execution_status='UNFILLED' AND filled_quantity=0 AND "
-        "average_fill_price_paise IS NULL) OR (execution_status IN "
-        "('PARTIALLY_FILLED','FILLED') AND filled_quantity>0 AND "
-        "average_fill_price_paise IS NOT NULL)))",
-        "ALTER TABLE execution.outbox ADD CONSTRAINT outbox_state_valid "
-        "CHECK(status IN ('COMMITTED','DISPATCHING','ACKNOWLEDGED','REJECTED',"
-        "'UNKNOWN','EXPIRED') AND fencing_epoch>0 AND journal_sequence>=0 AND "
-        "dispatch_attempts>=0)",
-        "ALTER TABLE execution.execution_ids ADD COLUMN IF NOT EXISTS "
-        "fill_sha256 TEXT",
-        "ALTER TABLE execution.execution_ids ADD COLUMN IF NOT EXISTS "
-        "entry_id TEXT",
-        "ALTER TABLE execution.execution_ids ADD CONSTRAINT "
-        "execution_ids_evidence_complete CHECK(fill_sha256 IS NOT NULL AND "
-        "fill_sha256 ~ '^[0-9a-f]{64}$' AND entry_id IS NOT NULL AND "
-        "entry_id ~ '^[0-9a-f]{64}$') NOT VALID",
-        "CREATE UNIQUE INDEX IF NOT EXISTS execution_accounting_entry_unique "
-        "ON execution.execution_ids(entry_id) WHERE entry_id IS NOT NULL",
-        "CREATE TABLE IF NOT EXISTS execution.accounting_entries("
-        "entry_id TEXT PRIMARY KEY,broker TEXT NOT NULL,execution_id TEXT NOT "
-        "NULL,"
-        "proposal_id TEXT NOT NULL REFERENCES execution.orders(proposal_id),"
-        "fill_sha256 TEXT NOT NULL,gross_paise BIGINT NOT NULL,"
-        "fill_json TEXT NOT NULL,entry_sha256 TEXT NOT NULL,"
-        "created_at_utc_ns BIGINT NOT NULL,UNIQUE(broker,execution_id),"
-        "CHECK(gross_paise>0),CHECK(fill_sha256 ~ '^[0-9a-f]{64}$'),"
-        "CHECK(entry_sha256 ~ '^[0-9a-f]{64}$'),CHECK(created_at_utc_ns>0))",
-        "ALTER TABLE execution.execution_ids ADD CONSTRAINT "
-        "execution_ids_entry_fk "
-        "FOREIGN KEY(broker,execution_id) REFERENCES "
-        "execution.accounting_entries(broker,execution_id) ON DELETE RESTRICT "
-        "ON UPDATE RESTRICT NOT VALID",
-        "ALTER TABLE execution.execution_ids ADD CONSTRAINT "
-        "execution_ids_order_fk "
-        "FOREIGN KEY(proposal_id) REFERENCES execution.orders(proposal_id) "
-        "ON DELETE RESTRICT ON UPDATE RESTRICT NOT VALID",
-        "ALTER TABLE execution.execution_ids ADD CONSTRAINT "
-        "execution_ids_entry_id_fk "
-        "FOREIGN KEY(entry_id) REFERENCES "
-        "execution.accounting_entries(entry_id) "
-        "ON DELETE RESTRICT ON UPDATE RESTRICT NOT VALID",
-        "CREATE TABLE IF NOT EXISTS execution.accounting_postings("
-        "entry_id TEXT NOT NULL REFERENCES "
-        "execution.accounting_entries(entry_id) "
-        "ON DELETE RESTRICT ON UPDATE RESTRICT,ordinal BIGINT NOT NULL,"
-        "posting_id TEXT NOT NULL UNIQUE,role TEXT NOT NULL,account TEXT NOT "
-        "NULL,"
-        "unit_kind TEXT NOT NULL,unit TEXT NOT NULL,posting_type TEXT NOT NULL,"
-        "amount BIGINT NOT NULL CHECK(amount>0),PRIMARY KEY(entry_id,ordinal),"
-        "CHECK(ordinal>=0),CHECK(posting_id ~ '^[0-9a-f]{64}$'),"
-        "CHECK(unit_kind IN ('CURRENCY','INSTRUMENT_QUANTITY')),"
-        "CHECK(posting_type IN ('DEBIT','CREDIT')))",
-        "CREATE TABLE IF NOT EXISTS execution.broker_execution_evidence("
-        "entry_id TEXT PRIMARY KEY REFERENCES "
-        "execution.accounting_entries(entry_id) "
-        "ON DELETE RESTRICT ON UPDATE RESTRICT,raw_evidence_json TEXT NOT NULL,"
-        "raw_evidence_sha256 TEXT NOT NULL,verifier_id TEXT NOT NULL,"
-        "CHECK(length(raw_evidence_json) BETWEEN 2 AND 65536),"
-        "CHECK(raw_evidence_sha256 ~ '^[0-9a-f]{64}$'),"
-        "CHECK(length(verifier_id) BETWEEN 1 AND 256))"};
+        std::string(
+            "ALTER TABLE execution.reservations DROP CONSTRAINT IF EXISTS ") +
+            "reservations_amount_paise_check",
+        std::string(
+            "ALTER TABLE execution.reservations DROP CONSTRAINT IF EXISTS ") +
+            "reservations_amount_nonnegative",
+        std::string(
+            "ALTER TABLE execution.reservations DROP CONSTRAINT IF EXISTS ") +
+            "reservations_ownership_required",
+        std::string(
+            "ALTER TABLE execution.reservations DROP CONSTRAINT IF EXISTS ") +
+            "reservations_ownership_nonempty",
+        std::string(
+            "ALTER TABLE execution.reservations DROP CONSTRAINT IF EXISTS ") +
+            "reservations_state_valid",
+        std::string("ALTER TABLE execution.orders DROP CONSTRAINT IF EXISTS ") +
+            "orders_state_valid",
+        std::string("ALTER TABLE execution.outbox DROP CONSTRAINT IF EXISTS ") +
+            "outbox_state_valid",
+        std::string("ALTER TABLE execution.reservations RENAME COLUMN "
+                    "amount_paise TO ") +
+            "reserved_cash_paise",
+        std::string("ALTER TABLE execution.reservations ADD COLUMN "
+                    "remaining_cash_paise ") +
+            "BIGINT",
+        std::string("ALTER TABLE execution.reservations ADD COLUMN "
+                    "reserved_quantity ") +
+            "BIGINT",
+        std::string("ALTER TABLE execution.reservations ADD COLUMN "
+                    "remaining_quantity ") +
+            "BIGINT",
+        std::string("UPDATE execution.reservations r SET reserved_quantity=") +
+            "(o.authorization_json::jsonb->>'reservation_sell_quantity')::"
+            "BIGINT," +
+            "remaining_cash_paise=CASE WHEN r.status='RESERVED' THEN " +
+            "r.reserved_cash_paise ELSE 0 END,remaining_quantity=CASE WHEN " +
+            "r.status='RESERVED' THEN (o.authorization_json::jsonb->>" +
+            "'reservation_sell_quantity')::BIGINT ELSE 0 END FROM "
+            "execution.orders " +
+            "o " + "WHERE o.proposal_id=r.proposal_id",
+        std::string("ALTER TABLE execution.reservations ALTER COLUMN "
+                    "remaining_cash_paise ") +
+            "SET NOT NULL",
+        std::string("ALTER TABLE execution.reservations ALTER COLUMN "
+                    "reserved_quantity SET ") +
+            "NOT NULL",
+        std::string("ALTER TABLE execution.reservations ALTER COLUMN "
+                    "remaining_quantity ") +
+            "SET NOT NULL",
+        std::string("ALTER TABLE execution.reservations ADD CONSTRAINT ") +
+            "reservations_ownership_valid CHECK(authorization_id IS NOT NULL "
+            "AND " +
+            "btrim(authorization_id)<>'' AND proposal_id IS NOT NULL AND " +
+            "btrim(proposal_id)<>'' AND account_id IS NOT NULL AND " +
+            "btrim(account_id)<>'' AND legal_entity IS NOT NULL AND " +
+            "btrim(legal_entity)<>'' AND broker IS NOT NULL AND "
+            "btrim(broker)<>'' " +
+            "AND venue IS NOT NULL AND btrim(venue)<>'' AND segment IS NOT "
+            "NULL " +
+            "AND " +
+            "btrim(segment)<>'' AND currency IS NOT NULL AND currency='INR' "
+            "AND " +
+            "route_permission_sha256 IS NOT NULL AND route_permission_sha256 "
+            "~ " +
+            "'^[0-9a-f]{64}$' AND expires_at_utc_ns>0)",
+        std::string("ALTER TABLE execution.reservations ADD CONSTRAINT ") +
+            "reservations_state_valid CHECK(status IN ('RESERVED','RELEASED'))",
+        std::string("ALTER TABLE execution.reservations ADD CONSTRAINT ") +
+            "reservations_cash_valid CHECK(reserved_cash_paise>=0 AND " +
+            "remaining_cash_paise>=0 AND "
+            "remaining_cash_paise<=reserved_cash_paise " +
+            "AND (status='RESERVED' OR remaining_cash_paise=0))",
+        std::string("ALTER TABLE execution.reservations ADD CONSTRAINT ") +
+            "reservations_quantity_valid CHECK(reserved_quantity>=0 AND " +
+            "remaining_quantity>=0 AND remaining_quantity<=reserved_quantity "
+            "AND " +
+            "(status='RESERVED' OR remaining_quantity=0))",
+        std::string("ALTER TABLE execution.reservations ADD CONSTRAINT ") +
+            "reservations_dimension_valid CHECK((reserved_cash_paise>0 AND " +
+            "reserved_quantity=0) OR (reserved_cash_paise=0 AND " +
+            "reserved_quantity>0))",
+        std::string("ALTER TABLE execution.orders ADD COLUMN execution_status "
+                    "TEXT NOT ") +
+            "NULL " + "DEFAULT 'UNFILLED'",
+        std::string(
+            "ALTER TABLE execution.orders ADD CONSTRAINT orders_state_valid ") +
+            "CHECK(status IN "
+            "('COMMITTED','DISPATCHING','ACKNOWLEDGED','REJECTED'," +
+            "'UNKNOWN','EXPIRED') AND execution_status IN " +
+            "('UNFILLED','PARTIALLY_FILLED','FILLED') AND fencing_epoch>0 "
+            "AND " +
+            "journal_sequence>=0 AND dispatch_attempts>=0 AND "
+            "filled_quantity>=0 " +
+            "AND ((execution_status='UNFILLED' AND filled_quantity=0 AND " +
+            "average_fill_price_paise IS NULL) OR (execution_status IN " +
+            "('PARTIALLY_FILLED','FILLED') AND filled_quantity>0 AND " +
+            "average_fill_price_paise IS NOT NULL)))",
+        std::string(
+            "ALTER TABLE execution.outbox ADD CONSTRAINT outbox_state_valid ") +
+            "CHECK(status IN "
+            "('COMMITTED','DISPATCHING','ACKNOWLEDGED','REJECTED'," +
+            "'UNKNOWN','EXPIRED') AND fencing_epoch>0 AND journal_sequence>=0 "
+            "AND " +
+            "dispatch_attempts>=0)",
+        std::string(
+            "ALTER TABLE execution.execution_ids ADD COLUMN IF NOT EXISTS ") +
+            "fill_sha256 TEXT",
+        std::string(
+            "ALTER TABLE execution.execution_ids ADD COLUMN IF NOT EXISTS ") +
+            "entry_id TEXT",
+        std::string("ALTER TABLE execution.execution_ids ADD CONSTRAINT ") +
+            "execution_ids_evidence_complete CHECK(fill_sha256 IS NOT NULL "
+            "AND " +
+            "fill_sha256 ~ '^[0-9a-f]{64}$' AND entry_id IS NOT NULL AND " +
+            "entry_id ~ '^[0-9a-f]{64}$') NOT VALID",
+        std::string("CREATE UNIQUE INDEX IF NOT EXISTS "
+                    "execution_accounting_entry_unique ") +
+            "ON execution.execution_ids(entry_id) WHERE entry_id IS NOT NULL",
+        std::string(
+            "CREATE TABLE IF NOT EXISTS execution.accounting_entries(") +
+            "entry_id TEXT PRIMARY KEY,broker TEXT NOT NULL,execution_id TEXT "
+            "NOT " +
+            "NULL," +
+            "proposal_id TEXT NOT NULL REFERENCES "
+            "execution.orders(proposal_id)," +
+            "fill_sha256 TEXT NOT NULL,gross_paise BIGINT NOT NULL," +
+            "fill_json TEXT NOT NULL,entry_sha256 TEXT NOT NULL," +
+            "created_at_utc_ns BIGINT NOT NULL,UNIQUE(broker,execution_id)," +
+            "CHECK(gross_paise>0),CHECK(fill_sha256 ~ '^[0-9a-f]{64}$')," +
+            "CHECK(entry_sha256 ~ "
+            "'^[0-9a-f]{64}$'),CHECK(created_at_utc_ns>0))",
+        std::string("ALTER TABLE execution.execution_ids ADD CONSTRAINT ") +
+            "execution_ids_entry_fk " +
+            "FOREIGN KEY(broker,execution_id) REFERENCES " +
+            "execution.accounting_entries(broker,execution_id) ON DELETE "
+            "RESTRICT " +
+            "ON UPDATE RESTRICT NOT VALID",
+        std::string("ALTER TABLE execution.execution_ids ADD CONSTRAINT ") +
+            "execution_ids_order_fk " +
+            "FOREIGN KEY(proposal_id) REFERENCES "
+            "execution.orders(proposal_id) " +
+            "ON DELETE RESTRICT ON UPDATE RESTRICT NOT VALID",
+        std::string("ALTER TABLE execution.execution_ids ADD CONSTRAINT ") +
+            "execution_ids_entry_id_fk " + "FOREIGN KEY(entry_id) REFERENCES " +
+            "execution.accounting_entries(entry_id) " +
+            "ON DELETE RESTRICT ON UPDATE RESTRICT NOT VALID",
+        std::string(
+            "CREATE TABLE IF NOT EXISTS execution.accounting_postings(") +
+            "entry_id TEXT NOT NULL REFERENCES " +
+            "execution.accounting_entries(entry_id) " +
+            "ON DELETE RESTRICT ON UPDATE RESTRICT,ordinal BIGINT NOT NULL," +
+            "posting_id TEXT NOT NULL UNIQUE,role TEXT NOT NULL,account TEXT "
+            "NOT " +
+            "NULL," +
+            "unit_kind TEXT NOT NULL,unit TEXT NOT NULL,posting_type TEXT NOT "
+            "NULL," +
+            "amount BIGINT NOT NULL CHECK(amount>0),PRIMARY "
+            "KEY(entry_id,ordinal)," +
+            "CHECK(ordinal>=0),CHECK(posting_id ~ '^[0-9a-f]{64}$')," +
+            "CHECK(unit_kind IN ('CURRENCY','INSTRUMENT_QUANTITY'))," +
+            "CHECK(posting_type IN ('DEBIT','CREDIT')))",
+        std::string(
+            "CREATE TABLE IF NOT EXISTS execution.broker_execution_evidence(") +
+            "entry_id TEXT PRIMARY KEY REFERENCES " +
+            "execution.accounting_entries(entry_id) " +
+            "ON DELETE RESTRICT ON UPDATE RESTRICT,raw_evidence_json TEXT NOT "
+            "NULL," +
+            "raw_evidence_sha256 TEXT NOT NULL,verifier_id TEXT NOT NULL," +
+            "CHECK(length(raw_evidence_json) BETWEEN 2 AND 65536)," +
+            "CHECK(raw_evidence_sha256 ~ '^[0-9a-f]{64}$')," +
+            "CHECK(length(verifier_id) BETWEEN 1 AND 256))"};
     std::string lifecycle_sql;
     for (const auto& statement : lifecycle_statements)
       lifecycle_sql += statement + ";\n";
@@ -1556,12 +1623,12 @@ struct PostgresExecutionStore::Impl {
       Execute("BEGIN", {}, PGRES_COMMAND_OK);
       for (const auto& statement : lifecycle_statements)
         Execute(statement, {}, PGRES_COMMAND_OK);
-      Execute(
-          "INSERT INTO "
-          "execution.schema_migrations(version,checksum,applied_at_utc_ns) "
-          "VALUES(9,$1,$2)",
-          {lifecycle_checksum, std::to_string(NowUtcNs())},
-          PGRES_COMMAND_OK);
+      Execute(std::string("INSERT INTO ") +
+                  "execution.schema_migrations(version,checksum,applied_at_utc_"
+                  "ns) " +
+                  "VALUES(9,$1,$2)",
+              {lifecycle_checksum, std::to_string(NowUtcNs())},
+              PGRES_COMMAND_OK);
       migration.Commit();
     }
     Execute("SELECT pg_advisory_unlock(hashtext($1))",
@@ -1570,18 +1637,20 @@ struct PostgresExecutionStore::Impl {
   }
 
   void VerifyLegacyV1JournalForMigration() {
-    auto metadata = Execute(
-        "SELECT COUNT(*) FROM pg_attribute WHERE "
-        "attrelid='execution.journal_events'::regclass AND "
-        "attname='hash_version' AND attnum>0",
-        {},
-        PGRES_TUPLES_OK);
+    auto metadata =
+        Execute(std::string("SELECT COUNT(*) FROM pg_attribute WHERE ") +
+                    "attrelid='execution.journal_events'::regclass AND " +
+                    "attname='hash_version' AND attnum>0",
+                {},
+                PGRES_TUPLES_OK);
     if (U64(metadata.get(), 0, 0) != 0)
       Fail("journal metadata exists without a completed V5 migration");
     auto events = Execute(
-        "SELECT sequence,event_id,aggregate_id,aggregate_version,event_type,"
-        "payload_json,previous_hash,record_hash,recorded_at_utc_ns FROM "
-        "execution.journal_events ORDER BY sequence",
+        std::string(
+            "SELECT "
+            "sequence,event_id,aggregate_id,aggregate_version,event_type,") +
+            "payload_json,previous_hash,record_hash,recorded_at_utc_ns FROM " +
+            "execution.journal_events ORDER BY sequence",
         {},
         PGRES_TUPLES_OK);
     uint64_t expected_sequence = 1;
@@ -1619,40 +1688,53 @@ struct PostgresExecutionStore::Impl {
 
   void MigrateJournalIntegrity() {
     const std::vector<std::string> statements = {
-        "ALTER TABLE execution.journal_events ADD COLUMN IF NOT EXISTS "
-        "hash_version BIGINT",
-        "UPDATE execution.journal_events SET hash_version=1 WHERE "
-        "hash_version IS NULL",
-        "ALTER TABLE execution.journal_events ALTER COLUMN hash_version SET "
-        "DEFAULT 2",
-        "ALTER TABLE execution.journal_events ALTER COLUMN hash_version SET "
-        "NOT NULL",
-        "CREATE TABLE execution.journal_heads(stream_id TEXT PRIMARY KEY,"
-        "last_sequence BIGINT NOT NULL,last_record_hash TEXT NOT NULL,"
-        "last_hash_version BIGINT NOT NULL,updated_at_utc_ns BIGINT NOT NULL)",
-        "CREATE TABLE execution.aggregate_heads(aggregate_id TEXT PRIMARY KEY,"
-        "last_aggregate_version BIGINT NOT NULL,last_event_sequence BIGINT "
-        "NOT NULL)",
-        "INSERT INTO execution.journal_heads(stream_id,last_sequence,"
-        "last_record_hash,last_hash_version,updated_at_utc_ns) SELECT "
-        "'execution',COALESCE((SELECT sequence FROM execution.journal_events "
-        "ORDER BY sequence DESC LIMIT 1),0),COALESCE((SELECT record_hash FROM "
-        "execution.journal_events ORDER BY sequence DESC LIMIT 1),"
-        "repeat('0',64)),1,COALESCE((SELECT recorded_at_utc_ns FROM "
-        "execution.journal_events ORDER BY sequence DESC LIMIT 1),0)",
-        "INSERT INTO execution.aggregate_heads(aggregate_id,"
-        "last_aggregate_version,last_event_sequence) SELECT aggregate_id,"
-        "MAX(aggregate_version),MAX(sequence) FROM execution.journal_events "
-        "GROUP BY aggregate_id",
-        "ALTER TABLE execution.journal_heads ADD CONSTRAINT "
-        "journal_heads_state_valid CHECK(stream_id='execution' AND "
-        "last_sequence >= 0 AND last_record_hash ~ '^[0-9a-f]{64}$' AND "
-        "last_hash_version IN(1,2))",
-        "ALTER TABLE execution.aggregate_heads ADD CONSTRAINT "
-        "aggregate_heads_state_valid CHECK(last_aggregate_version > 0 AND "
-        "last_event_sequence > 0)",
-        "ALTER TABLE execution.journal_events ADD CONSTRAINT "
-        "journal_hash_version_valid CHECK(hash_version IN(1,2))",
+        std::string(
+            "ALTER TABLE execution.journal_events ADD COLUMN IF NOT EXISTS ") +
+            "hash_version BIGINT",
+        std::string(
+            "UPDATE execution.journal_events SET hash_version=1 WHERE ") +
+            "hash_version IS NULL",
+        std::string("ALTER TABLE execution.journal_events ALTER COLUMN "
+                    "hash_version SET ") +
+            "DEFAULT 2",
+        std::string("ALTER TABLE execution.journal_events ALTER COLUMN "
+                    "hash_version SET ") +
+            "NOT NULL",
+        std::string("CREATE TABLE execution.journal_heads(stream_id TEXT "
+                    "PRIMARY KEY,") +
+            "last_sequence BIGINT NOT NULL,last_record_hash TEXT NOT NULL," +
+            "last_hash_version BIGINT NOT NULL,updated_at_utc_ns BIGINT NOT "
+            "NULL)",
+        std::string("CREATE TABLE execution.aggregate_heads(aggregate_id TEXT "
+                    "PRIMARY KEY,") +
+            "last_aggregate_version BIGINT NOT NULL,last_event_sequence "
+            "BIGINT " +
+            "NOT NULL)",
+        std::string(
+            "INSERT INTO execution.journal_heads(stream_id,last_sequence,") +
+            "last_record_hash,last_hash_version,updated_at_utc_ns) SELECT " +
+            "'execution',COALESCE((SELECT sequence FROM "
+            "execution.journal_events " +
+            "ORDER BY sequence DESC LIMIT 1),0),COALESCE((SELECT record_hash "
+            "FROM " +
+            "execution.journal_events ORDER BY sequence DESC LIMIT 1)," +
+            "repeat('0',64)),1,COALESCE((SELECT recorded_at_utc_ns FROM " +
+            "execution.journal_events ORDER BY sequence DESC LIMIT 1),0)",
+        std::string("INSERT INTO execution.aggregate_heads(aggregate_id,") +
+            "last_aggregate_version,last_event_sequence) SELECT aggregate_id," +
+            "MAX(aggregate_version),MAX(sequence) FROM "
+            "execution.journal_events " +
+            "GROUP BY aggregate_id",
+        std::string("ALTER TABLE execution.journal_heads ADD CONSTRAINT ") +
+            "journal_heads_state_valid CHECK(stream_id='execution' AND " +
+            "last_sequence >= 0 AND last_record_hash ~ '^[0-9a-f]{64}$' AND " +
+            "last_hash_version IN(1,2))",
+        std::string("ALTER TABLE execution.aggregate_heads ADD CONSTRAINT ") +
+            "aggregate_heads_state_valid CHECK(last_aggregate_version > 0 "
+            "AND " +
+            "last_event_sequence > 0)",
+        std::string("ALTER TABLE execution.journal_events ADD CONSTRAINT ") +
+            "journal_hash_version_valid CHECK(hash_version IN(1,2))",
     };
     std::string migration_sql;
     for (const auto& statement : statements)
@@ -1877,10 +1959,13 @@ struct PostgresExecutionStore::Impl {
           Fail("stored fill totals overflow");
         const int64_t next_filled = filled + fill.quantity;
         const int64_t next_gross = gross + entry.gross_paise;
-        const std::string execution_status =
-            next_filled == proposal.quantity
-                ? "FILLED"
-                : (next_filled == 0 ? "UNFILLED" : "PARTIALLY_FILLED");
+        std::string execution_status;
+        if (next_filled == proposal.quantity)
+          execution_status = "FILLED";
+        else if (next_filled == 0)
+          execution_status = "UNFILLED";
+        else
+          execution_status = "PARTIALLY_FILLED";
         if (JInt(payload, "filled_quantity") != next_filled ||
             JInt(payload, "total_gross_paise") != next_gross ||
             JStr(payload, "average_fill_price_paise") !=
@@ -1962,11 +2047,13 @@ struct PostgresExecutionStore::Impl {
     if (PQntuples(reservation.get()) != 1)
       Fail("financial reservation missing for committed order");
     const int64_t reservation_expiry = I64(reservation.get(), 0, 6);
-    const std::string expected_execution_status =
-        expected_filled == 0 ? "UNFILLED"
-                             : (expected_filled == stored_proposal.quantity
-                                    ? "FILLED"
-                                    : "PARTIALLY_FILLED");
+    std::string expected_execution_status;
+    if (expected_filled == 0)
+      expected_execution_status = "UNFILLED";
+    else if (expected_filled == stored_proposal.quantity)
+      expected_execution_status = "FILLED";
+    else
+      expected_execution_status = "PARTIALLY_FILLED";
     const std::string expected_average =
         expected_filled == 0 ? ""
                              : std::to_string(expected_gross) + "/" +
@@ -2218,8 +2305,8 @@ struct PostgresExecutionStore::Impl {
 };
 
 PostgresExecutionStore::PostgresExecutionStore(
-    std::string connection_string,
-    std::string application_name,
+    const std::string& connection_string,
+    const std::string& application_name,
     int64_t dispatch_lease_duration_ns)
     : impl_(std::make_unique<Impl>(
           connection_string, application_name, dispatch_lease_duration_ns)) {

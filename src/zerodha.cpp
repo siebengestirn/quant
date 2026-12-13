@@ -1,5 +1,7 @@
 #include "quant.hpp"
 
+#include <ranges>
+
 #include <array>
 #include <cctype>
 #include <cstdio>
@@ -12,11 +14,9 @@ namespace {
 bool SafeServiceName(std::string_view service) {
   if (service.empty())
     return false;
-  for (char c : service) {
-    if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_'))
-      return false;
-  }
-  return true;
+  return std::ranges::all_of(service, [](char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+  });
 }
 
 std::string ReadKeychainValue(const std::string& service, bool include_value) {

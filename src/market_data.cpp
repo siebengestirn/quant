@@ -1,5 +1,7 @@
 #include "quant.hpp"
 
+#include <ranges>
+
 #include "quant/instrument_identity.hpp"
 
 #include <fcntl.h>
@@ -109,7 +111,7 @@ std::string IndexKey(const std::string& symbol) {
 std::string SafeInstrumentIdentity(std::string value) {
   for (char& c : value) {
     const unsigned char byte = static_cast<unsigned char>(c);
-    if (!(std::isalnum(byte) || c == '.' || c == '_' || c == ':' || c == '-'))
+    if (!std::isalnum(byte) && c != '.' && c != '_' && c != ':' && c != '-')
       c = '_';
   }
   return value.empty() ? std::string("UNKNOWN_ID") : value;
@@ -354,14 +356,12 @@ bool ValidTransactionId(std::string_view id) {
   if (id.empty() || id.size() > 64)
     return false;
   const unsigned char first = static_cast<unsigned char>(id.front());
-  if (!(std::isalnum(first) || id.front() == '_'))
+  if (!std::isalnum(first) && id.front() != '_')
     return false;
-  for (char c : id) {
+  return std::ranges::all_of(id, [](char c) {
     const unsigned char value = static_cast<unsigned char>(c);
-    if (!(std::isalnum(value) || c == '_' || c == '-'))
-      return false;
-  }
-  return true;
+    return std::isalnum(value) || c == '_' || c == '-';
+  });
 }
 
 bool WriteStagedExclusive(const std::string& directory,
@@ -839,7 +839,7 @@ int64_t ParseProviderMillis(const Json* value) {
 }
 
 bool TimestampWithinSkew(int64_t timestamp_ms, int64_t wall_now_ms) {
-  constexpr int64_t kMaxFutureSkewMs = 5 * 60 * 1000;
+  constexpr int64_t kMaxFutureSkewMs = 5LL * 60 * 1000;
   constexpr int64_t kMaxPastSkewMs = 10LL * 365 * 24 * 60 * 60 * 1000;
   return timestamp_ms > 0 && timestamp_ms <= wall_now_ms + kMaxFutureSkewMs &&
          timestamp_ms >= wall_now_ms - kMaxPastSkewMs;
@@ -1018,7 +1018,7 @@ std::vector<Instrument> ApplyEligibility(
       eligible = false;
       reason = "non-standard symbol";
     } else if (!instrument.isin.empty() &&
-               suspended_isins.count(instrument.isin) > 0) {
+               suspended_isins.contains(instrument.isin)) {
       eligible = false;
       reason = "suspended";
     } else if (!(instrument.tick_size > 0.0)) {
@@ -1641,8 +1641,8 @@ UniverseCensus BuildRawUniverseCensus(
       append(index, item, "INVALID", "invalid tick size");
       continue;
     }
-    if (suspended_keys.count(key->as_string()) > 0 ||
-        suspended_keys.count(symbol->as_string()) > 0) {
+    if (suspended_keys.contains(key->as_string()) ||
+        suspended_keys.contains(symbol->as_string())) {
       ++census.records_quarantined;
       append(index, item, "QUARANTINED", "suspended provider record");
       continue;
@@ -1861,17 +1861,28 @@ HistoryParseResult BuildHistoryCsv(const Json& candles,
     const std::string date =
         raw_date.size() >= 10 ? raw_date.substr(0, 10) : raw_date;
     if (!IsCanonicalExchangeDate(date)) {
-      result.errors.push_back(symbol + ": invalid calendar date " + date);
+      std::string message = symbol;
+      message += ": invalid calendar date ";
+      message += date;
+      result.errors.push_back(std::move(message));
       return result;
     }
     if (bounded && (date < requested_from || date > requested_to)) {
-      result.errors.push_back(symbol + ": candle date " + date +
-                              " outside requested window " + requested_from +
-                              ".." + requested_to);
+      std::string message = symbol;
+      message += ": candle date ";
+      message += date;
+      message += " outside requested window ";
+      message += requested_from;
+      message += "..";
+      message += requested_to;
+      result.errors.push_back(std::move(message));
       return result;
     }
     if (!dates.insert(date).second) {
-      result.errors.push_back(symbol + ": duplicate date " + date);
+      std::string message = symbol;
+      message += ": duplicate date ";
+      message += date;
+      result.errors.push_back(std::move(message));
       return result;
     }
     double values[4] = {};
@@ -1955,11 +1966,11 @@ bool ReconcileHistorySessions(const ExchangeCalendar& calendar,
     }
     if (!observed.insert(date).second)
       fail("duplicate session " + date);
-    if (expected.count(date) == 0)
+    if (!expected.contains(date))
       fail("unexpected returned session " + date);
   }
   for (const std::string& date : expected_dates) {
-    if (observed.count(date) == 0)
+    if (!observed.contains(date))
       fail("missing expected session " + date);
   }
   return reconciled;
@@ -2249,8 +2260,13 @@ HistorySyncResult MarketDataService::SyncHistory(
           BuildHistoryCsv(*candles, symbol, from_date, to_date);
       if (!batch_parsed.errors.empty()) {
         for (const std::string& issue : batch_parsed.errors) {
-          failures.push_back(issue + " [provider batch " + from_date + ".." +
-                             to_date + "]");
+          std::string message = issue;
+          message += " [provider batch ";
+          message += from_date;
+          message += "..";
+          message += to_date;
+          message += "]";
+          failures.push_back(std::move(message));
         }
         return false;
       }

@@ -1,7 +1,10 @@
 #include "quant.hpp"
 
+#include <ranges>
+
 #include "quant/instrument_identity.hpp"
 
+#include <exception>
 #include <filesystem>
 #include <cctype>
 #include <cstdint>
@@ -41,11 +44,8 @@ std::string Read(const std::string& path, bool* ok) {
 bool SafeText(const std::string& value, std::size_t maximum) {
   if (value.empty() || value.size() > maximum)
     return false;
-  for (unsigned char c : value) {
-    if (c < 0x21 || c > 0x7e)
-      return false;
-  }
-  return true;
+  return std::ranges::all_of(
+      value, [](unsigned char c) { return c >= 0x21 && c <= 0x7e; });
 }
 
 bool SafeIdentity(const std::string& value,
@@ -54,13 +54,11 @@ bool SafeIdentity(const std::string& value,
                   const std::string& allowed) {
   if (value.size() < minimum || value.size() > maximum)
     return false;
-  for (unsigned char c : value) {
+  return std::ranges::all_of(value, [&allowed](unsigned char c) {
     const bool alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                        (c >= '0' && c <= '9');
-    if (!alnum && allowed.find(static_cast<char>(c)) == std::string::npos)
-      return false;
-  }
-  return true;
+    return alnum || allowed.find(static_cast<char>(c)) != std::string::npos;
+  });
 }
 
 bool ReadString(const quant::Json& object,
@@ -84,11 +82,9 @@ bool ReadPositiveInteger(const quant::Json& object,
 bool ValidSha256(const std::string& value) {
   if (value.size() != 64)
     return false;
-  for (char c : value) {
-    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
-      return false;
-  }
-  return true;
+  return std::ranges::all_of(value, [](char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+  });
 }
 
 bool ValidateResearchIntent(const quant::Json& payload, std::string* error) {
@@ -203,7 +199,7 @@ bool ValidateResearchIntent(const quant::Json& payload, std::string* error) {
 
 }
 
-int main(int argc, char** argv) {
+int RunContractTool(int argc, char** argv) {
   if (argc < 3)
     return Usage();
   const std::string action = argv[1];
@@ -364,7 +360,7 @@ int main(int argc, char** argv) {
     }
     quant::DatasetExpectations expected;
     if (!quant::ParseDatasetExpectations(parsed, &expected, &error)) {
-      auto keys = parsed.Find("storage_keys");
+      const auto* keys = parsed.Find("storage_keys");
       std::cerr << "spec parse detail: " << error << "\n";
       if (keys == nullptr || keys->type() != quant::Json::Type::kObject) {
         std::cerr << "invalid specification: " << error << "\n";
@@ -408,7 +404,7 @@ int main(int argc, char** argv) {
     }
     const quant::DatasetVerification result =
         quant::VerifyDataset(directory, &expected, &error);
-    const char* status = "UNKNOWN";
+    const char* status;
     switch (result.status) {
       case quant::DatasetStatus::kComplete:
         status = "COMPLETE";
@@ -428,6 +424,7 @@ int main(int argc, char** argv) {
     output["contract_digest"] =
         quant::Json::String(quant::DatasetContractDigest(expected));
     std::vector<quant::Json> errors;
+    errors.reserve(result.errors.size());
     for (const std::string& item : result.errors)
       errors.push_back(quant::Json::String(item));
     output["errors"] = quant::Json::Array(errors);
@@ -439,4 +436,16 @@ int main(int argc, char** argv) {
     return result.status == quant::DatasetStatus::kComplete ? 0 : 1;
   }
   return Usage();
+}
+
+int main(int argc, char** argv) {
+  try {
+    return RunContractTool(argc, argv);
+  } catch (const std::exception& exception) {
+    std::cerr << "fatal: " << exception.what() << "\n";
+    return 1;
+  } catch (...) {
+    std::cerr << "fatal: unknown exception\n";
+    return 1;
+  }
 }
