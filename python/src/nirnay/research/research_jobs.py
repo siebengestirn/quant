@@ -295,8 +295,11 @@ def _execute(argv: list[str], *, root: Path = ROOT) -> tuple[str, str, int, floa
     return completed.stdout, completed.stderr, completed.returncode, duration_ms
 
 
-def _experiment_id(job: dict[str, Any], output_sha256: str) -> str:
-    return f"JOB-{job['job_id']}-{output_sha256[:16]}"
+def _experiment_id(job: dict[str, Any], binding: dict[str, Any], pins: dict[str, str]) -> str:
+    return (
+        f"JOB-{job['job_id']}-{binding['dataset_manifest_sha256'][:16]}"
+        f"-{pins['code_digest'][:8]}"
+    )
 
 
 def _registered_record(
@@ -304,12 +307,12 @@ def _registered_record(
     environment: dict[str, Any],
     binding: dict[str, Any],
     admission: dict[str, Any],
-    output_sha256: str,
+    pins: dict[str, str],
 ) -> dict[str, Any]:
     """Build a pre-registered record bound to the admitted published release."""
     space = build_search_space("research-job-dry-run", [_CONFIG], train_period=_TRAIN)
     return {
-        "experiment_id": _experiment_id(job, output_sha256),
+        "experiment_id": _experiment_id(job, binding, pins),
         "hypothesis": "The declared read-only command verifies its admitted release.",
         "economic_rationale": "Reproducibility probe only; no trading or economic claim is made.",
         "dataset_ref": binding["dataset_version"],
@@ -472,13 +475,14 @@ def run_job(
     assert_dataset_binding(job, binding)
 
     argv = _resolve_command(job["command"], dataset_path)
+    registry = ExperimentRegistry(registry_path)
+    registered = _registered_record(
+        job, environment, binding, admission_receipt, pins
+    )
+    registry.register(registered)
     stdout, _stderr, exit_code, duration_ms = _execute(argv, root=root)
     output_sha256 = hashlib.sha256(stdout.encode("utf-8")).hexdigest()
     verify_status = "verified" if exit_code == 0 else "not_verified"
-
-    registry = ExperimentRegistry(registry_path)
-    registered = _registered_record(job, environment, binding, admission_receipt, output_sha256)
-    registry.register(registered)
     terminal = _terminal_record(
         registered,
         job,

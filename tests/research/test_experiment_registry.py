@@ -25,11 +25,15 @@ from nirnay.research.experiments import (
     ExperimentError,
     ExperimentRegistry,
     HoldoutReuseError,
+    build_acceptance_criteria,
     build_search_space,
     calendar_binding,
     content_hash,
+    evaluate_acceptance_criteria,
     holdout_key,
     make_attempt,
+    search_adapter,
+    validate_acceptance_criteria,
 )
 from nirnay.research.experiments.cadence import validate_bar_cadence
 from nirnay.research.experiments.schema import (
@@ -117,10 +121,13 @@ def _registered(experiment_id: str = "EXP-0001", *, counts: int = 4) -> dict:
         "annualization_basis": SYNTHETIC_ANNUALIZATION_BASIS,
         "periods_per_year": 525_600.0,
         "point_in_time_basis": "chronological_only",
+        "acceptance_criteria": build_acceptance_criteria(
+            require_statistical_significance=False
+        ),
     }
 
 
-def _report(counts: int) -> dict:
+def _report(counts: int, *, passed: bool = True) -> dict:
     report = {
         "schema_version": 1,
         "status": "rejected_or_unproven",
@@ -136,7 +143,10 @@ def _report(counts: int) -> dict:
             for config in _configs(counts)
         ],
         "selected": _configs(counts)[0],
-        "untouched_holdout_net_mean": 0.0,
+        "selected_validation_holm_p": 0.5,
+        "untouched_holdout_net_mean": 0.001 if passed else 0.0,
+        "untouched_holdout_sharpe": 1.0 if passed else 0.0,
+        "untouched_holdout_p_value_approx": 0.5,
         "multiple_testing_diagnostics": {
             "cscv_pbo": {"uses_final_holdout": False},
             "deflated_sharpe_validation_only": {"trials": counts},
@@ -147,16 +157,27 @@ def _report(counts: int) -> dict:
 
 
 def _terminal(registered: dict, *, status: str = "completed", counts: int = 4) -> dict:
-    report = _report(counts)
+    report = _report(counts, passed=status == "completed")
     attempts = [
         make_attempt(config, {"validation_net_mean": 0.0, "selected": False})
         for config in _configs(counts)
     ]
+    evaluation = evaluate_acceptance_criteria(
+        registered["acceptance_criteria"],
+        holdout_net_mean=report["untouched_holdout_net_mean"],
+        holdout_sharpe=report["untouched_holdout_sharpe"],
+        holdout_p_value=report["untouched_holdout_p_value_approx"],
+        validation_holm_p=report["selected_validation_holm_p"],
+    )
     return {
         **registered,
         "status": status,
         "attempted_configs": attempts,
-        "result": {"status": report["status"], "report_sha256": report["report_sha256"]},
+        "result": {
+            "status": report["status"],
+            "report_sha256": report["report_sha256"],
+            "acceptance_evaluation": evaluation,
+        },
         "validation": {"dataset_point_in_time": True, "holdout_used_for_selection": False},
         "results": report,
         "diagnostics": report["multiple_testing_diagnostics"],
@@ -793,3 +814,216 @@ def test_point_in_time_basis_limits_boolean_certification() -> None:
     )
     with pytest.raises(ExperimentError, match="corporate_action_source_hashes"):
         validate_registered_experiment(registered)
+
+
+def _np03_calendar_fields(calendar_id):
+    return {
+        "calendar_id": calendar_id,
+        "calendar_source": "checked_in_fixture",
+        "calendar_timezone": "UTC",
+        "calendar_sha256": "a" * 64,
+    }
+
+
+@pytest.fixture
+def _np03_calendar(monkeypatch):
+    monkeypatch.setitem(globals(), "calendar_binding", _np03_calendar_fields)
+
+
+def _np03_bars():
+    values = [100.0 + ((index * 37) % 11) - 5.0 for index in range(600)]
+    start_ns = 1_700_000_000_000_000_000
+    return [
+        Bar(start_ns + index * MINUTE_INTERVAL_NS, values[index])
+        for index in range(600)
+    ]
+
+
+def _disable_cadence(monkeypatch):
+    monkeypatch.setattr(
+        search_adapter, "validate_bar_cadence", lambda record, timestamps: None
+    )
+
+
+@pytest.mark.market_shaped_fixture
+def test_acceptance_criteria_are_closed_and_evaluated():
+    criteria = build_acceptance_criteria(
+        minimum_holdout_net_mean=0.001,
+        minimum_holdout_sharpe=0.5,
+        maximum_validation_holm_p=0.05,
+        maximum_holdout_p_value=0.05,
+        require_statistical_significance=True,
+    )
+    passing = evaluate_acceptance_criteria(
+        criteria,
+        holdout_net_mean=0.002,
+        holdout_sharpe=0.5,
+        holdout_p_value=0.05,
+        validation_holm_p=0.01,
+    )
+    assert passing["passed"] is True
+    boundary = evaluate_acceptance_criteria(
+        criteria,
+        holdout_net_mean=0.001,
+        holdout_sharpe=0.5,
+        holdout_p_value=0.05,
+        validation_holm_p=0.01,
+    )
+    assert boundary["passed"] is False
+    assert boundary["checks"]["holdout_net_mean"] is False
+    significant = evaluate_acceptance_criteria(
+        criteria,
+        holdout_net_mean=0.002,
+        holdout_sharpe=1.0,
+        holdout_p_value=0.5,
+        validation_holm_p=0.01,
+    )
+    assert significant["passed"] is False
+    assert significant["checks"]["holdout_p_value"] is False
+    relaxed = build_acceptance_criteria(require_statistical_significance=False)
+    ignored = evaluate_acceptance_criteria(
+        relaxed,
+        holdout_net_mean=0.002,
+        holdout_sharpe=1.0,
+        holdout_p_value=0.5,
+        validation_holm_p=0.5,
+    )
+    assert ignored["passed"] is True
+    assert ignored["checks"]["validation_holm_p"] is None
+    for broken in (
+        {"minimum_holdout_net_mean": 0.0},
+        {**criteria, "unexpected": 1},
+        {**criteria, "minimum_holdout_sharpe": -1.0},
+        {**criteria, "maximum_holdout_p_value": 1.5},
+        {**criteria, "require_statistical_significance": "yes"},
+    ):
+        with pytest.raises(ExperimentError):
+            validate_acceptance_criteria(broken)
+
+
+@pytest.mark.market_shaped_fixture
+def test_registered_search_rejects_cost_override_without_consuming_holdout(
+    tmp_path, _np03_calendar, monkeypatch
+):
+    _disable_cadence(monkeypatch)
+    registry = ExperimentRegistry(tmp_path / "registry.sqlite3")
+    record = _registered()
+    registry.register(record)
+    with pytest.raises(ExperimentError, match="cost override differs"):
+        run_registered_search(
+            registry,
+            "EXP-0001",
+            _np03_bars(),
+            costs=AlphaCosts(brokerage_bps=0.0),
+        )
+    assert registry.holdout_evaluation(record["holdout_key"]) is None
+    assert registry.record("EXP-0001").status == "registered"
+    _, receipt = run_registered_search(registry, "EXP-0001", _np03_bars())
+    assert receipt.status in {"completed", "rejected"}
+    assert registry.holdout_evaluation(record["holdout_key"]) is not None
+
+
+@pytest.mark.market_shaped_fixture
+def test_registered_search_rejects_threshold_and_geometry_overrides(
+    tmp_path, _np03_calendar, monkeypatch
+):
+    _disable_cadence(monkeypatch)
+    registry = ExperimentRegistry(tmp_path / "registry.sqlite3")
+    record = _registered()
+    registry.register(record)
+    with pytest.raises(ExperimentError, match="conflicts with registered acceptance_criteria"):
+        run_registered_search(
+            registry, "EXP-0001", _np03_bars(), minimum_net_expectancy=999.0
+        )
+    with pytest.raises(ExperimentError, match="unsupported override: train_fraction"):
+        run_registered_search(registry, "EXP-0001", _np03_bars(), train_fraction=0.5)
+    assert registry.holdout_evaluation(record["holdout_key"]) is None
+    assert registry.record("EXP-0001").status == "registered"
+
+
+@pytest.mark.market_shaped_fixture
+def test_registered_search_requires_declared_acceptance_criteria(
+    tmp_path, _np03_calendar, monkeypatch
+):
+    _disable_cadence(monkeypatch)
+    registry = ExperimentRegistry(tmp_path / "registry.sqlite3")
+    record = _registered()
+    record.pop("acceptance_criteria")
+    registry.register(record)
+    with pytest.raises(ExperimentError, match="acceptance_criteria are required"):
+        run_registered_search(registry, "EXP-0001", _np03_bars())
+    assert registry.holdout_evaluation(record["holdout_key"]) is None
+
+
+@pytest.mark.market_shaped_fixture
+def test_holdout_evaluation_is_consumed_once_and_cannot_retry_after_failure(
+    tmp_path, _np03_calendar, monkeypatch
+):
+    _disable_cadence(monkeypatch)
+    registry = ExperimentRegistry(tmp_path / "registry.sqlite3")
+    record = _registered()
+    registry.register(record)
+
+    def exploding_search(*args, **kwargs):
+        raise RuntimeError("synthetic search failure after holdout authority consumption")
+
+    monkeypatch.setattr(search_adapter, "search_alpha", exploding_search)
+    with pytest.raises(RuntimeError, match="synthetic search failure"):
+        run_registered_search(registry, "EXP-0001", _np03_bars())
+    consumed = registry.holdout_evaluation(record["holdout_key"])
+    assert consumed is not None
+    assert consumed.experiment_id == "EXP-0001"
+    assert registry.record("EXP-0001").status == "registered"
+    with pytest.raises(HoldoutReuseError, match="one-time"):
+        run_registered_search(registry, "EXP-0001", _np03_bars())
+    assert registry.verify_integrity()["holdout_evaluations"] == 1
+
+
+@pytest.mark.market_shaped_fixture
+def test_terminal_acceptance_evaluation_tampering_is_rejected(tmp_path, _np03_calendar):
+    registry = ExperimentRegistry(tmp_path / "registry.sqlite3")
+    registry.register(_registered())
+    tampered = _terminal(_registered())
+    tampered["result"]["acceptance_evaluation"]["passed"] = False
+    with pytest.raises(ExperimentError, match="acceptance_evaluation does not match"):
+        registry.append_result(tampered)
+    mismatched = _terminal(_registered(), status="rejected")
+    mismatched["results"] = _report(4, passed=True)
+    mismatched["results"]["report_sha256"] = content_hash(
+        {key: value for key, value in mismatched["results"].items() if key != "report_sha256"}
+    )
+    mismatched["result"] = {
+        "status": mismatched["results"]["status"],
+        "report_sha256": mismatched["results"]["report_sha256"],
+        "acceptance_evaluation": evaluate_acceptance_criteria(
+            mismatched["acceptance_criteria"],
+            holdout_net_mean=mismatched["results"]["untouched_holdout_net_mean"],
+            holdout_sharpe=mismatched["results"]["untouched_holdout_sharpe"],
+            holdout_p_value=mismatched["results"]["untouched_holdout_p_value_approx"],
+            validation_holm_p=mismatched["results"]["selected_validation_holm_p"],
+        ),
+    }
+    assert mismatched["result"]["acceptance_evaluation"]["passed"] is True
+    with pytest.raises(ExperimentError, match="terminal status differs"):
+        registry.append_result(mismatched)
+
+
+@pytest.mark.market_shaped_fixture
+def test_search_terminal_status_uses_declared_sharpe_criterion(
+    tmp_path, _np03_calendar, monkeypatch
+):
+    _disable_cadence(monkeypatch)
+    registry = ExperimentRegistry(tmp_path / "registry.sqlite3")
+    record = _registered()
+    record["acceptance_criteria"] = build_acceptance_criteria(
+        minimum_holdout_sharpe=999.0,
+        require_statistical_significance=False,
+    )
+    registry.register(record)
+    _, receipt = run_registered_search(registry, "EXP-0001", _np03_bars())
+    assert receipt.status == "rejected"
+    stored = registry.record("EXP-0001")
+    evaluation = stored.body["result"]["acceptance_evaluation"]
+    assert evaluation["passed"] is False
+    assert evaluation["checks"]["holdout_sharpe"] is False
+    assert stored.body["validation"]["holdout_evaluation"] == "consumed_one_time"
