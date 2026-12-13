@@ -626,6 +626,13 @@
     {
       "class": "canonical-doc",
       "owner": "architecture lead",
+      "path": "docs/engineering/product-scope.md",
+      "purpose": "Locked v1.0 product scope and NP-01 to NP-11 milestone acceptance contract",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "architecture lead",
       "path": "docs/engineering/style-guide.md",
       "purpose": "Canonical C++, Python, JSON, Markdown, PostgreSQL and q style contract",
       "retention": "current"

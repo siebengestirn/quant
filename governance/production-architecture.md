@@ -89,8 +89,12 @@ fills, fabricated account authority or a second shadow execution path.
 ## Time and recovery rules
 
 - The target production authority is database UTC with system/monotonic health
-  evidence. The current store still uses system UTC; post-lock revalidation is
-  implemented, but the trusted database/monotonic clock seam is not complete.
+  evidence. The store now accepts an injected `ExecutionClock` seam
+  (PR #119): with a clock injected it validates samples at construction
+  and fails closed on skew or regression; with none injected (the
+  default today) it uses system UTC exactly as before. Post-lock
+  revalidation is implemented. Wiring a production clock source into
+  the composition root remains future work (see sequence below).
 - Database UTC is the authoritative execution timestamp. System UTC and
   monotonic readings are health evidence, not alternative authorities.
 - Clock samples are validated for positive values, regression and bounded
@@ -114,8 +118,11 @@ fills, fabricated account authority or a second shadow execution path.
 
 ## Remaining refactor sequence
 
-1. Add the construction-time clock seam and post-lock SQL fencing without
-   changing the public store operation signatures.
+1. Construction-time clock seam implemented (PR #119): injected-clock
+   validation at store construction with fail-closed reads, defaulting
+   to existing system-time behavior. Remaining item in this sequence:
+   supply a qualified production clock source from `NirnayRuntime`
+   once it lands; post-lock SQL fencing already revalidates leases.
 2. Implement `NirnayRuntime` as the only production composition root; keep
    `src/main.cpp` read-only and explicitly `NO_ROUTE` by default.
 3. Implement authenticated Upstox account snapshots and order/fill adapters with

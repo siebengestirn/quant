@@ -95,7 +95,8 @@ below; production and independent acceptance remain absent.
   guide's audit record. Remediated: 581 clang-format violations across
   22 C++ files (formatting-only, verified on Release/ASan/TSan) and
   `#pragma once` converted to path-unique `#define` guards including the
-  generator template. clang-tidy is not run anywhere (TD-054).
+  generator template. clang-tidy now runs pinned in CI with warnings
+  as errors under the adopted check set (TD-054 implemented, PR #117).
 - Code comments removed from every code file (526 Python, 1,106 C++,
   94 q; shell/CMake had none beyond shebangs) and enforced permanently
   by the `code-comments` gate in `scripts/style_contract.py`.
@@ -329,6 +330,29 @@ working tree or a current release.
   NOT_OBSERVED and the attestation mechanism is CHECKED.
 - Historical release pins and branch-protection captures remain separate from
   current development evidence and do not authorize a route.
+
+## Product programme (NP-01 to NP-11)
+
+Scope is locked in `docs/engineering/product-scope.md` (NP-01):
+NSE cash equities, end-of-day, long-only delivery, Upstox primary,
+real money disabled. Milestone status against that contract:
+
+| ID | Status |
+| --- | --- |
+| NP-01 scope lock | This section and the scope document |
+| NP-02 qualified daily data release | In progress locally (evidence register next); authoritative captures external |
+| NP-03 research acceptance engine | In progress locally (TD-004 architecture); no strategy accepted |
+| NP-04 portfolio construction | Offline components exist; integration pending NP-03 |
+| NP-05 paper/shadow operation | Not yet an operational product |
+| NP-06 production broker execution | Blocked on NP-05 and external gates (TD-044–049) |
+| NP-07 production infrastructure/DR | Pending NP-06; `NirnayRuntime` not implemented |
+| NP-08 independent G3/G8 | External; NOT ACCEPTED |
+| NP-09 G9 authorization | External; BLOCKED |
+| NP-10 G12 live-money authorization | External; NOT AUTHORIZED |
+| NP-11 TradingView visualization | Design adopted (downstream display only, Nirnay datafeed); implementation pending NP-02 |
+
+Every PR must name its NP milestone and the capability it completes;
+infrastructure polishing without a product or safety reason is deferred.
 
 ## Remaining production blockers
 
