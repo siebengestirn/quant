@@ -120,6 +120,8 @@ _ACCEPTANCE_CRITERIA_FIELDS = frozenset(
         "maximum_validation_holm_p",
         "maximum_holdout_p_value",
         "require_statistical_significance",
+        "maximum_cscv_pbo",
+        "minimum_deflated_sharpe_probability",
     }
 )
 
@@ -305,6 +307,16 @@ def validate_acceptance_criteria(criteria: Any) -> None:
         criteria["maximum_holdout_p_value"],
         "acceptance_criteria.maximum_holdout_p_value",
     )
+    _require_probability(
+        criteria["maximum_cscv_pbo"],
+        "acceptance_criteria.maximum_cscv_pbo",
+        allow_zero=True,
+    )
+    _require_probability(
+        criteria["minimum_deflated_sharpe_probability"],
+        "acceptance_criteria.minimum_deflated_sharpe_probability",
+        allow_zero=True,
+    )
     if type(criteria["require_statistical_significance"]) is not bool:
         raise ExperimentError(
             "acceptance_criteria.require_statistical_significance must be a boolean"
@@ -318,6 +330,8 @@ def build_acceptance_criteria(
     maximum_validation_holm_p: float = 0.05,
     maximum_holdout_p_value: float = 0.05,
     require_statistical_significance: bool = True,
+    maximum_cscv_pbo: float = 1.0,
+    minimum_deflated_sharpe_probability: float = 0.0,
 ) -> dict[str, Any]:
     """Build and validate a closed acceptance-criteria declaration."""
     criteria: dict[str, Any] = {
@@ -336,6 +350,16 @@ def build_acceptance_criteria(
             "acceptance_criteria.maximum_holdout_p_value",
         ),
         "require_statistical_significance": require_statistical_significance,
+        "maximum_cscv_pbo": _require_probability(
+            maximum_cscv_pbo,
+            "acceptance_criteria.maximum_cscv_pbo",
+            allow_zero=True,
+        ),
+        "minimum_deflated_sharpe_probability": _require_probability(
+            minimum_deflated_sharpe_probability,
+            "acceptance_criteria.minimum_deflated_sharpe_probability",
+            allow_zero=True,
+        ),
     }
     validate_acceptance_criteria(criteria)
     return criteria
@@ -348,6 +372,8 @@ def evaluate_acceptance_criteria(
     holdout_sharpe: Any,
     holdout_p_value: Any,
     validation_holm_p: Any,
+    cscv_pbo: Any = None,
+    deflated_sharpe_probability: Any = None,
 ) -> dict[str, Any]:
     """Evaluate declared criteria against sealed-holdout metrics, fail-closed."""
     validate_acceptance_criteria(criteria)
@@ -363,6 +389,20 @@ def evaluate_acceptance_criteria(
         raise ExperimentError("holdout_sharpe must be a finite number")
     holdout_p = _require_probability(holdout_p_value, "holdout_p_value", allow_zero=True)
     holm_p = _require_probability(validation_holm_p, "validation_holm_p", allow_zero=True)
+    pbo_value = (
+        None
+        if cscv_pbo is None
+        else _require_probability(cscv_pbo, "cscv_pbo", allow_zero=True)
+    )
+    dsr_value = (
+        None
+        if deflated_sharpe_probability is None
+        else _require_probability(
+            deflated_sharpe_probability,
+            "deflated_sharpe_probability",
+            allow_zero=True,
+        )
+    )
     required = criteria["require_statistical_significance"]
     checks: dict[str, Any] = {
         "holdout_net_mean": net_mean > float(criteria["minimum_holdout_net_mean"]),
@@ -373,8 +413,17 @@ def evaluate_acceptance_criteria(
         "holdout_p_value": holdout_p <= float(criteria["maximum_holdout_p_value"])
         if required
         else None,
+        "cscv_pbo": pbo_value is not None
+        and pbo_value <= float(criteria["maximum_cscv_pbo"]),
+        "deflated_sharpe_probability": dsr_value is not None
+        and dsr_value >= float(criteria["minimum_deflated_sharpe_probability"]),
     }
-    passed = bool(checks["holdout_net_mean"] and checks["holdout_sharpe"])
+    passed = bool(
+        checks["holdout_net_mean"]
+        and checks["holdout_sharpe"]
+        and checks["cscv_pbo"]
+        and checks["deflated_sharpe_probability"]
+    )
     if required:
         passed = bool(passed and checks["validation_holm_p"] and checks["holdout_p_value"])
     return {
@@ -388,8 +437,23 @@ def evaluate_acceptance_criteria(
             "holdout_sharpe": sharpe,
             "holdout_p_value": holdout_p,
             "validation_holm_p": holm_p,
+            "cscv_pbo": pbo_value,
+            "deflated_sharpe_probability": dsr_value,
         },
     }
+
+
+def diagnostic_acceptance_metrics(diagnostics: Any) -> tuple[Any, Any]:
+    """Extract fail-closed PBO and deflated-Sharpe metrics from diagnostics."""
+    if not isinstance(diagnostics, dict):
+        return None, None
+    pbo = diagnostics.get("cscv_pbo")
+    cscv_pbo = None
+    if isinstance(pbo, dict) and pbo.get("status") != "not_computable":
+        cscv_pbo = pbo.get("pbo_estimate")
+    dsr = diagnostics.get("deflated_sharpe_validation_only")
+    probability = dsr.get("probability") if isinstance(dsr, dict) else None
+    return cscv_pbo, probability
 
 
 def _validate_cadence_and_annualization(record: dict[str, Any]) -> None:
@@ -816,12 +880,17 @@ def validate_registered_experiment(record: dict[str, Any]) -> None:
                 raise ExperimentError(
                     "terminal acceptance criteria require result.acceptance_evaluation"
                 )
+            cscv_pbo, dsr_probability = diagnostic_acceptance_metrics(
+                record.get("diagnostics")
+            )
             expected = evaluate_acceptance_criteria(
                 record["acceptance_criteria"],
                 holdout_net_mean=report.get("untouched_holdout_net_mean"),
                 holdout_sharpe=report.get("untouched_holdout_sharpe"),
                 holdout_p_value=report.get("untouched_holdout_p_value_approx"),
                 validation_holm_p=report.get("selected_validation_holm_p"),
+                cscv_pbo=cscv_pbo,
+                deflated_sharpe_probability=dsr_probability,
             )
             if evaluation != expected:
                 raise ExperimentError("acceptance_evaluation does not match declared criteria")

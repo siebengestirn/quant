@@ -39,6 +39,7 @@ from nirnay.research.experiments.cadence import validate_bar_cadence
 from nirnay.research.experiments.schema import (
     NOT_APPLICABLE_INTERVAL,
     SYNTHETIC_ANNUALIZATION_BASIS,
+    diagnostic_acceptance_metrics,
     validate_registered_experiment,
 )
 from nirnay.research.experiments.search_adapter import run_registered_search
@@ -148,8 +149,14 @@ def _report(counts: int, *, passed: bool = True) -> dict:
         "untouched_holdout_sharpe": 1.0 if passed else 0.0,
         "untouched_holdout_p_value_approx": 0.5,
         "multiple_testing_diagnostics": {
-            "cscv_pbo": {"uses_final_holdout": False},
-            "deflated_sharpe_validation_only": {"trials": counts},
+            "cscv_pbo": {
+                "uses_final_holdout": False,
+                "pbo_estimate": 0.0 if passed else 1.0,
+            },
+            "deflated_sharpe_validation_only": {
+                "trials": counts,
+                "probability": 1.0 if passed else 0.0,
+            },
         },
     }
     report["report_sha256"] = content_hash(report)
@@ -162,12 +169,17 @@ def _terminal(registered: dict, *, status: str = "completed", counts: int = 4) -
         make_attempt(config, {"validation_net_mean": 0.0, "selected": False})
         for config in _configs(counts)
     ]
+    _cscv_pbo, _dsr_probability = diagnostic_acceptance_metrics(
+        report["multiple_testing_diagnostics"]
+    )
     evaluation = evaluate_acceptance_criteria(
         registered["acceptance_criteria"],
         holdout_net_mean=report["untouched_holdout_net_mean"],
         holdout_sharpe=report["untouched_holdout_sharpe"],
         holdout_p_value=report["untouched_holdout_p_value_approx"],
         validation_holm_p=report["selected_validation_holm_p"],
+        cscv_pbo=_cscv_pbo,
+        deflated_sharpe_probability=_dsr_probability,
     )
     return {
         **registered,
@@ -860,6 +872,8 @@ def test_acceptance_criteria_are_closed_and_evaluated():
         holdout_sharpe=0.5,
         holdout_p_value=0.05,
         validation_holm_p=0.01,
+        cscv_pbo=0.0,
+        deflated_sharpe_probability=1.0,
     )
     assert passing["passed"] is True
     boundary = evaluate_acceptance_criteria(
@@ -868,6 +882,8 @@ def test_acceptance_criteria_are_closed_and_evaluated():
         holdout_sharpe=0.5,
         holdout_p_value=0.05,
         validation_holm_p=0.01,
+        cscv_pbo=0.0,
+        deflated_sharpe_probability=1.0,
     )
     assert boundary["passed"] is False
     assert boundary["checks"]["holdout_net_mean"] is False
@@ -877,6 +893,8 @@ def test_acceptance_criteria_are_closed_and_evaluated():
         holdout_sharpe=1.0,
         holdout_p_value=0.5,
         validation_holm_p=0.01,
+        cscv_pbo=0.0,
+        deflated_sharpe_probability=1.0,
     )
     assert significant["passed"] is False
     assert significant["checks"]["holdout_p_value"] is False
@@ -887,14 +905,45 @@ def test_acceptance_criteria_are_closed_and_evaluated():
         holdout_sharpe=1.0,
         holdout_p_value=0.5,
         validation_holm_p=0.5,
+        cscv_pbo=0.0,
+        deflated_sharpe_probability=1.0,
     )
     assert ignored["passed"] is True
     assert ignored["checks"]["validation_holm_p"] is None
+    missing_diagnostics = evaluate_acceptance_criteria(
+        relaxed,
+        holdout_net_mean=0.002,
+        holdout_sharpe=1.0,
+        holdout_p_value=0.5,
+        validation_holm_p=0.5,
+    )
+    assert missing_diagnostics["passed"] is False
+    assert missing_diagnostics["checks"]["cscv_pbo"] is False
+    assert missing_diagnostics["checks"]["deflated_sharpe_probability"] is False
+    strict_diagnostics = build_acceptance_criteria(
+        maximum_cscv_pbo=0.1,
+        minimum_deflated_sharpe_probability=0.9,
+        require_statistical_significance=False,
+    )
+    weak_diagnostics = evaluate_acceptance_criteria(
+        strict_diagnostics,
+        holdout_net_mean=0.002,
+        holdout_sharpe=1.0,
+        holdout_p_value=0.5,
+        validation_holm_p=0.5,
+        cscv_pbo=0.5,
+        deflated_sharpe_probability=0.5,
+    )
+    assert weak_diagnostics["passed"] is False
+    assert weak_diagnostics["checks"]["cscv_pbo"] is False
+    assert weak_diagnostics["checks"]["deflated_sharpe_probability"] is False
     for broken in (
         {"minimum_holdout_net_mean": 0.0},
         {**criteria, "unexpected": 1},
         {**criteria, "minimum_holdout_sharpe": -1.0},
         {**criteria, "maximum_holdout_p_value": 1.5},
+        {**criteria, "maximum_cscv_pbo": 1.5},
+        {**criteria, "minimum_deflated_sharpe_probability": -0.1},
         {**criteria, "require_statistical_significance": "yes"},
     ):
         with pytest.raises(ExperimentError):
@@ -989,6 +1038,7 @@ def test_terminal_acceptance_evaluation_tampering_is_rejected(tmp_path, _np03_ca
         registry.append_result(tampered)
     mismatched = _terminal(_registered(), status="rejected")
     mismatched["results"] = _report(4, passed=True)
+    mismatched["diagnostics"] = mismatched["results"]["multiple_testing_diagnostics"]
     mismatched["results"]["report_sha256"] = content_hash(
         {key: value for key, value in mismatched["results"].items() if key != "report_sha256"}
     )
@@ -1001,6 +1051,12 @@ def test_terminal_acceptance_evaluation_tampering_is_rejected(tmp_path, _np03_ca
             holdout_sharpe=mismatched["results"]["untouched_holdout_sharpe"],
             holdout_p_value=mismatched["results"]["untouched_holdout_p_value_approx"],
             validation_holm_p=mismatched["results"]["selected_validation_holm_p"],
+            cscv_pbo=diagnostic_acceptance_metrics(
+                mismatched["results"]["multiple_testing_diagnostics"]
+            )[0],
+            deflated_sharpe_probability=diagnostic_acceptance_metrics(
+                mismatched["results"]["multiple_testing_diagnostics"]
+            )[1],
         ),
     }
     assert mismatched["result"]["acceptance_evaluation"]["passed"] is True
