@@ -24,6 +24,15 @@ class ValidationStatus(StrEnum):
     FAILED = "FAILED"
 
 
+_PLACEHOLDER_TOKENS = frozenset(
+    {"", "UNKNOWN", "NONE", "NA", "N/A", "TBD", "DENIED", "PENDING", "PLACEHOLDER", "UNSPECIFIED"}
+)
+
+
+def _known_token(value: str) -> bool:
+    return value.strip().upper() not in _PLACEHOLDER_TOKENS
+
+
 class ReconciliationStatus(StrEnum):
     """Reconciliation disposition recorded for one evidence entry."""
 
@@ -110,9 +119,13 @@ class ProviderEvidenceEntry:
             self.data_classification in REAL_SOURCE_CLASSES
             and self.validation_status == ValidationStatus.VERIFIED.value
             and self.reconciliation_status == ReconciliationStatus.PASS.value
-            and bool(self.entitlement_ref.strip())
-            and self.licensing_and_retention_status != UNKNOWN
-            and self.raw_sha256 != UNKNOWN
+            and _known_token(self.entitlement_ref)
+            and _known_token(self.licensing_and_retention_status)
+            and _known_token(self.fetcher_commit)
+            and _known_token(self.schema_version)
+            and is_sha256_hex(self.raw_sha256)
+            and is_sha256_hex(self.decoded_sha256)
+            and is_sha256_hex(self.reconciliation_report_digest)
         )
 
 
@@ -123,6 +136,7 @@ def validate_entry(document: object) -> list[str]:
     errors: list[str] = []
     required_text = (
         "provider_or_exchange",
+        "source_url",
         "source_reference",
         "data_classification",
         "capture_timestamp_utc",
@@ -142,6 +156,9 @@ def validate_entry(document: object) -> list[str]:
             errors.append(f"{name} must be a string")
     if errors:
         return sorted(errors)
+    for name in ("provider_or_exchange", "source_url", "source_reference"):
+        if not document[name].strip():
+            errors.append(f"{name} must be non-empty")
     classification = document["data_classification"]
     if classification not in {item.value for item in DataClassification}:
         errors.append(f"unknown data_classification: {classification!r}")
