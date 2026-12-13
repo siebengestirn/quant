@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import re
@@ -51,6 +52,39 @@ def test_sbom_lists_native_system_components_and_head():
     assert {"libcurl", "zlib", "libpq", "OpenSSL"} <= names
     version = document["metadata"]["component"]["version"]
     assert version and version != "unknown"
+    for component in document["components"]:
+        if component.get("group") == "system":
+            assert component["version"]
+            assert component["version"] in component["purl"] or (
+                component["name"] == "OpenSSL"
+                and f"@{component['version']}" in component["purl"]
+            )
+
+
+def test_sbom_records_provenance_dependencies_and_artifact_hash(tmp_path: Path):
+    """Build provenance, dependency graph, and artifact hash are present."""
+    module = load_sbom_module()
+    artifact = tmp_path / "artifact.bin"
+    artifact.write_bytes(b"release-artifact-bytes")
+    document = module.build_sbom(artifact=artifact)
+    properties = {
+        item["name"]: item["value"] for item in document["metadata"]["properties"]
+    }
+    assert {"os", "python", "compiler", "build-type"} <= set(properties)
+    assert properties["os"]
+    expected_hash = hashlib.sha256(b"release-artifact-bytes").hexdigest()
+    hashes = document["metadata"]["component"]["hashes"]
+    assert hashes == [{"alg": "SHA-256", "content": expected_hash}]
+    dependencies = document["dependencies"]
+    assert len(dependencies) == 1
+    assert dependencies[0]["ref"] == "nirnay-prime"
+    assert set(dependencies[0]["dependsOn"]) == {
+        c["purl"] for c in document["components"]
+    }
+    pykx = [
+        c for c in document["components"] if c["name"].lower() == "pykx"
+    ]
+    assert pykx and pykx[0]["properties"][0]["name"] == "license-note"
 
 
 def test_sbom_output_is_deterministic(tmp_path: Path):
