@@ -172,6 +172,7 @@ jobs:
           ./build-tsan/quant_tests
           ./build-tsan/quant_concurrency_tests
 
+  # Pinned clang-tidy 18 with warnings as errors (TD-054).
   clang-tidy:
     name: clang-tidy
     runs-on: ubuntu-latest
