@@ -105,6 +105,7 @@ add_library(quant_core
   src/market_data.cpp
   src/instrument_identity.cpp
   src/engine.cpp
+  src/http_client.cpp
   src/dataset.cpp
   src/zerodha.cpp
   src/kdbx.cpp
@@ -129,6 +130,7 @@ add_library(quant_core_legacy
   src/market_data.cpp
   src/instrument_identity.cpp
   src/engine.cpp
+  src/http_client.cpp
   src/dataset.cpp
   src/zerodha.cpp
   src/kdbx.cpp

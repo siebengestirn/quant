@@ -1400,8 +1400,9 @@ bool ValidateFillRecord(const FillRecord& record,
                         std::string* error);
 
 // ---------------------------------------------------------------------------
-// HTTP client (libcurl). Credentials are injected by the caller and never
-// logged, returned in errors, or persisted.
+// HTTP client (libcurl; implemented in src/http_client.cpp behind the
+// transport boundary, TD-053). Credentials are injected by the caller and
+// never logged, returned in errors, or persisted.
 // ---------------------------------------------------------------------------
 struct HttpResponse {
   long status = 0;
