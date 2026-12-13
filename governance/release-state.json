@@ -66,6 +66,9 @@
     "python_regression": {
       "constraints_sha256": "e392cf8863470754b8f855c73adf1ad68aa73447115f2d801cca1e1a2be2fcc2",
       "deselected": 129,
+      "exact_head": "ca609d19f54684ac25b21f7402e5f269b4e51625",
+      "exact_head_logs": "logs/tests/exact-head-ca609d1/",
+      "exact_head_status": "PASS",
       "passed": 2003,
       "python_version": "3.12.13",
       "runner": "worktree-local data/venv",

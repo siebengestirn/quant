@@ -73,6 +73,11 @@ below; production and independent acceptance remain absent.
   `fba10d35c1527923e4833db9329b7c3da8afdfc8` also passed that full suite.
   Logs are under `logs/tests/exact-head-fba10d3/`; no release
   bundle or independent acceptance follows from this local result.
+- HISTORICAL local verification: exact clean commit
+  `ca609d19f54684ac25b21f7402e5f269b4e51625` passed the same full suite with
+  no skips. Logs are under `logs/tests/exact-head-ca609d1/`. This attestation
+  documents that tested commit; it does not attest a later documentation or
+  source commit, create a release bundle, or confer independent acceptance.
 - Scoped governance closures: **58 scoped closures**;
   `production_qualified=false`.
   These are scoped local engineering records, not independent acceptance.
