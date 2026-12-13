@@ -14,6 +14,8 @@
 
 namespace nirnay {
 
+class ExecutionClock;
+
 struct OrderProposal {
   std::string proposal_id;
   std::string client_order_id;
@@ -260,7 +262,9 @@ class PostgresExecutionStore final : public ExecutionStore {
   explicit PostgresExecutionStore(
       const std::string& connection_string,
       const std::string& application_name = "nirnay-execution",
-      int64_t dispatch_lease_duration_ns = 30000000000LL);
+      int64_t dispatch_lease_duration_ns = 30000000000LL,
+      ExecutionClock* execution_clock = nullptr,
+      int64_t max_clock_skew_ns = 5000000000LL);
   ~PostgresExecutionStore() override;
   CommittedOrder CommitAuthorizedOrder(
       const RoutePermission& permission,

@@ -1,6 +1,9 @@
 #include "execution_clock.hpp"
+#include "execution.hpp"
 
+#include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -367,6 +370,113 @@ void TestClockAuthority() {
 
 }
 
+int64_t NowNs() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+class StubAdmissionVerifier final : public nirnay::OrderAdmissionVerifier {
+ public:
+  bool Verify(const nirnay::RoutePermission&,
+              int64_t,
+              std::string* error) const override {
+    if (error != nullptr)
+      *error = "stub verifier";
+    return false;
+  }
+  bool VerifyAdmission(const nirnay::RoutePermission&,
+                       const nirnay::RiskAuthorization&,
+                       const nirnay::OrderProposal&,
+                       int64_t,
+                       std::string* error) const override {
+    if (error != nullptr)
+      *error = "stub verifier";
+    return false;
+  }
+  bool AuthorizeAccountSnapshot(const nirnay::AccountAdmissionState&,
+                                const nirnay::RoutePermission&,
+                                const nirnay::RiskAuthorization&,
+                                const nirnay::OrderProposal&,
+                                nirnay::AccountSnapshotUpdate*,
+                                std::string* error) const override {
+    if (error != nullptr)
+      *error = "stub verifier";
+    return false;
+  }
+};
+
+void TestStoreClockAuthority() {
+  const char* dsn = std::getenv("NIRNAY_TEST_POSTGRESQL_DSN");
+  if (dsn == nullptr || *dsn == '\0') {
+    std::cout << "POSTGRESQL_CLOCK: NOT_OBSERVED (dedicated DSN not "
+                 "configured)\n";
+    return;
+  }
+  const int64_t t0 = NowNs();
+  {
+    ScriptedClock skewed({Sample(t0, t0 + 6000000000LL, 0)});
+    bool rejected = false;
+    try {
+      nirnay::PostgresExecutionStore store(
+          dsn, "nirnay-clock-test", 30000000000LL, &skewed, 5000000000LL);
+    } catch (const std::exception& exception) {
+      rejected = std::string(exception.what()).find("execution clock") !=
+                 std::string::npos;
+    }
+    Check(rejected,
+          "skew-violating injected clock rejected at store construction");
+  }
+  {
+    ScriptedClock healthy({Sample(t0, t0, 0),
+                           Sample(t0 + 1000000, t0 + 1000000, 1),
+                           Sample(t0 + 2000000, t0 + 2000000, 2)});
+    bool constructed = false;
+    bool commit_clock_rejected = false;
+    try {
+      nirnay::PostgresExecutionStore store(
+          dsn, "nirnay-clock-test", 30000000000LL, &healthy, 5000000000LL);
+      constructed = true;
+      StubAdmissionVerifier verifier;
+      nirnay::RoutePermission permission;
+      nirnay::RiskAuthorization authorization;
+      nirnay::OrderProposal proposal;
+      try {
+        (void)store.CommitAuthorizedOrder(
+            permission, authorization, proposal, verifier);
+      } catch (const std::exception& exception) {
+        commit_clock_rejected =
+            std::string(exception.what()).find("execution clock") !=
+            std::string::npos;
+      }
+    } catch (const std::exception&) {
+      constructed = false;
+    }
+    Check(constructed, "healthy injected clock constructs the store");
+    Check(!commit_clock_rejected,
+          "healthy clock reads pass through to normal commit validation");
+  }
+  {
+    ScriptedClock regressing({Sample(t0, t0, 0), Sample(t0, t0 - 1000, 1)});
+    nirnay::PostgresExecutionStore store(
+        dsn, "nirnay-clock-test", 30000000000LL, &regressing, 5000000000LL);
+    StubAdmissionVerifier verifier;
+    nirnay::RoutePermission permission;
+    nirnay::RiskAuthorization authorization;
+    nirnay::OrderProposal proposal;
+    bool rejected = false;
+    try {
+      (void)store.CommitAuthorizedOrder(
+          permission, authorization, proposal, verifier);
+    } catch (const std::exception& exception) {
+      rejected = std::string(exception.what()).find("execution clock") !=
+                 std::string::npos;
+    }
+    Check(rejected,
+          "regressing injected clock fails closed on the next store read");
+  }
+}
+
 int main() {
   TestDatabaseSelectionAndNondecreasingSamples();
   TestSampleDomains();
@@ -375,6 +485,7 @@ int main() {
   TestFailureLatch();
   TestRestartUsesANewBaselineAndLatch();
   TestClockAuthority();
+  TestStoreClockAuthority();
   std::cout << "execution_clock_tests: " << checks << " checks, " << failures
             << " failures\n";
   return failures == 0 ? 0 : 1;

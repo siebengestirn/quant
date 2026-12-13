@@ -1,4 +1,5 @@
 #include "execution.hpp"
+#include "execution_clock.hpp"
 
 #include "financial_lifecycle.hpp"
 #include "quant.hpp"
@@ -937,10 +938,13 @@ struct PostgresExecutionStore::Impl {
   std::mutex mutex;
   std::unique_ptr<PGconn, ConnectionDeleter> connection;
   int64_t dispatch_lease_duration_ns;
+  std::optional<ExecutionClockAuthority> clock_authority_;
 
   explicit Impl(const std::string& connection_string,
                 const std::string& application_name,
-                int64_t lease_duration_ns)
+                int64_t lease_duration_ns,
+                ExecutionClock* execution_clock,
+                int64_t max_clock_skew_ns)
       : connection(PQconnectdb(connection_string.c_str())),
         dispatch_lease_duration_ns(lease_duration_ns) {
     if (connection == nullptr || PQstatus(connection.get()) != CONNECTION_OK)
@@ -961,6 +965,26 @@ struct PostgresExecutionStore::Impl {
     Execute(
         "SET idle_in_transaction_session_timeout='30s'", {}, PGRES_COMMAND_OK);
     Migrate();
+    if (execution_clock != nullptr) {
+      if (max_clock_skew_ns < 0)
+        Fail("execution clock skew bound must be nonnegative");
+      clock_authority_.emplace(*execution_clock, max_clock_skew_ns);
+      int64_t authoritative_utc_ns = 0;
+      std::string clock_error;
+      if (!clock_authority_->Read(&authoritative_utc_ns, &clock_error))
+        Fail("execution clock authority unhealthy at construction: " +
+             clock_error);
+    }
+  }
+
+  int64_t AuthoritativeNowUtcNs() {
+    if (!clock_authority_.has_value())
+      return NowUtcNs();
+    int64_t authoritative_utc_ns = 0;
+    std::string clock_error;
+    if (!clock_authority_->Read(&authoritative_utc_ns, &clock_error))
+      Fail("execution clock authority failed: " + clock_error);
+    return authoritative_utc_ns;
   }
 
   void EnsureUsable() const {
@@ -2307,9 +2331,14 @@ struct PostgresExecutionStore::Impl {
 PostgresExecutionStore::PostgresExecutionStore(
     const std::string& connection_string,
     const std::string& application_name,
-    int64_t dispatch_lease_duration_ns)
-    : impl_(std::make_unique<Impl>(
-          connection_string, application_name, dispatch_lease_duration_ns)) {
+    int64_t dispatch_lease_duration_ns,
+    ExecutionClock* execution_clock,
+    int64_t max_clock_skew_ns)
+    : impl_(std::make_unique<Impl>(connection_string,
+                                   application_name,
+                                   dispatch_lease_duration_ns,
+                                   execution_clock,
+                                   max_clock_skew_ns)) {
 }
 PostgresExecutionStore::~PostgresExecutionStore() = default;
 
@@ -2325,7 +2354,7 @@ CommittedOrder PostgresExecutionStore::CommitAuthorizedOrder(
   std::lock_guard<std::mutex> lock(impl_->mutex);
   impl_->EnsureUsable();
   return WithTransactionRetry(*impl_, [&]() -> CommittedOrder {
-    int64_t now_utc_ns = NowUtcNs();
+    int64_t now_utc_ns = impl_->AuthoritativeNowUtcNs();
     const std::string command_hash = OrderProposalDigest(proposal);
     const std::string route_hash = RoutePermissionDigest(permission);
     const std::string risk_hash = RiskAuthorizationDigest(authorization);
@@ -2446,7 +2475,7 @@ CommittedOrder PostgresExecutionStore::CommitAuthorizedOrder(
       order.remaining_sell_quantity = I64(active.get(), row, 4);
       account_state.active_orders.push_back(std::move(order));
     }
-    now_utc_ns = NowUtcNs();
+    now_utc_ns = impl_->AuthoritativeNowUtcNs();
     ValidateOrderProposal(proposal, now_utc_ns);
     ValidatePermission(permission, proposal, now_utc_ns);
     ValidateAuthorization(authorization, proposal, permission, now_utc_ns);
@@ -2618,7 +2647,7 @@ PreparedDispatch PostgresExecutionStore::BeginDispatch(
   return WithTransactionRetry(*impl_, [&]() -> PreparedDispatch {
     if (!ValidIdentifier(worker_id, 128))
       throw ExecutionError("dispatch worker identity is invalid");
-    int64_t now_utc_ns = NowUtcNs();
+    int64_t now_utc_ns = impl_->AuthoritativeNowUtcNs();
 
     Transaction transaction(impl_->connection.get(), &impl_->state);
     impl_->Execute("BEGIN ISOLATION LEVEL SERIALIZABLE", {}, PGRES_COMMAND_OK);
@@ -2698,7 +2727,7 @@ PreparedDispatch PostgresExecutionStore::BeginDispatch(
     impl_->LockAndValidateRiskConsumption(
         command.proposal_id, stored_command_sha, stored_authorization);
 
-    now_utc_ns = NowUtcNs();
+    now_utc_ns = impl_->AuthoritativeNowUtcNs();
     ValidateOrderProposal(stored_proposal, now_utc_ns);
     ValidatePermission(stored_permission, stored_proposal, now_utc_ns);
     ValidateAuthorization(
@@ -2816,7 +2845,7 @@ CommittedOrder PostgresExecutionStore::CompleteDispatch(
   return WithTransactionRetry(*impl_, [&]() -> CommittedOrder {
     TransportResult result = input_result;
     SanitizeTransportEvidence(&result);
-    int64_t now_utc_ns = NowUtcNs();
+    int64_t now_utc_ns = impl_->AuthoritativeNowUtcNs();
     std::string status;
     switch (result.outcome) {
       case TransportResult::Outcome::kAcknowledged:
@@ -2892,7 +2921,7 @@ CommittedOrder PostgresExecutionStore::CompleteDispatch(
     impl_->LockAndValidateRiskConsumption(
         command.proposal_id, command.command_sha256, stored_authorization);
 
-    now_utc_ns = NowUtcNs();
+    now_utc_ns = impl_->AuthoritativeNowUtcNs();
     auto lease = impl_->Execute(
         "SELECT "
         "dispatch_attempt_id,recovery_token_sha256,lease_expires_at_utc_ns,"
@@ -3020,7 +3049,7 @@ CommittedOrder PostgresExecutionStore::HeartbeatDispatch(
         !ValidIdentifier(worker_id, 128) ||
         command.dispatch_attempt_id.empty() || command.recovery_token.empty())
       throw ExecutionError("dispatch heartbeat identity is invalid");
-    int64_t now_utc_ns = NowUtcNs();
+    int64_t now_utc_ns = impl_->AuthoritativeNowUtcNs();
     Transaction transaction(impl_->connection.get(), &impl_->state);
     impl_->Execute("BEGIN ISOLATION LEVEL SERIALIZABLE", {}, PGRES_COMMAND_OK);
     auto lease = impl_->Execute(
@@ -3029,7 +3058,7 @@ CommittedOrder PostgresExecutionStore::HeartbeatDispatch(
         "WHERE proposal_id=$1 AND status='DISPATCHING' FOR UPDATE",
         {command.proposal_id},
         PGRES_TUPLES_OK);
-    now_utc_ns = NowUtcNs();
+    now_utc_ns = impl_->AuthoritativeNowUtcNs();
     if (PQntuples(lease.get()) != 1 || Column(lease.get(), 0, 0) != worker_id ||
         Column(lease.get(), 0, 1) != command.dispatch_attempt_id ||
         Column(lease.get(), 0, 2) != quant::Sha256Hex(command.recovery_token) ||
@@ -3066,7 +3095,7 @@ CommittedOrder PostgresExecutionStore::RecoverAbandonedDispatch(
   return WithTransactionRetry(*impl_, [&]() -> CommittedOrder {
     if (!ValidIdentifier(proposal_id, 128) || !ValidIdentifier(worker_id, 128))
       throw ExecutionError("dispatch recovery identity is invalid");
-    int64_t now_utc_ns = NowUtcNs();
+    int64_t now_utc_ns = impl_->AuthoritativeNowUtcNs();
     Transaction transaction(impl_->connection.get(), &impl_->state);
     impl_->Execute("BEGIN ISOLATION LEVEL SERIALIZABLE", {}, PGRES_COMMAND_OK);
     impl_->Execute(
@@ -3081,7 +3110,7 @@ CommittedOrder PostgresExecutionStore::RecoverAbandonedDispatch(
         "UPDATE",
         {proposal_id},
         PGRES_TUPLES_OK);
-    now_utc_ns = NowUtcNs();
+    now_utc_ns = impl_->AuthoritativeNowUtcNs();
     if (PQntuples(abandoned.get()) != 1 ||
         Column(abandoned.get(), 0, 0) != "DISPATCHING" ||
         Column(abandoned.get(), 0, 1) != "DISPATCHING" ||
@@ -3177,7 +3206,7 @@ CommittedOrder PostgresExecutionStore::ExpireUndispatchedOrder(
         RiskAuthorizationDigest(authorization) != Column(stored.get(), 0, 3))
       throw ExecutionError(
           "only an unfilled never-dispatched order can expire");
-    const int64_t now_utc_ns = NowUtcNs();
+    const int64_t now_utc_ns = impl_->AuthoritativeNowUtcNs();
     if (proposal.expires_at_utc_ns > now_utc_ns &&
         permission.expires_at_utc_ns > now_utc_ns &&
         authorization.expires_at_utc_ns > now_utc_ns)
@@ -3254,7 +3283,7 @@ ExecutionIngestResult PostgresExecutionStore::IngestBrokerExecution(
         !ValidIdentifier(evidence.execution_id, 256) ||
         !ValidIdentifier(evidence.proposal_id, 128))
       throw ExecutionError("broker execution routing identity is invalid");
-    int64_t now_utc_ns = NowUtcNs();
+    int64_t now_utc_ns = impl_->AuthoritativeNowUtcNs();
     Transaction transaction(impl_->connection.get(), &impl_->state);
     impl_->Execute("BEGIN ISOLATION LEVEL SERIALIZABLE", {}, PGRES_COMMAND_OK);
     impl_->Execute(
@@ -3371,7 +3400,7 @@ ExecutionIngestResult PostgresExecutionStore::IngestBrokerExecution(
     const std::string new_execution_status =
         filled == proposal.quantity ? "FILLED" : "PARTIALLY_FILLED";
 
-    now_utc_ns = NowUtcNs();
+    now_utc_ns = impl_->AuthoritativeNowUtcNs();
 
     impl_->Execute(
         "INSERT INTO execution.accounting_entries(entry_id,broker,execution_id,"

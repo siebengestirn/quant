@@ -110,6 +110,13 @@ below; production and independent acceptance remain absent.
   A CycloneDX SBOM is generated from the pinned constraints by
   `scripts/generate_sbom.py`; dependency vulnerability scanning is
   wired in CI (TD-055 implemented). Independent acceptance remains external.
+- Execution clock authority wired (TD-046 partial): the previously
+  orphaned execution-clock module and its tests are now built and run
+  by CI. `PostgresExecutionStore` accepts an injected
+  `ExecutionClock` (null selects existing system-time behavior) and
+  fails closed on skew or regression at construction and on each
+  authoritative read. Production trusted-time source and broker
+  reconciliation remain open.
 - Production Assurance Foundation v2 (workstream 1): SBOM-02 records
   probed native versions, OS/compiler/build provenance, the dependency
   graph, and optional artifact hashing. Hosted CI now runs pinned

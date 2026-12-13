@@ -1530,9 +1530,9 @@ class KdbxClient {
                  const std::string& symbol,
                  const std::string& canonical_instrument_id,
                  std::string* error);
-  static bool QueryJson(const std::string& function,
-                        std::string* out,
-                        std::string* error);
+  bool QueryJson(const std::string& function,
+                 std::string* out,
+                 std::string* error);
   bool Persist(std::string* error);
   bool LoadHistorical(std::string* out, std::string* error);
   bool SelfTest(std::string* report, std::string* error);
@@ -1541,7 +1541,7 @@ class KdbxClient {
  private:
   struct Impl;
 
-  static bool EnableIsolatedTestMode(std::string* error);
+  bool EnableIsolatedTestMode(std::string* error);
   bool DisableIsolatedTestMode(std::string* error);
   std::unique_ptr<Impl> impl_;
 };
