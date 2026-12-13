@@ -97,7 +97,7 @@ def test_missing_extra_and_divergent_sessions_fail():
     assert missing.missing_secondary == (D2,)
     divergent = reconcile_daily_candles(
         primary,
-        [_candle(D1, "105"), _candle(D2, "200")],
+        [_candle(D1, "105"), _candle(D2, "109")],
         expected_sessions=[D1, D2],
         price_tolerance_bps=Decimal("5"),
         entry_id="entry-1",
