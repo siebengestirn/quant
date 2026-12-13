@@ -129,8 +129,11 @@ def superseding_entry(
     validation_status: str | None = None,
 ) -> ProviderEvidenceEntry:
     """Build the next lineage entry carrying one reconciliation outcome."""
-    if not isinstance(report, CaptureReconciliationReport):
-        raise ValueError("report must be a CaptureReconciliationReport")
+    if not all(
+        isinstance(getattr(report, field, None), str)
+        for field in ("entry_id", "status", "report_digest")
+    ):
+        raise ValueError("report must carry entry_id, status and report_digest")
     if report.entry_id != entry.entry_id:
         raise ValueError("reconciliation report belongs to a different evidence entry")
     if report.status not in {item.value for item in ReconciliationStatus} - {
