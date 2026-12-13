@@ -20,6 +20,11 @@ from pathlib import Path
 from typing import Any
 
 from nirnay.contracts import data_provenance as _provenance
+from nirnay.data.corporate_actions import (
+    adjust_series,
+    apply_adjusted_close,
+    price_bars_from_rows,
+)
 from nirnay.identity import registry_service as _registry_service
 from nirnay.research import git as _git
 
@@ -351,6 +356,9 @@ def load_history_validated(
     observed_at: str = "",
     provenance: DatasetProvenance | None = None,
     evidence: Any = None,
+    corporate_action_ledger: object | None = None,
+    adjustment_version: str | None = None,
+    known_as_of: str | None = None,
 ) -> ValidatedDataset:
     """Fail-closed dataset contract with mandatory PIT and calendar gates.
 
@@ -391,6 +399,37 @@ def load_history_validated(
         coverage_gaps.extend(resolved.gaps)
     for symbol, rows in raw_history.items():
         quality[symbol] = dataset_quality(rows, expected)
+    corporate_actions_label = "NOT INCORPORATED"
+    resolved_provenance = DatasetProvenance() if provenance is None else provenance
+    if corporate_action_ledger is not None:
+        if not adjustment_version or not adjustment_version.strip():
+            status_errors.append(
+                "corporate-action adjustment_version is required with a ledger"
+            )
+        else:
+            series_digests: dict[str, str] = {}
+            for symbol, rows in list(raw_history.items()):
+                try:
+                    series = adjust_series(
+                        price_bars_from_rows(rows),
+                        corporate_action_ledger,
+                        adjustment_version,
+                        symbol,
+                        known_as_of=known_as_of,
+                    )
+                    raw_history[symbol] = apply_adjusted_close(rows, series)
+                except ValueError as exc:
+                    status_errors.append(
+                        f"{symbol}: corporate-action adjustment refused: {exc}"
+                    )
+                    continue
+                series_digests[symbol] = series.digest
+            if series_digests:
+                combined = canonical_digest(series_digests)
+                corporate_actions_label = f"{adjustment_version}:{combined}"
+                resolved_provenance = replace(
+                    resolved_provenance, corporate_action_digest=combined
+                )
     eligible_dates: dict[str, list[str]] = {}
     for session_date in expected:
         eligible_dates[session_date] = point_in_time_universe(
@@ -448,7 +487,8 @@ def load_history_validated(
         universe_digest=canonical_digest(instrument_status or []),
         calendar_digest=canonical_digest(expected),
         code_version=code_version,
-        provenance=(DatasetProvenance() if provenance is None else provenance),
+        corporate_actions=corporate_actions_label,
+        provenance=resolved_provenance,
         evidence=evidence,
     )
 

@@ -37,7 +37,11 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import NamedTuple
+
+from nirnay.contracts.canonical_json import strict_json_loads
+from nirnay.errors import ValidationError
 
 SCHEMA_VERSION = "corporate-actions-v2"
 
@@ -819,3 +823,84 @@ def adjust_series(
         terms,
     )
     return result._replace(digest=_series_digest(result))
+
+
+def load_ledger(path: str | Path) -> ActionLedger:
+    """Load and validate an action ledger from a strict JSON document."""
+    target = Path(path)
+    if target.is_symlink() or not target.is_file():
+        raise ValueError("corporate-action ledger is missing or redirected")
+    try:
+        document = strict_json_loads(target.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError, ValidationError) as exc:
+        raise ValueError(f"corporate-action ledger is unreadable: {exc}") from exc
+    if not isinstance(document, dict) or set(document) != {"events"}:
+        raise ValueError("corporate-action ledger must contain exactly events")
+    raw_events = document["events"]
+    if not isinstance(raw_events, list):
+        raise ValueError("corporate-action ledger events must be a list")
+    events: list[ActionEvent] = []
+    for index, item in enumerate(raw_events):
+        if not isinstance(item, Mapping):
+            raise ValueError(f"corporate-action ledger event {index} must be an object")
+        events.append(event_from_mapping(item))
+    return ActionLedger(events)
+
+
+def _row_date(row: Mapping[str, object]) -> str:
+    for key in ("session_date", "date", "market_date"):
+        if key in row:
+            value = row[key]
+            break
+    else:
+        raise ValueError("row requires a session_date, date or market_date")
+    if not _is_date(value):
+        raise ValueError(f"row date is not a valid ISO date: {value!r}")
+    return _text(value)
+
+
+def price_bars_from_rows(rows: Sequence[Mapping[str, object]]) -> tuple[PriceBar, ...]:
+    """Adapt mapping rows with date/close fields to raw price bars."""
+    bars: list[PriceBar] = []
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise ValueError("price rows must be objects")
+        day = _row_date(row)
+        if day in seen:
+            raise ValueError(f"duplicate price row for {day}")
+        seen.add(day)
+        if "close" not in row:
+            raise ValueError(f"price row for {day} requires close")
+        close = row["close"]
+        if close is None:
+            bars.append(PriceBar(day, None))
+        elif _is_number(close):
+            bars.append(PriceBar(day, float(close)))
+        else:
+            raise ValueError(f"price row for {day} has a non-numeric close")
+    return tuple(bars)
+
+
+def apply_adjusted_close(
+    rows: Sequence[Mapping[str, object]],
+    series: AdjustedSeries,
+    *,
+    require_fully_applied: bool = True,
+) -> list[dict[str, object]]:
+    """Return row copies with adjusted_close added from an adjusted series."""
+    if require_fully_applied and series.unapplied_terms:
+        terms = ", ".join(
+            f"{event_id}:{reason}" for event_id, reason in series.unapplied_terms
+        )
+        raise ValueError(f"unapplied corporate-action terms: {terms}")
+    by_date = {bar.session_date: bar for bar in series.bars}
+    row_dates = [_row_date(row) for row in rows]
+    if set(row_dates) != set(by_date):
+        raise ValueError("row dates do not match the adjusted series dates")
+    adjusted_rows: list[dict[str, object]] = []
+    for row, day in zip(rows, row_dates, strict=True):
+        copied = dict(row)
+        copied["adjusted_close"] = by_date[day].adjusted_close
+        adjusted_rows.append(copied)
+    return adjusted_rows
