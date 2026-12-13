@@ -48,7 +48,8 @@
   },
   "branch_cleanup": {
     "allowed_after_merge": true,
-    "keep_main_and_tags": true,
+    "keep_main_and_tags": false,
+    "tags_allowed": false,
     "no_automatic_deletion_without_explicit_review": true,
     "requires_commits_reachable_from_main": true,
     "requires_merged_pr": true,
@@ -157,11 +158,8 @@
     "target_worktree_count": 1
   },
   "milestone_tags": {
-    "after_verified_main_merge_only": true,
-    "examples": [
-      "correctness-gate0",
-      "paper-readiness"
-    ]
+    "allowed": false,
+    "examples": []
   },
   "pr_review": {
     "ci_evidence_per_pr_head": true,

@@ -95,6 +95,41 @@ def test_generated_path_prefixes_are_enforced(monkeypatch) -> None:
         assert any(violation.endswith(generated) for violation in violations)
 
 
+def test_git_policy_forbids_tags(monkeypatch) -> None:
+    sys.path.insert(0, str(ROOT / "scripts"))
+    spec = importlib.util.spec_from_file_location(
+        "check_git_policy_tags", ROOT / "scripts" / "check_git_policy.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    policy = json.loads((ROOT / "git-policy.json").read_text(encoding="utf-8"))
+    assert policy["milestone_tags"]["allowed"] is False
+    assert policy["branch_cleanup"]["tags_allowed"] is False
+
+    def fake_git(*args: str) -> str:
+        if args == ("rev-parse", "--abbrev-ref", "HEAD"):
+            return "main"
+        if args == ("remote",):
+            return "origin"
+        if args == ("tag", "--list"):
+            return "baseline-20261205"
+        if args == ("ls-remote", "--tags", "origin"):
+            return (
+                "e9f52a47a66335ee061e80a118789126cffa8f1c"
+                "\trefs/tags/baseline-20261205"
+            )
+        return ""
+
+    monkeypatch.setattr(module, "git", fake_git)
+    violations = module.violations(True)
+    assert "tag is forbidden by policy: baseline-20261205" in violations
+    assert (
+        "remote tag is forbidden by policy: refs/tags/baseline-20261205"
+        in violations
+    )
+
+
 def test_assurance_generated_path_gate_uses_the_same_exceptions(monkeypatch) -> None:
     sys.path.insert(0, str(ROOT / "scripts"))
     spec = importlib.util.spec_from_file_location(
