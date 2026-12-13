@@ -2475,9 +2475,19 @@ class RecordingPublisher : public MarketDataPublisher {
         *error = "injected publisher failure";
       return false;
     }
+    if (require_bar_provenance &&
+        !ValidateCaptureProvenance(candle.provenance_capture_sha256,
+                                   candle.provenance_entitlement_ref,
+                                   candle.provenance_observed_at_ms,
+                                   true,
+                                   error)) {
+      return false;
+    }
     ++bars;
     last_symbol = symbol;
     last_close = candle.close;
+    last_bar = candle;
+    saw_bar = true;
     last_bar_canonical_id = canonical_instrument_id;
     return true;
   }
@@ -2490,7 +2500,10 @@ class RecordingPublisher : public MarketDataPublisher {
   double last_close = 0.0;
   std::string last_bar_canonical_id;
   Quote last_quote;
+  Candle last_bar;
   bool saw_quote = false;
+  bool saw_bar = false;
+  bool require_bar_provenance = false;
 };
 
 void TestSourceAdmissibleGate() {
@@ -4238,6 +4251,22 @@ void TestMarketDataPipeline() {
         "replayed quote keeps the exact canonical id");
   Check(publisher.last_bar_canonical_id == kFixtureCanonicalId,
         "replayed bar keeps the exact canonical id");
+  Check(publisher.saw_bar &&
+            publisher.last_bar.provenance_capture_sha256 ==
+                candle.provenance_capture_sha256 &&
+            publisher.last_bar.provenance_entitlement_ref ==
+                candle.provenance_entitlement_ref &&
+            publisher.last_bar.provenance_observed_at_ms ==
+                candle.provenance_observed_at_ms &&
+            publisher.last_bar.timestamp_ms == candle.timestamp_ms,
+        "replayed bar keeps capture provenance and timestamp");
+  RecordingPublisher validating_publisher;
+  validating_publisher.require_bar_provenance = true;
+  const PipelineResult validated =
+      pipeline.Publish(KdbxCheckpoint(), &validating_publisher, &error);
+  Check(validated.status == PipelineStatus::kComplete &&
+            validating_publisher.bars == 2,
+        "replayed bars pass strict provenance validation");
 
   Quote unidentified = quote;
   unidentified.canonical_instrument_id.clear();
