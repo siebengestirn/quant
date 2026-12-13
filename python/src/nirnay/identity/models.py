@@ -141,6 +141,7 @@ _VENUES: dict[str, Venue] = {
             _seg("BSE_EQ", "bse:equity", ("CASH_EQUITY", "ETF", "REIT", "INVIT", "INDEX")),
             _seg("BSE_FO", "bse:derivatives", ("EQUITY_FUTURE", "EQUITY_OPTION")),
             _seg("BSE_GSEC", "bse:gsec", ("DEBT_GOVERNMENT", "DEBT_CORPORATE")),
+            _seg("BSE_SME", "bse:sme", ("CASH_EQUITY", "ETF")),
         ),
     ),
     "MCX": Venue(
@@ -192,6 +193,62 @@ _VENUES: dict[str, Venue] = {
         ),
     ),
 
+    "MSEI": Venue(
+        "MSEI", "MCXX", "IN", "Asia/Kolkata",
+        (
+            _seg("MSEI_EQ", "msei:equity", ("CASH_EQUITY", "ETF", "REIT", "INVIT", "INDEX")),
+            _seg("MSEI_FO", "msei:derivatives", ("EQUITY_FUTURE", "EQUITY_OPTION")),
+        ),
+    ),
+    "NSEIX": Venue(
+        "NSEIX", "INSE", "IN", "Asia/Kolkata",
+        (
+            _seg("NSEIX_EQ", "nseix:equity", ("CASH_EQUITY", "ETF", "INDEX")),
+            _seg("NSEIX_FO", "nseix:derivatives", ("EQUITY_FUTURE", "EQUITY_OPTION", "CURRENCY_FUTURE")),
+        ),
+    ),
+    "INDIAINX": Venue(
+        "INDIAINX", "IINX", "IN", "Asia/Kolkata",
+        (
+            _seg("INDIAINX_EQ", "indiainx:equity", ("CASH_EQUITY", "ETF")),
+            _seg("INDIAINX_FO", "indiainx:derivatives", ("EQUITY_FUTURE", "EQUITY_OPTION", "CURRENCY_FUTURE", "COMMODITY_FUTURE")),
+        ),
+    ),
+    "HKEX": Venue(
+        "HKEX", "XHKG", "HK", "Asia/Hong_Kong",
+        (
+            _seg("HKEX_EQ", "hkex:equity", ("CASH_EQUITY", "ETF", "REIT", "INDEX")),
+            _seg("HKEX_FO", "hkex:derivatives", ("EQUITY_FUTURE", "EQUITY_OPTION", "CURRENCY_FUTURE")),
+        ),
+    ),
+    "CBOE": Venue(
+        "CBOE", "XCBO", "US", "America/Chicago",
+        (
+            _seg("CBOE_OPT", "us:cboe-options", ("EQUITY_OPTION",)),
+            _seg("CFE_FUT", "us:cfe-futures", ("EQUITY_FUTURE", "CURRENCY_FUTURE")),
+        ),
+    ),
+    "ICEUS": Venue(
+        "ICEUS", "IFUS", "US", "America/New_York",
+        (
+            _seg("ICEUS_FUT", "us:ice-futures", ("COMMODITY_FUTURE", "CURRENCY_FUTURE")),
+            _seg("ICEUS_OPT", "us:ice-options", ("COMMODITY_OPTION", "CURRENCY_OPTION")),
+        ),
+    ),
+    "NYMEX": Venue(
+        "NYMEX", "XNYM", "US", "America/New_York",
+        (
+            _seg("NYMEX_FUT", "us:nymex-futures", ("COMMODITY_FUTURE",)),
+            _seg("NYMEX_OPT", "us:nymex-options", ("COMMODITY_OPTION",)),
+        ),
+    ),
+    "SGX": Venue(
+        "SGX", "XSES", "SG", "Asia/Singapore",
+        (
+            _seg("SGX_EQ", "sgx:equity", ("CASH_EQUITY", "ETF")),
+            _seg("SGX_FO", "sgx:derivatives", ("EQUITY_FUTURE", "EQUITY_OPTION", "CURRENCY_FUTURE")),
+        ),
+    ),
     "FUND_IN": Venue(
         "FUND_IN", "NONE", "IN", "Asia/Kolkata",
         (_seg("MF_IN", "fund:in", ("MUTUAL_FUND",)),),
@@ -1031,7 +1088,7 @@ PROVIDER_KINDS = frozenset({"BROKER", "DATA_VENDOR", "EXCHANGE", "DISTRIBUTOR", 
 
 
 
-JURISDICTIONS = frozenset({"IN", "US", "HK", "MULTI"})
+JURISDICTIONS = frozenset({"IN", "US", "HK", "SG", "MULTI"})
 _PROVIDER_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 
 

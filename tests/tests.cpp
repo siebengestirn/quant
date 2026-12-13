@@ -4525,6 +4525,11 @@ void TestTaxonomyAlignment() {
       {InstrumentClass::kCommodityFuture, "COMMODITY_FUTURE"},
       {InstrumentClass::kCommodityOption, "COMMODITY_OPTION"},
       {InstrumentClass::kOtherApproved, "OTHER_APPROVED"},
+      {InstrumentClass::kReit, "REIT"},
+      {InstrumentClass::kInvit, "INVIT"},
+      {InstrumentClass::kDebtGovernment, "DEBT_GOVERNMENT"},
+      {InstrumentClass::kDebtCorporate, "DEBT_CORPORATE"},
+      {InstrumentClass::kMutualFund, "MUTUAL_FUND"},
   };
   for (const auto& [value, name] : aligned) {
     Check(IsTaxonomyAlignedInstrumentClass(value),
@@ -4588,6 +4593,19 @@ void TestTaxonomyAlignment() {
             ApplicableFieldDisposition(InstrumentClass::kCurrencyOption,
                                        "rho") == FD::kSupported,
         "option Greek dispositions match python");
+  Check(ApplicableFieldDisposition(InstrumentClass::kReit, "volume") ==
+                FD::kSupported &&
+            ApplicableFieldDisposition(InstrumentClass::kInvit, "volume") ==
+                FD::kSupported &&
+            ApplicableFieldDisposition(InstrumentClass::kDebtGovernment,
+                                       "volume") == FD::kUnknown &&
+            ApplicableFieldDisposition(InstrumentClass::kDebtCorporate,
+                                       "volume") == FD::kUnknown &&
+            ApplicableFieldDisposition(InstrumentClass::kMutualFund,
+                                       "volume") == FD::kNotApplicable &&
+            ApplicableFieldDisposition(InstrumentClass::kMutualFund, "close") ==
+                FD::kSupported,
+        "expanded universe disposition matrix matches python");
   Check(ApplicableFieldDisposition(InstrumentClass::kOtherApproved, "close") ==
                 FD::kUnknown &&
             ApplicableFieldDisposition(InstrumentClass::kEquity, "close") ==

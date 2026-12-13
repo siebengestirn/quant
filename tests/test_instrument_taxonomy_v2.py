@@ -547,7 +547,7 @@ def test_venue_registry_immutable_and_mic_snapshot() -> None:
             continue
         entry = snapshot["entries"].get(venue.mic)
         assert entry is not None, (code, venue.mic)
-        assert entry["country"] == ("IN" if venue.jurisdiction == "IN" else "US")
+        assert entry["country"] == venue.jurisdiction
     assert VENUES["ARCA"].mic == "ARCX"
     assert VENUES["AMEX"].mic == "XASE"
     assert VENUES["MCX"].mic == "XIMC"

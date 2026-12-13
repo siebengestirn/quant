@@ -1,8 +1,9 @@
 """Full-universe instrument taxonomy with explicit field dispositions.
 
 Scope covers every instrument class declared by ``InstrumentClass``:
-cash equity, ETF, index and equity/currency/commodity futures and options,
-plus an explicitly contracted approval class. Each class carries its own
+cash equity, ETF, REIT, InvIT, index, government and corporate debt,
+mutual funds, equity/currency/commodity futures and options, plus an
+explicitly contracted approval class. Each class carries its own
 identity and contract field schema; an equity ISIN is not reused as a
 universal instrument identity.
 
@@ -39,6 +40,11 @@ class InstrumentClass(StrEnum):
     CURRENCY_OPTION = "CURRENCY_OPTION"
     COMMODITY_FUTURE = "COMMODITY_FUTURE"
     COMMODITY_OPTION = "COMMODITY_OPTION"
+    REIT = "REIT"
+    INVIT = "INVIT"
+    DEBT_GOVERNMENT = "DEBT_GOVERNMENT"
+    DEBT_CORPORATE = "DEBT_CORPORATE"
+    MUTUAL_FUND = "MUTUAL_FUND"
     OTHER_APPROVED = "OTHER_APPROVED"
 
 
@@ -141,6 +147,39 @@ IDENTITY_FIELDS: dict[InstrumentClass, tuple[str, ...]] = {
         "tick_size",
         "multiplier",
     ),
+    InstrumentClass.REIT: (
+        "exchange",
+        "segment",
+        "isin",
+        "series",
+    ),
+    InstrumentClass.INVIT: (
+        "exchange",
+        "segment",
+        "isin",
+        "series",
+    ),
+    InstrumentClass.DEBT_GOVERNMENT: (
+        "exchange",
+        "segment",
+        "isin",
+        "series",
+    ),
+    InstrumentClass.DEBT_CORPORATE: (
+        "exchange",
+        "segment",
+        "isin",
+        "series",
+    ),
+    InstrumentClass.MUTUAL_FUND: (
+        "exchange",
+        "segment",
+        "isin",
+        "fund_house_id",
+        "scheme_id",
+        "plan",
+        "option",
+    ),
     InstrumentClass.OTHER_APPROVED: (
         "exchange",
         "segment",
@@ -182,12 +221,36 @@ _TEXT_FIELDS = frozenset(
         "settlement_type",
         "contract_id",
         "contract_schema_version",
+        "fund_house_id",
+        "scheme_id",
+        "plan",
+        "option",
     }
 )
 _DATE_FIELDS = frozenset({"expiry"})
 _DECIMAL_FIELDS = frozenset({"strike", "lot_size", "tick_size", "multiplier"})
-_ISIN_CLASSES = frozenset({InstrumentClass.CASH_EQUITY, InstrumentClass.ETF})
-_CASH_CLASSES = frozenset({InstrumentClass.CASH_EQUITY, InstrumentClass.ETF})
+_ISIN_CLASSES = frozenset(
+    {
+        InstrumentClass.CASH_EQUITY,
+        InstrumentClass.ETF,
+        InstrumentClass.REIT,
+        InstrumentClass.INVIT,
+        InstrumentClass.DEBT_GOVERNMENT,
+        InstrumentClass.DEBT_CORPORATE,
+        InstrumentClass.MUTUAL_FUND,
+    }
+)
+_CASH_CLASSES = frozenset(
+    {
+        InstrumentClass.CASH_EQUITY,
+        InstrumentClass.ETF,
+        InstrumentClass.REIT,
+        InstrumentClass.INVIT,
+    }
+)
+_DEBT_CLASSES = frozenset(
+    {InstrumentClass.DEBT_GOVERNMENT, InstrumentClass.DEBT_CORPORATE}
+)
 _FUTURE_CLASSES = frozenset(
     {
         InstrumentClass.EQUITY_FUTURE,
@@ -331,8 +394,17 @@ def validate_identity(
         return ["identity fields must be a mapping"]
     errors: list[str] = []
     alternatives = IDENTITY_ALTERNATIVES.get(resolved, ())
+    fund_basis = resolved is InstrumentClass.MUTUAL_FUND and (
+        _is_present(fields.get("isin"))
+        or (
+            _is_present(fields.get("fund_house_id"))
+            and _is_present(fields.get("scheme_id"))
+        )
+    )
     for name in IDENTITY_FIELDS[resolved]:
         if _is_present(fields.get(name)):
+            continue
+        if fund_basis and name in {"isin", "fund_house_id", "scheme_id"}:
             continue
         if _alternative_satisfied(name, alternatives, fields):
             continue
@@ -372,7 +444,7 @@ def applicable_fields(instrument_class: Any) -> dict[str, FieldDisposition]:
     result["close"] = FieldDisposition.SUPPORTED
     if resolved in _CASH_CLASSES:
         result["volume"] = FieldDisposition.SUPPORTED
-    elif resolved is InstrumentClass.INDEX:
+    elif resolved is InstrumentClass.INDEX or resolved in _DEBT_CLASSES:
         result["volume"] = FieldDisposition.UNKNOWN
     elif resolved in _DERIVATIVE_CLASSES:
         result["volume"] = FieldDisposition.SUPPORTED
