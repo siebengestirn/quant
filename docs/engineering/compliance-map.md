@@ -54,7 +54,7 @@ generation is adopted voluntarily following EO 14028 practice.
 | PW.4 acquire/create securely | Pinned dependencies only; no unpinned installs in the test environment |
 | PW.6 compiler options | ASan/UBSan and TSan lanes, hardened release builds |
 | PW.7 review code | Style contract gate (`code-comments` included), static analysis configs |
-| PW.8 test executable | 2,011-test Python suite, 14,883 native checks, 370 PostgreSQL execution checks, 30 isolated native-q tests locally |
+| PW.8 test executable | Full pinned Python suite, native checks on Release/ASan/TSan lanes, PostgreSQL execution checks on a disposable cluster, isolated native-q tests locally (exact counts in the exact-head records) |
 | PW.9 secure defaults | Disabled-by-default execution (`LIVE_TRADING_ENABLED=false`), loopback-only IPC |
 | RV.1 to RV.4 respond | Defect and technical-debt registers with adversarial regression tests per fix |
 
