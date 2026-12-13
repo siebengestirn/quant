@@ -22,7 +22,7 @@ def main() -> int:
     ledger = register_from_snapshot_pins(document["snapshots"])
     register = {
         "schema_version": 1,
-        "generated_by": "scripts/generate_provider_evidence_register.py",
+        "generated_by": "scripts/generate_provider_evidence_register.py from snapshot pins",
         "entries": [entry.to_dict() for entry in ledger.entries],
         "register_digest": ledger.digest,
     }
