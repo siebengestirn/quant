@@ -149,7 +149,7 @@ bool SignedOrderAdmissionVerifier::AuthorizeAccountSnapshot(
                       "active database order disagrees with signed census");
     }
 
-    if (working.count(proposal.proposal_id) != 0)
+    if (working.contains(proposal.proposal_id))
       return Reject(error,
                     "new proposal is duplicated in signed working census");
     update->snapshot_version = snapshot.snapshot_version;

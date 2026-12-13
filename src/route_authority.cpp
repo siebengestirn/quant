@@ -106,7 +106,7 @@ RoutePermission Parse(const Json::Object& payload) {
   if (payload.size() != allowed.size())
     Fail("signed route payload is incomplete or has extras");
   for (const auto& [key, value] : payload)
-    if (allowed.count(key) == 0)
+    if (!allowed.contains(key))
       Fail("unknown signed route payload field");
   RoutePermission permission;
   permission.legal_entity = Text(payload, "legal_entity");
@@ -226,10 +226,10 @@ bool SignedRouteAuthorizationVerifier::VerifyForProposal(
     ValidateOrderProposal(proposal, now_utc_ns);
     if (permission.algorithm_id != proposal.strategy_artifact_sha256)
       Fail("order strategy artifact is outside signed route authority");
-    if (permission.instrument_scope.count(proposal.canonical_instrument_id) ==
-            0 ||
-        permission.order_types.count(proposal.order_type) == 0 ||
-        permission.time_in_force.count(proposal.time_in_force) == 0 ||
+    if (!permission.instrument_scope.contains(
+            proposal.canonical_instrument_id) ||
+        !permission.order_types.contains(proposal.order_type) ||
+        !permission.time_in_force.contains(proposal.time_in_force) ||
         permission.product != proposal.product)
       Fail("order proposal is outside signed route scope");
     if (permission.max_notional_paise < proposal.max_notional_paise)

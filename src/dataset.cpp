@@ -1,5 +1,7 @@
 #include "quant.hpp"
 
+#include <ranges>
+
 #include "quant/instrument_identity.hpp"
 
 #include <fcntl.h>
@@ -29,10 +31,9 @@ constexpr const char* kManifestFile = "manifest.json";
 bool LowerHex(std::string_view value) {
   if (value.size() != 64)
     return false;
-  for (char c : value)
-    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
-      return false;
-  return true;
+  return std::ranges::all_of(value, [](char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+  });
 }
 
 std::string Sha256(std::string_view bytes);
@@ -47,7 +48,7 @@ bool ValidStorageKey(std::string_view key) {
     return false;
   for (size_t i = 1; i < key.size(); ++i) {
     const char c = key[i];
-    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+    if ((c < '0' || c > '9') && (c < 'a' || c > 'f'))
       return false;
   }
   return true;
@@ -178,24 +179,20 @@ bool ValidDate(std::string_view text) {
 bool SafeToken(std::string_view text) {
   if (text.empty())
     return false;
-  for (char c : text) {
+  return std::ranges::all_of(text, [](char c) {
     const unsigned char value = static_cast<unsigned char>(c);
-    if (!(std::isalnum(value) || c == '.' || c == '_' || c == ':' || c == '-'))
-      return false;
-  }
-  return true;
+    return std::isalnum(value) || c == '.' || c == '_' || c == ':' || c == '-';
+  });
 }
 
 bool SafeSymbol(std::string_view text) {
   if (text.empty())
     return false;
-  for (char c : text) {
-    if (!(std::isdigit(static_cast<unsigned char>(c)) ||
-          std::isupper(static_cast<unsigned char>(c)) || c == ' ' || c == '.' ||
-          c == '&' || c == '/' || c == '_' || c == '-'))
-      return false;
-  }
-  return true;
+  return std::ranges::all_of(text, [](char c) {
+    const unsigned char value = static_cast<unsigned char>(c);
+    return std::isdigit(value) || std::isupper(value) || c == ' ' || c == '.' ||
+           c == '&' || c == '/' || c == '_' || c == '-';
+  });
 }
 
 std::string ReadFile(const std::string& path, std::string* error) {
@@ -285,9 +282,11 @@ bool ValidRawDigest(std::string_view value) {
 
 Json::Object ExpectationsJson(const DatasetExpectations& expected) {
   std::vector<Json> symbols;
+  symbols.reserve(expected.symbols.size());
   for (const std::string& symbol : expected.symbols)
     symbols.push_back(Json::String(symbol));
   std::vector<Json> sessions;
+  sessions.reserve(expected.sessions.size());
   for (const std::string& session : expected.sessions)
     sessions.push_back(Json::String(session));
   Json::Object ids;
@@ -686,7 +685,7 @@ std::string ActiveHistoryDirectory(const std::string& history_dir) {
   if (name.empty() || name == "." || name == ".." ||
       name.find_first_of("/\\\r\n") != std::string::npos)
     return "";
-  const std::string active = history_dir + "/.generations/" + name;
+  std::string active = history_dir + "/.generations/" + name;
   const std::string manifest = ReadFile(active + "/manifest.json", &read_error);
   if (!read_error.empty() || Sha256Hex(manifest) != digest->as_string())
     return "";
@@ -771,6 +770,7 @@ bool WriteDatasetManifest(const std::string& history_dir,
     if (!ReadCsvCandles(path, &candles, error))
       return false;
     std::vector<std::string> sessions;
+    sessions.reserve(candles.size());
     for (const Candle& candle : candles)
       sessions.push_back(candle.date);
     if (sessions != expected.sessions ||
@@ -1042,8 +1042,11 @@ DatasetVerification VerifyDataset(const std::string& history_dir,
     const std::string object_name = contract.storage_keys.at(symbol) + ".csv";
     int csv_fd = OpenDatasetObject(root_fd, object_name.c_str(), &parse_error);
     if (csv_fd < 0) {
-      result.errors.push_back("dataset file rejected: " + symbol + ": " +
-                              parse_error);
+      std::string message = "dataset file rejected: ";
+      message += symbol;
+      message += ": ";
+      message += parse_error;
+      result.errors.push_back(std::move(message));
       continue;
     }
     const std::string bytes = ReadFdAll(csv_fd, &parse_error);
@@ -1059,10 +1062,14 @@ DatasetVerification VerifyDataset(const std::string& history_dir,
     }
     std::vector<Candle> candles;
     if (!ReadCsvText(bytes, &candles, &parse_error, contract.csv_schema)) {
-      result.errors.push_back(parse_error + ": " + symbol);
+      std::string message = parse_error;
+      message += ": ";
+      message += symbol;
+      result.errors.push_back(std::move(message));
       continue;
     }
     std::vector<std::string> sessions;
+    sessions.reserve(candles.size());
     for (const Candle& candle : candles)
       sessions.push_back(candle.date);
     if (sessions != contract.sessions) {
@@ -1168,7 +1175,7 @@ bool VerifyDatasetIdentitySidecar(const std::string& history_dir,
     Json document;
     if (!Json::Parse(contents, &document, error))
       return false;
-    const auto digest = document.Find("identity_sidecar_digest");
+    const auto* const digest = document.Find("identity_sidecar_digest");
     if (digest == nullptr || digest->type() != Json::Type::kString)
       return false;
     Json::Object unsigned_document = document.object();

@@ -1,5 +1,7 @@
 #include "accounting.hpp"
 
+#include <ranges>
+
 #include "quant.hpp"
 
 #include <array>
@@ -31,24 +33,17 @@ bool IsToken(const std::string& value) {
   if (value.empty() || value.size() > 256) {
     return false;
   }
-  for (const unsigned char c : value) {
-    if (c < 0x21 || c > 0x7e) {
-      return false;
-    }
-  }
-  return true;
+  return std::ranges::all_of(
+      value, [](unsigned char c) { return c >= 0x21 && c <= 0x7e; });
 }
 
 bool IsLowerHexSha256(const std::string& value) {
   if (value.size() != 64) {
     return false;
   }
-  for (const unsigned char c : value) {
-    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
-      return false;
-    }
-  }
-  return true;
+  return std::ranges::all_of(value, [](unsigned char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+  });
 }
 
 bool CheckedAdd(int64_t left, int64_t right, int64_t* out) {
@@ -341,7 +336,7 @@ bool ParseBrokerFill(const quant::Json& document,
       return Reject(error, "broker fill JSON is incomplete or has extras");
     const auto& object = document.object();
     for (const auto& [key, value] : object)
-      if (keys.count(key) == 0)
+      if (!keys.contains(key))
         return Reject(error, "unknown broker fill field");
     const auto text = [&](const char* key) {
       const auto found = object.find(key);

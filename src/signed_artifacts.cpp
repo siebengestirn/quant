@@ -257,7 +257,7 @@ bool ParseSignedArtifact(const quant::Json& document,
         document.object().size() != keys.size())
       Fail("stored signed artifact is incomplete or has extras");
     for (const auto& [key, value] : document.object())
-      if (keys.count(key) == 0)
+      if (!keys.contains(key))
         Fail("unknown stored signed artifact field");
     const auto& object = document.object();
     const auto text = [&](const char* key) {
@@ -445,8 +445,8 @@ bool VerifySignedArtifact(const SignedArtifact& artifact,
     if (artifact.revocation_epoch != context.current_revocation_epoch)
       Fail("revocation snapshot epoch mismatch");
     if (artifact.type == ArtifactType::kRiskAuthorization &&
-        context.consumed_nonces.count(RiskAuthorizationReplayScope(artifact)) !=
-            0)
+        context.consumed_nonces.contains(
+            RiskAuthorizationReplayScope(artifact)))
       Fail("risk authorization nonce was already consumed");
     auto key =
         context.trusted_keys.find(artifact.issuer + "|" + artifact.key_id);
@@ -458,7 +458,7 @@ bool VerifySignedArtifact(const SignedArtifact& artifact,
       Fail("signed artefact issuer mismatch");
     if (key->second.purpose != ArtifactTypeName(artifact.type))
       Fail("signing key purpose mismatch");
-    if (key->second.audiences.count(artifact.audience) == 0)
+    if (!key->second.audiences.contains(artifact.audience))
       Fail("signing key is not permitted for this audience");
     if (key->second.revoked_at_epoch != 0 &&
         key->second.revoked_at_epoch <= context.current_revocation_epoch)

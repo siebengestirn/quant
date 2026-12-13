@@ -80,13 +80,13 @@ bool ParseUpstoxProfileReadOnly(const Json& data,
       !StringSet(data, "order_types", &order_types))
     return false;
   snapshot->profile_active = active;
-  snapshot->nse_entitled = exchanges.count("NSE") != 0;
+  snapshot->nse_entitled = exchanges.contains("NSE");
   snapshot->delivery_product_enabled =
-      products.count("D") != 0 || products.count("CNC") != 0;
+      products.contains("D") || products.contains("CNC");
   snapshot->intraday_product_enabled =
-      products.count("I") != 0 || products.count("MIS") != 0;
+      products.contains("I") || products.contains("MIS");
   snapshot->market_and_limit_enabled =
-      order_types.count("MARKET") != 0 && order_types.count("LIMIT") != 0;
+      order_types.contains("MARKET") && order_types.contains("LIMIT");
   return true;
 }
 

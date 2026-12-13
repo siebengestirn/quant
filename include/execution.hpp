@@ -258,8 +258,8 @@ class ExecutionStore {
 class PostgresExecutionStore final : public ExecutionStore {
  public:
   explicit PostgresExecutionStore(
-      std::string connection_string,
-      std::string application_name = "nirnay-execution",
+      const std::string& connection_string,
+      const std::string& application_name = "nirnay-execution",
       int64_t dispatch_lease_duration_ns = 30000000000LL);
   ~PostgresExecutionStore() override;
   CommittedOrder CommitAuthorizedOrder(

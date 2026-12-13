@@ -10,8 +10,8 @@
 namespace quant {
 namespace {
 
-constexpr size_t kMaxHttpResponseBytes = 8u * 1024u * 1024u;
-constexpr size_t kMaxDecompressedBytes = 64u * 1024u * 1024u;
+constexpr size_t kMaxHttpResponseBytes = static_cast<size_t>(8) * 1024 * 1024;
+constexpr size_t kMaxDecompressedBytes = static_cast<size_t>(64) * 1024 * 1024;
 
 struct CurlResponseSink {
   std::string* body = nullptr;
@@ -49,7 +49,10 @@ HttpResponse HttpClient::Get(
   }
   curl_slist* header_list = nullptr;
   for (const auto& [name, value] : headers) {
-    header_list = curl_slist_append(header_list, (name + ": " + value).c_str());
+    std::string header = name;
+    header += ": ";
+    header += value;
+    header_list = curl_slist_append(header_list, header.c_str());
   }
   CurlResponseSink sink{&response.body};
   const auto started = std::chrono::steady_clock::now();
@@ -91,7 +94,10 @@ HttpResponse HttpClient::Post(
   }
   curl_slist* header_list = nullptr;
   for (const auto& [name, value] : headers) {
-    header_list = curl_slist_append(header_list, (name + ": " + value).c_str());
+    std::string header = name;
+    header += ": ";
+    header += value;
+    header_list = curl_slist_append(header_list, header.c_str());
   }
   CurlResponseSink sink{&response.body};
   const auto started = std::chrono::steady_clock::now();

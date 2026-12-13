@@ -110,6 +110,15 @@ below; production and independent acceptance remain absent.
   A CycloneDX SBOM is generated from the pinned constraints by
   `scripts/generate_sbom.py`; dependency vulnerability scanning is
   not yet wired (TD-055). Independent acceptance remains external.
+- Production Assurance Foundation v2 (workstream 1): SBOM-02 records
+  probed native versions, OS/compiler/build provenance, the dependency
+  graph, and optional artifact hashing. Hosted CI now runs pinned
+  pip-audit scanning (TD-055 implemented, clean scan), a ThreadSanitizer
+  job (CI-01), and a pinned clang-tidy-18 job whose adopted check set
+  in `.clang-tidy` passes with zero warnings locally and in CI
+  (TD-054 implemented; exclusions documented in the config). Hosted
+  native-q (CI-02) and reproducible-build comparison (CI-03) remain
+  open external gates.
 - Signed admission on Release and ASan/UBSan: **32 passed, 0 failures** on each
   lane, including 21 PostgreSQL checks.
 - ASan/UBSan component checks: signed artifacts 136, trust root 8,

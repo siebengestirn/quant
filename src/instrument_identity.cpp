@@ -1,5 +1,7 @@
 #include "quant/instrument_identity.hpp"
 
+#include <ranges>
+
 #include "quant/instrument_identity_rules.hpp"
 
 #include <algorithm>
@@ -157,7 +159,7 @@ bool Isin(const std::string& value) {
     const unsigned char c = value[i];
     if (i < 2 && (c < 'A' || c > 'Z'))
       return false;
-    if (i >= 2 && i < 11 && !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
+    if (i >= 2 && i < 11 && (c < 'A' || c > 'Z') && (c < '0' || c > '9'))
       return false;
     if (i == 11 && (c < '0' || c > '9'))
       return false;
@@ -168,9 +170,10 @@ bool Isin(const std::string& value) {
 bool HashId(const std::string& value, const std::string& prefix) {
   if (value.size() != prefix.size() + 32 || value.rfind(prefix, 0) != 0)
     return false;
-  return std::all_of(value.begin() + prefix.size(), value.end(), [](char c) {
-    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-  });
+  return std::all_of(
+      value.begin() + static_cast<std::ptrdiff_t>(prefix.size()),
+      value.end(),
+      [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
 }
 
 bool UnderlierId(const std::string& reference_class, const std::string& value) {
@@ -190,11 +193,9 @@ bool UnderlierId(const std::string& reference_class, const std::string& value) {
 bool ExactKeys(const Json::Object& object, const std::set<std::string>& keys) {
   if (object.size() != keys.size())
     return false;
-  for (const auto& [name, value] : object) {
-    if (!keys.count(name))
-      return false;
-  }
-  return true;
+  return std::ranges::all_of(object, [&keys](const auto& entry) {
+    return keys.contains(entry.first);
+  });
 }
 
 bool StringMember(const Json::Object& object, const std::string& name) {
@@ -362,7 +363,7 @@ bool NormalizeFields(const std::string& instrument_class,
                                                 "delivery_mode",
                                                 "settlement_type"};
   for (const auto& [name, value] : fields) {
-    if (kTokens.count(name) && !Token(value.as_string()))
+    if (kTokens.contains(name) && !Token(value.as_string()))
       return Fail(error, "invalid " + name + ": expected visible ASCII token");
   }
   const auto isin = fields.find("isin");
@@ -412,10 +413,10 @@ bool Definition(const std::string& instrument_class,
   for (const auto& name : rule->second) {
     if (name == "exchange" || name == "segment")
       continue;
-    if (!fields.count(name))
+    if (!fields.contains(name))
       return Fail(error, "missing required field: " + name);
   }
-  if (instrument_class == "OTHER_APPROVED" && !fields.count("approval_ref"))
+  if (instrument_class == "OTHER_APPROVED" && !fields.contains("approval_ref"))
     return Fail(error, "missing required field: approval_ref");
   *out = {{"exchange", Json::String(exchange)},
           {"fields", Json::ObjectValue(fields)},
@@ -455,7 +456,7 @@ bool SelectVisibleFamily(const std::pair<std::string, std::string>& family,
   for (const auto& [id, row] : by_id) {
     if (!row.supersedes.empty()) {
       superseded.insert(row.supersedes);
-      if (!by_id.count(row.supersedes))
+      if (!by_id.contains(row.supersedes))
         return Fail(error,
                     "missing superseded parent in " + family.first + "/" +
                         family.second);
@@ -463,7 +464,7 @@ bool SelectVisibleFamily(const std::pair<std::string, std::string>& family,
   }
   std::vector<RegistryRecord> heads;
   for (const auto& [id, row] : by_id) {
-    if (!superseded.count(row.record_id))
+    if (!superseded.contains(row.record_id))
       heads.push_back(row);
   }
   if (heads.size() != 1)
@@ -563,11 +564,11 @@ std::string InstrumentContractDigest() {
 std::string InstrumentIdentityPreimage(const std::string& instrument_class,
                                        const std::string& exchange,
                                        const std::string& segment,
-                                       const Json::Object& input) {
+                                       const Json::Object& fields) {
   Json::Object definition;
   std::string error;
   if (!Definition(
-          instrument_class, exchange, segment, input, &definition, &error))
+          instrument_class, exchange, segment, fields, &definition, &error))
     throw std::runtime_error(error);
   const auto& rules = instrument_rules::IdentityFields();
   const auto& required = rules.at(instrument_class);
@@ -584,11 +585,11 @@ std::string InstrumentIdentityPreimage(const std::string& instrument_class,
 std::string DeriveInstrumentId(const std::string& instrument_class,
                                const std::string& exchange,
                                const std::string& segment,
-                               const Json::Object& input,
+                               const Json::Object& fields,
                                std::string* error) {
   Json::Object definition;
   if (!Definition(
-          instrument_class, exchange, segment, input, &definition, error))
+          instrument_class, exchange, segment, fields, &definition, error))
     return "";
   if (instrument_class == "CASH_EQUITY") {
     const std::string components =
@@ -599,18 +600,18 @@ std::string DeriveInstrumentId(const std::string& instrument_class,
     return "NSE-CASH-" + Sha256Hex(components).substr(0, 32);
   }
   const std::string digest = Sha256Hex(
-      InstrumentIdentityPreimage(instrument_class, exchange, segment, input));
+      InstrumentIdentityPreimage(instrument_class, exchange, segment, fields));
   return "NIRNAY-" + instrument_class + "-" + digest.substr(0, 32);
 }
 
 std::string InstrumentDefinitionDigest(const std::string& instrument_class,
                                        const std::string& exchange,
                                        const std::string& segment,
-                                       const Json::Object& input,
+                                       const Json::Object& fields,
                                        std::string* error) {
   Json::Object definition;
   if (!Definition(
-          instrument_class, exchange, segment, input, &definition, error))
+          instrument_class, exchange, segment, fields, &definition, error))
     return "";
   return Sha256Hex(InstrumentCanonicalJson(Json::ObjectValue(definition)));
 }
@@ -659,7 +660,7 @@ bool VerifyInstrumentDefinitionDocument(const Json& document,
   const auto version = object.find("identity_schema_version");
   if (fields->second.type() != Json::Type::kObject)
     return Fail(error, "instrument definition fields must be an object");
-  if (fields->second.object().count("ets"))
+  if (fields->second.object().contains("ets"))
     return Fail(error,
                 "canonical definition documents require series, not ets");
   const auto option = fields->second.object().find("option_type");
@@ -681,7 +682,7 @@ bool VerifyInstrumentDefinitionDocument(const Json& document,
 }
 
 std::string DeriveReferenceAssetId(const std::string& reference_class,
-                                   const Json::Object& input,
+                                   const Json::Object& fields,
                                    std::string* error) {
   const auto& required = instrument_rules::ReferenceFields();
   const auto rule = required.find(reference_class);
@@ -691,9 +692,9 @@ std::string DeriveReferenceAssetId(const std::string& reference_class,
     return "";
   }
   Json::Object normalized;
-  if (!NormalizeFields(reference_class, input, &normalized, error, true))
+  if (!NormalizeFields(reference_class, fields, &normalized, error, true))
     return "";
-  Json::Object fields;
+  Json::Object selected;
   for (const auto& name : rule->second) {
     const auto item = normalized.find(name);
     if (item == normalized.end()) {
@@ -701,10 +702,10 @@ std::string DeriveReferenceAssetId(const std::string& reference_class,
         *error = "missing required field: " + name;
       return "";
     }
-    fields[name] = item->second;
+    selected[name] = item->second;
   }
   const Json::Object payload = {
-      {"fields", Json::ObjectValue(fields)},
+      {"fields", Json::ObjectValue(selected)},
       {"reference_class", Json::String(reference_class)},
       {"reference_schema_version", Json::String(kInstrumentContractVersion)}};
   const std::string digest =
@@ -987,7 +988,7 @@ bool ValidateRegistryRevision(const RegistryRevision& revision,
                                                 "PROVIDER_MAPPING",
                                                 "REFERENCE_ASSET"};
     for (const auto& row : ordered) {
-      if (!kinds.count(row.record_kind))
+      if (!kinds.contains(row.record_kind))
         return Fail(error, "unsupported registry record kind");
       if (!Token(row.record_id) || !Token(row.family_id))
         return Fail(error,
@@ -1041,7 +1042,7 @@ bool ResolveUnderlier(const std::map<std::string, RegistryRecord>& visible,
                                                            "CURRENCY_OPTION",
                                                            "COMMODITY_FUTURE",
                                                            "COMMODITY_OPTION"};
-  if (!derivative_classes.count(instrument_class))
+  if (!derivative_classes.contains(instrument_class))
     return true;
   const std::string reference_class =
       fields.at("underlying_reference_class").as_string();

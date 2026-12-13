@@ -168,7 +168,7 @@ bool ParseAccountExposureSnapshot(const quant::Json& document,
       Fail("account snapshot JSON is incomplete or has extras");
     const auto& object = document.object();
     for (const auto& [key, value] : object)
-      if (keys.count(key) == 0)
+      if (!keys.contains(key))
         Fail("unknown account snapshot JSON field");
     const auto text = [&](const char* key) {
       const auto found = object.find(key);
@@ -217,7 +217,7 @@ bool ParseAccountExposureSnapshot(const quant::Json& document,
           row.object().size() != position_keys.size())
         Fail("account position JSON is incomplete or has extras");
       for (const auto& [key, value] : row.object()) {
-        if (position_keys.count(key) == 0)
+        if (!position_keys.contains(key))
           Fail("unknown account position field");
         if ((key == "canonical_instrument_id" ||
              key == "strategy_artifact_sha256") &&
@@ -251,7 +251,7 @@ bool ParseAccountExposureSnapshot(const quant::Json& document,
           row.object().size() != order_keys.size())
         Fail("working order JSON is incomplete or has extras");
       for (const auto& [key, value] : row.object()) {
-        if (order_keys.count(key) == 0)
+        if (!order_keys.contains(key))
           Fail("unknown working order field");
         if ((key == "canonical_instrument_id" ||
              key == "strategy_artifact_sha256" || key == "order_id" ||
@@ -296,7 +296,7 @@ bool ParseCumulativeExposurePolicy(const quant::Json& document,
       Fail("exposure policy JSON is incomplete or has extras");
     const auto& object = document.object();
     for (const auto& [key, value] : object)
-      if (keys.count(key) == 0)
+      if (!keys.contains(key))
         Fail("unknown exposure policy field");
     const auto integer = [&](const char* key) {
       const auto found = object.find(key);
@@ -435,9 +435,9 @@ ExposureDecision EvaluateCumulativeExposure(
     Fail("order, route or account snapshot validity mismatch");
   if (proposal.product != "D" || permission.product != "D" ||
       proposal.order_type != "LIMIT" ||
-      permission.order_types.count(proposal.order_type) == 0 ||
-      permission.time_in_force.count(proposal.time_in_force) == 0 ||
-      permission.instrument_scope.count(proposal.canonical_instrument_id) == 0)
+      !permission.order_types.contains(proposal.order_type) ||
+      !permission.time_in_force.contains(proposal.time_in_force) ||
+      !permission.instrument_scope.contains(proposal.canonical_instrument_id))
     Fail(
         "only scoped delivery LIMIT orders have cumulative exposure semantics");
   const int64_t order_notional =

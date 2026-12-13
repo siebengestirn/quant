@@ -1,13 +1,46 @@
 ---
 Checks: >-
   bugprone-*,
+  -bugprone-easily-swappable-parameters,
   clang-analyzer-*,
   concurrency-*,
+  -concurrency-mt-unsafe,
   performance-*,
+  -performance-enum-size,
   portability-*,
-  readability-*
+  readability-container-contains,
+  readability-simplify-boolean-expr,
+  readability-use-anyofallof,
+  readability-make-member-function-const,
+  readability-convert-member-functions-to-static,
+  readability-uppercase-literal-suffix,
+  readability-redundant-casting,
+  readability-qualified-auto,
+  readability-avoid-nested-conditional-operator,
+  readability-inconsistent-declaration-parameter-name,
+  readability-redundant-declaration,
+  readability-suspicious-call-argument,
+  -readability-convert-member-functions-to-static,
+  -readability-make-member-function-const
 WarningsAsErrors: '*'
 HeaderFilterRegex: 'include/.*'
 FormatStyle: file
 SystemHeaders: false
 ...
+# Reviewed exclusions (TD-054): bugprone-easily-swappable-parameters
+# (adjacent same-type parameters follow mnemonic API order; reordering
+# churns call sites without a type-safety gain),
+# concurrency-mt-unsafe (remaining flagged sites are getenv/strerror
+# reads; this process never mutates its environment and the TSan lane
+# provides dynamic race evidence), performance-enum-size (int-based
+# enums are deliberate for debug and ABI stability), and readability
+# categories not adopted here: braces-around-statements (house
+# single-line style), magic-numbers (domain literals; dangerous cases
+# are covered by bugprone checks), identifier-length (loop-local short
+# names), implicit-bool-conversion (pointer/nullptr idiom), and
+# function-cognitive-complexity (arbitrary threshold for linear
+# guard-clause transactional code),
+# convert-member-functions-to-static (false positive on delegating
+# member calls), and make-member-function-const (transaction-scoped
+# Impl methods share mutable connection state; constness there is
+# transactional, not object-scoped).

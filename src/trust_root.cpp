@@ -65,7 +65,7 @@ TrustedSnapshot ReadTrustedSnapshot(const quant::Json& document,
   if (document.type() != Json::Type::kObject)
     Fail("trust snapshot must be an object");
   for (const auto& [key, value] : document.object())
-    if (allowed_top.count(key) == 0)
+    if (!allowed_top.contains(key))
       Fail("unknown trust snapshot field");
   if (Integer(document, "schema_version") != 1)
     Fail("unsupported trust snapshot schema");
@@ -90,7 +90,7 @@ TrustedSnapshot ReadTrustedSnapshot(const quant::Json& document,
     if (key.type() != Json::Type::kObject)
       Fail("trusted key must be an object");
     for (const auto& [name, value] : key.object())
-      if (allowed.count(name) == 0)
+      if (!allowed.contains(name))
         Fail("unknown trusted key field");
     const std::string issuer = Text(key, "issuer");
     const std::string key_id = Text(key, "key_id");
@@ -119,7 +119,9 @@ TrustedSnapshot ReadTrustedSnapshot(const quant::Json& document,
       return result;
     }();
     trusted.revoked_at_epoch = Integer(key, "revoked_at_epoch");
-    const std::string selector = issuer + "|" + key_id;
+    std::string selector = issuer;
+    selector += '|';
+    selector += key_id;
     if (!snapshot.keys.emplace(selector, std::move(trusted)).second)
       Fail("duplicate trusted key selector");
 

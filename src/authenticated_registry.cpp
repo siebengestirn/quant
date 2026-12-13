@@ -120,7 +120,7 @@ bool AuthenticatedInstrumentRegistry::VerifyOrderBinding(
     if (proof.exchange != permission.venue ||
         proof.segment != permission.segment)
       return Fail(error, "resolution venue or segment does not match route");
-    if (permission.instrument_scope.count(proof.canonical_instrument_id) == 0)
+    if (!permission.instrument_scope.contains(proof.canonical_instrument_id))
       return Fail(error, "resolved instrument is outside route scope");
     if (proposal.canonical_instrument_id != proof.canonical_instrument_id ||
         proposal.listing_id != proof.listing_id)
