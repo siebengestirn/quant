@@ -38,6 +38,10 @@ SAMPLE_VALUES: dict[str, str] = {
     "settlement_type": "TESTSETTLEMENT",
     "contract_id": "TESTCONTRACT",
     "contract_schema_version": "v1",
+    "fund_house_id": "TESTFUNDHOUSE",
+    "scheme_id": "TESTSCHEME",
+    "plan": "DIRECT",
+    "option": "GROWTH",
 }
 GREEKS = ("delta", "gamma", "theta", "vega", "rho")
 DERIVATIVES = tuple(item for item in IC if "FUTURE" in item or "OPTION" in item)
@@ -74,6 +78,11 @@ def test_enum_vocabulary_is_exact():
         "COMMODITY_FUTURE",
         "COMMODITY_OPTION",
         "OTHER_APPROVED",
+        "REIT",
+        "INVIT",
+        "DEBT_GOVERNMENT",
+        "DEBT_CORPORATE",
+        "MUTUAL_FUND",
     }
     dispositions = {
         "SUPPORTED",
@@ -94,7 +103,10 @@ def test_every_class_has_a_distinct_explicit_schema():
     """The identity map covers every class with class-specific fields."""
     assert set(taxonomy.IDENTITY_FIELDS) == set(IC)
     schemas = [taxonomy.identity_fields(item) for item in IC]
-    assert len({tuple(schema) for schema in schemas}) == len(IC)
+    shared_shape = ("exchange", "segment", "isin", "series")
+    for cls in (IC.REIT, IC.INVIT, IC.DEBT_GOVERNMENT, IC.DEBT_CORPORATE):
+        assert taxonomy.identity_fields(cls) == shared_shape
+    assert len({tuple(schema) for schema in schemas}) == len(IC) - 3
     for instrument_class, schema in zip(IC, schemas, strict=True):
         assert isinstance(schema, tuple)
         assert schema == taxonomy.IDENTITY_FIELDS[instrument_class]
@@ -118,6 +130,12 @@ def test_each_required_field_is_required(instrument_class):
     """Removing one required field produces a precise sorted error."""
     for name in taxonomy.identity_fields(instrument_class):
         if instrument_class is IC.ETF and name in ("ets", "series"):
+            continue
+        if instrument_class is IC.MUTUAL_FUND and name in (
+            "isin",
+            "fund_house_id",
+            "scheme_id",
+        ):
             continue
         record = _fields(instrument_class)
         record.pop(name)
@@ -156,6 +174,8 @@ def test_isin_is_not_a_universal_identity():
         assert any("isin present for" in error for error in errors)
     assert "isin" in taxonomy.identity_fields(IC.CASH_EQUITY)
     assert "isin" in taxonomy.identity_fields(IC.ETF)
+    for cls in (IC.REIT, IC.INVIT, IC.DEBT_GOVERNMENT, IC.DEBT_CORPORATE):
+        assert "isin" in taxonomy.identity_fields(cls)
 
 
 def test_malformed_dates_strikes_and_contract_terms_are_rejected():
@@ -220,6 +240,26 @@ def test_unknown_classes_and_non_mappings_fail_closed():
         (
             IC.ETF,
             _expect(FD.SUPPORTED, FD.NOT_APPLICABLE, FD.NOT_APPLICABLE),
+        ),
+        (
+            IC.REIT,
+            _expect(FD.SUPPORTED, FD.NOT_APPLICABLE, FD.NOT_APPLICABLE),
+        ),
+        (
+            IC.INVIT,
+            _expect(FD.SUPPORTED, FD.NOT_APPLICABLE, FD.NOT_APPLICABLE),
+        ),
+        (
+            IC.DEBT_GOVERNMENT,
+            _expect(FD.UNKNOWN, FD.NOT_APPLICABLE, FD.NOT_APPLICABLE),
+        ),
+        (
+            IC.DEBT_CORPORATE,
+            _expect(FD.UNKNOWN, FD.NOT_APPLICABLE, FD.NOT_APPLICABLE),
+        ),
+        (
+            IC.MUTUAL_FUND,
+            _expect(FD.NOT_APPLICABLE, FD.NOT_APPLICABLE, FD.NOT_APPLICABLE),
         ),
         (
             IC.INDEX,
@@ -330,6 +370,11 @@ def test_cpp_taxonomy_alignment_conformance_matrix():
         "COMMODITY_FUTURE": "kCommodityFuture",
         "COMMODITY_OPTION": "kCommodityOption",
         "OTHER_APPROVED": "kOtherApproved",
+        "REIT": "kReit",
+        "INVIT": "kInvit",
+        "DEBT_GOVERNMENT": "kDebtGovernment",
+        "DEBT_CORPORATE": "kDebtCorporate",
+        "MUTUAL_FUND": "kMutualFund",
     }
     assert set(aligned_cpp) == {item.value for item in IC}
     for canonical, cpp_name in aligned_cpp.items():

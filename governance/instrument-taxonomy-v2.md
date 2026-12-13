@@ -148,13 +148,15 @@ offerings; there are no live probes in Taxonomy v2.
   `python/src/nirnay/identity/models.py` with their own contract validation.
   Wiring taxonomy validators into production importers (R9-023) remains a
   follow-up, now well-defined against v2 classes.
-- C++ `InstrumentClass` (8 coarse values): migration proposal — add v2 classes
-  as new enum values, implement v2 preimage in
-  `src/instrument_identity.cpp` behind
-  `identity_schema_version == "v2"`, keep legacy cash branch byte-identical;
-  cross-language vectors from `tests/fixtures/instruments/` become the parity
-  set. Not implemented in Taxonomy v2 (Python-first taxonomy; no C++ behaviour
-  change).
+- C++ `InstrumentClass`: migration implemented — v2 classes were added
+  as new enum values with legacy ordinals unchanged, canonical name
+  round-trips and the disposition matrix mirror Python, and legacy
+  cash branch remains byte-identical. The taxonomy was later expanded
+  to the full 15-class universe (REIT, INVIT, government and corporate
+  debt, mutual funds) in both languages, and the venue registry gained
+  MSEI, the IFSC exchanges (NSE IFSC, India INX), HKEX, CBOE, ICE
+  Futures US, NYMEX, and SGX with MICs verified against ISO 10383
+  (see `governance/mic-source-snapshot.json`).
 - `python/src/nirnay/identity/master.py` (W1 registry):
   observations/snapshots seed alias
   records in a future adapter; alias ≠ observation. No snapshot data is
@@ -220,7 +222,9 @@ every venue/segment/product remains UNVERIFIED until its own data rights,
 reference data, calendars, backtest assumptions, risk rules, paper evidence,
 broker/venue permissions, operational controls, and owner acceptance exist.
 Coverage priorities are implementation order only, not eligibility or
-entitlement. HKEX remains UNVERIFIED with no seeded MIC.
+entitlement. HKEX is seeded with MIC XHKG (ISO 10383 verified) but
+remains UNVERIFIED for production eligibility until its own evidence
+package exists.
 
 Current normative semantics:
 alias values are validated against their declared scheme standard

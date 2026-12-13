@@ -416,6 +416,11 @@ enum class InstrumentClass {
   kCommodityFuture,
   kCommodityOption,
   kOtherApproved,
+  kReit,
+  kInvit,
+  kDebtGovernment,
+  kDebtCorporate,
+  kMutualFund,
 };
 
 enum class FieldDisposition {

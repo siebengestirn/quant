@@ -1230,6 +1230,16 @@ const char* TaxonomyInstrumentClassName(InstrumentClass instrument_class) {
       return "COMMODITY_OPTION";
     case InstrumentClass::kOtherApproved:
       return "OTHER_APPROVED";
+    case InstrumentClass::kReit:
+      return "REIT";
+    case InstrumentClass::kInvit:
+      return "INVIT";
+    case InstrumentClass::kDebtGovernment:
+      return "DEBT_GOVERNMENT";
+    case InstrumentClass::kDebtCorporate:
+      return "DEBT_CORPORATE";
+    case InstrumentClass::kMutualFund:
+      return "MUTUAL_FUND";
     case InstrumentClass::kUnknown:
     case InstrumentClass::kEquity:
     case InstrumentClass::kFund:
@@ -1264,6 +1274,11 @@ bool InstrumentClassFromTaxonomyName(std::string_view name,
       {"COMMODITY_FUTURE", InstrumentClass::kCommodityFuture},
       {"COMMODITY_OPTION", InstrumentClass::kCommodityOption},
       {"OTHER_APPROVED", InstrumentClass::kOtherApproved},
+      {"REIT", InstrumentClass::kReit},
+      {"INVIT", InstrumentClass::kInvit},
+      {"DEBT_GOVERNMENT", InstrumentClass::kDebtGovernment},
+      {"DEBT_CORPORATE", InstrumentClass::kDebtCorporate},
+      {"MUTUAL_FUND", InstrumentClass::kMutualFund},
   };
   const auto* const found = std::find_if(
       std::begin(kEntries), std::end(kEntries), [&name](const Entry& entry) {
@@ -1301,8 +1316,12 @@ FieldDisposition ApplicableFieldDisposition(InstrumentClass instrument_class,
   if (field == "close")
     return FieldDisposition::kSupported;
   if (field == "volume") {
-    if (instrument_class == InstrumentClass::kIndex)
+    if (instrument_class == InstrumentClass::kIndex ||
+        instrument_class == InstrumentClass::kDebtGovernment ||
+        instrument_class == InstrumentClass::kDebtCorporate)
       return FieldDisposition::kUnknown;
+    if (instrument_class == InstrumentClass::kMutualFund)
+      return FieldDisposition::kNotApplicable;
     return FieldDisposition::kSupported;
   }
   if (field == "open_interest")

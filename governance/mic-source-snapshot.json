@@ -9,6 +9,30 @@
       "operating_mic": "XNYS",
       "status": "ACTIVE"
     },
+    "IFUS": {
+      "country": "US",
+      "name": "ICE FUTURES U.S.",
+      "operating_mic": "IFUS",
+      "status": "ACTIVE"
+    },
+    "IINX": {
+      "country": "IN",
+      "name": "INDIA INTERNATIONAL EXCHANGE (IFSC) LIMITED",
+      "operating_mic": "IINX",
+      "status": "ACTIVE"
+    },
+    "INSE": {
+      "country": "IN",
+      "name": "NSE IFSC LIMITED",
+      "operating_mic": "XNSE",
+      "status": "ACTIVE"
+    },
+    "MCXX": {
+      "country": "IN",
+      "name": "METROPOLITAN STOCK EXCHANGE OF INDIA LIMITED",
+      "operating_mic": "MCXX",
+      "status": "ACTIVE"
+    },
     "XASE": {
       "country": "US",
       "name": "NYSE AMERICAN LLC",
@@ -21,10 +45,22 @@
       "operating_mic": "XBOM",
       "status": "ACTIVE"
     },
+    "XCBO": {
+      "country": "US",
+      "name": "CBOE GLOBAL MARKETS INC.",
+      "operating_mic": "XCBO",
+      "status": "ACTIVE"
+    },
     "XCME": {
       "country": "US",
       "name": "CHICAGO MERCANTILE EXCHANGE",
       "operating_mic": "XCME",
+      "status": "ACTIVE"
+    },
+    "XHKG": {
+      "country": "HK",
+      "name": "HONG KONG EXCHANGES AND CLEARING LTD",
+      "operating_mic": "XHKG",
       "status": "ACTIVE"
     },
     "XIMC": {
@@ -51,18 +87,30 @@
       "operating_mic": "XNSE",
       "status": "ACTIVE"
     },
+    "XNYM": {
+      "country": "US",
+      "name": "NEW YORK MERCANTILE EXCHANGE",
+      "operating_mic": "XNYM",
+      "status": "ACTIVE"
+    },
     "XNYS": {
       "country": "US",
       "name": "NEW YORK STOCK EXCHANGE, INC.",
       "operating_mic": "XNYS",
       "status": "ACTIVE"
+    },
+    "XSES": {
+      "country": "SG",
+      "name": "SINGAPORE EXCHANGE",
+      "operating_mic": "XSES",
+      "status": "ACTIVE"
     }
   },
-  "entries_digest": "87b44b52127781853f25f6a68a71887b967d151a6e3d683cfeda27e909eda7f1",
+  "entries_digest": "b1c8c8a5f895686c4921a702e98bb7a1db87387297dec4a46a3192ad9352b03e",
   "implementation_date": "2026-11-23",
   "notes": "XMCE in the ISO list is an expired Spanish market (Mercado Continuo Espanol) and must not be used for MCX India; MCX India is XIMC. ARCX is NYSE Arca (operating MIC XNYS); XASE is NYSE American LLC (operating MIC XNYS), a distinct venue.",
   "publication_date": "2026-11-09",
-  "retrieved_date": "2026-12-09",
+  "retrieved_date": "2026-12-13",
   "schema_version": 1,
   "secondary_source": "Nasdaq 2026-3 technical specification (NFNDS/NCDS) US MIC table as cited in owner decision",
   "source_url": "https://www.iso20022.org/market-identifier-codes"
