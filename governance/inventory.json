@@ -1,20 +1,6 @@
 {
   "entries": [
     {
-      "class": "entrypoint-doc",
-      "owner": "maintainer",
-      "path": "AGENTS.md",
-      "purpose": "Agent behaviour rules and read-first map",
-      "retention": "current"
-    },
-    {
-      "class": "entrypoint-doc",
-      "owner": "maintainer",
-      "path": "ASSESSMENT.md",
-      "purpose": "Verified initial state and amendment record",
-      "retention": "historical"
-    },
-    {
       "class": "tooling-config",
       "owner": "maintainer",
       "path": "CMakePresets.json",
@@ -22,136 +8,633 @@
       "retention": "current"
     },
     {
-      "class": "entrypoint-doc",
+      "class": "tooling-config",
       "owner": "maintainer",
-      "path": "CONTRIBUTING.md",
-      "purpose": "Contribution workflow and review expectations",
+      "path": "configs/providers/entitlements.example.json",
+      "purpose": "Machine-readable project record at configs/providers/entitlements.example.json",
       "retention": "current"
     },
     {
-      "class": "entrypoint-doc",
+      "class": "tooling-config",
       "owner": "maintainer",
-      "path": "README.md",
-      "purpose": "Repository scope and document map",
+      "path": "configs/providers/fyers-instrument-map.example.json",
+      "purpose": "Machine-readable project record at configs/providers/fyers-instrument-map.example.json",
       "retention": "current"
     },
     {
-      "class": "entrypoint-doc",
+      "class": "tooling-config",
       "owner": "maintainer",
-      "path": "STYLES.md",
-      "purpose": "Summary of binding style rules",
+      "path": "configs/providers/source-products.v1.json",
+      "purpose": "Machine-readable project record at configs/providers/source-products.v1.json",
       "retention": "current"
     },
     {
-      "class": "index",
+      "class": "tooling-config",
       "owner": "maintainer",
-      "path": "docs/README.md",
-      "purpose": "Canonical documentation index and authority table",
+      "path": "configs/providers/upstox-instrument-map.example.json",
+      "purpose": "Machine-readable project record at configs/providers/upstox-instrument-map.example.json",
       "retention": "current"
     },
     {
-      "class": "canonical-doc",
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "configs/providers/upstox-venue-map.example.json",
+      "purpose": "Machine-readable project record at configs/providers/upstox-venue-map.example.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/continuous-paper-architecture-v1.json",
+      "purpose": "Machine-readable project record at contracts/continuous-paper-architecture-v1.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/contract-index.json",
+      "purpose": "Machine-readable project record at contracts/contract-index.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/dataset-identity-v1.schema.json",
+      "purpose": "Machine-readable project record at contracts/dataset-identity-v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/executable-inventory-2026-11-29.json",
+      "purpose": "Machine-readable project record at contracts/executable-inventory-2026-11-29.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
       "owner": "QA",
-      "path": "docs/correctness-baseline.md",
-      "purpose": "Initial correctness requirements and baseline findings",
-      "retention": "historical"
+      "path": "contracts/fixtures/accept-envelope-baseline.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/accept-envelope-baseline.json",
+      "retention": "current"
     },
     {
-      "class": "canonical-doc",
+      "class": "test-fixture",
       "owner": "QA",
-      "path": "docs/correctness-fixes.md",
-      "purpose": "Remediation record for baseline findings",
-      "retention": "historical"
-    },
-    {
-      "class": "canonical-doc",
-      "owner": "Governance",
-      "path": "docs/data-authenticity.md",
-      "purpose": "Data classification vocabulary, mandatory provenance fields and historical experiment quarantine state",
+      "path": "contracts/fixtures/accept-envelope-ledgers.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/accept-envelope-ledgers.json",
       "retention": "current"
     },
     {
-      "class": "canonical-doc",
-      "owner": "maintainer",
-      "path": "docs/dataset-contract.md",
-      "purpose": "Snapshot identity and CSV schema contract",
-      "retention": "current"
-    },
-    {
-      "class": "canonical-doc",
-      "owner": "release coordinator",
-      "path": "docs/execution-compliance.md",
-      "purpose": "Execution environment and data-only controls",
-      "retention": "current"
-    },
-    {
-      "class": "canonical-doc",
-      "owner": "maintainer",
-      "path": "docs/financial-integrity.md",
-      "purpose": "Integer money, postings and replay invariants",
-      "retention": "current"
-    },
-    {
-      "class": "canonical-doc",
-      "owner": "maintainer",
-      "path": "docs/git-state.md",
-      "purpose": "Repository inventory and branch hygiene record",
-      "retention": "historical"
-    },
-    {
-      "class": "canonical-doc",
-      "owner": "maintainer",
-      "path": "docs/git-workflow.md",
-      "purpose": "Branch model, merge policy and CI evidence",
-      "retention": "current"
-    },
-    {
-      "class": "canonical-doc",
-      "owner": "release coordinator",
-      "path": "docs/master-acceptance-register.md",
-      "purpose": "Requirements, exit evidence and release blockers",
-      "retention": "current"
-    },
-    {
-      "class": "canonical-doc",
-      "owner": "Governance",
-      "path": "docs/r9-architecture-map.md",
-      "purpose": "HISTORICAL PRE-implementation planning map, retained as source-audit evidence and superseded by docs/r9-current-architecture.md",
-      "retention": "historical"
-    },
-    {
-      "class": "canonical-doc",
-      "owner": "Governance",
-      "path": "docs/r9-current-architecture.md",
-      "purpose": "AUTHORITATIVE CURRENT R9.0 architecture after PR #101 with PR #103 planned: source authority, seed removal, census, V3 route, canonical ID scope, q schema and open gaps",
-      "retention": "current"
-    },
-    {
-      "class": "canonical-doc",
-      "owner": "Governance",
-      "path": "docs/r9-integration-plan.md",
-      "purpose": "PLANNING: dependency plan and integration-focused R9.0 PR sequence with exit criteria",
-      "retention": "current"
-    },
-    {
-      "class": "canonical-doc",
-      "owner": "release coordinator",
-      "path": "docs/release-status.md",
-      "purpose": "Final integrated state and verification results",
-      "retention": "current"
-    },
-    {
-      "class": "canonical-doc",
+      "class": "test-fixture",
       "owner": "QA",
-      "path": "docs/risk-authorization-model.md",
-      "purpose": "In-process authorization capability and boundary",
+      "path": "contracts/fixtures/accept-escaped-unicode-canonical.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/accept-escaped-unicode-canonical.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/instrument-canonical-json.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/instrument-canonical-json.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/instrument-identity-invalid.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/instrument-identity-invalid.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/instrument-identity-valid.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/instrument-identity-valid.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/instrument-registry-invalid.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/instrument-registry-invalid.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/instrument-registry-revision.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/instrument-registry-revision.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/manifest.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/manifest.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/ndc-source-event-binding/accept-ndc-source-event-baseline.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/ndc-source-event-binding/accept-ndc-source-event-baseline.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/ndc-source-event-binding/accept-ndc-source-event-second.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/ndc-source-event-binding/accept-ndc-source-event-second.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/ndc-source-event-binding/accept-ndc-source-event-unicode-escapes.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/ndc-source-event-binding/accept-ndc-source-event-unicode-escapes.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/ndc-source-event-binding/manifest.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/ndc-source-event-binding/manifest.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/ndc-source-event-binding/reject-ndc-envelope-not-canonical.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/ndc-source-event-binding/reject-ndc-envelope-not-canonical.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/ndc-source-event-binding/reject-ndc-order-sequence-domain.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/ndc-source-event-binding/reject-ndc-order-sequence-domain.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/ndc-source-event-binding/reject-ndc-order-sequence-number.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/ndc-source-event-binding/reject-ndc-order-sequence-number.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-canonical-sequence-after-accept.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-canonical-sequence-after-accept.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-canonical-sequence-integer-boundary.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-canonical-sequence-integer-boundary.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-canonical-sequence-regression.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-canonical-sequence-regression.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-capture-sequence-after-accept.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-capture-sequence-after-accept.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-capture-sequence-integer-boundary.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-capture-sequence-integer-boundary.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-capture-sequence-regression.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-capture-sequence-regression.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-connection-epoch-integer-boundary.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-connection-epoch-integer-boundary.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-duplicate-member-raw.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-duplicate-member-raw.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-duplicate-member.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-duplicate-member.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-empty-required-string.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-empty-required-string.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-envelope-digest-mismatch.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-envelope-digest-mismatch.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-exponent-form-integer.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-exponent-form-integer.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-float-schema-version.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-float-schema-version.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-non-string-continuity-state.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-non-string-continuity-state.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-non-string-quality-state.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-non-string-quality-state.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-provider-sequence-integer-boundary.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-provider-sequence-integer-boundary.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-quarantine-does-not-advance-ledger.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-quarantine-does-not-advance-ledger.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-quarantined-admission.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-quarantined-admission.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-receive-monotonic-integer-boundary.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-receive-monotonic-integer-boundary.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-receive-utc-integer-boundary.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-receive-utc-integer-boundary.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-schema-version-integer-boundary.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-schema-version-integer-boundary.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-schema-version-mismatch.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-schema-version-mismatch.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-source-timestamp-integer-boundary.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-source-timestamp-integer-boundary.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-unknown-continuity-state.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-unknown-continuity-state.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-unknown-quality-state.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-unknown-quality-state.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-validated-without-continuity.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-validated-without-continuity.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/reject-whitespace-only-string.json",
+      "purpose": "Machine-readable project record at contracts/fixtures/reject-whitespace-only-string.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/india-reference-migration-v1.json",
+      "purpose": "Machine-readable project record at contracts/india-reference-migration-v1.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/instrument-capability-v1.json",
+      "purpose": "Machine-readable project record at contracts/instrument-capability-v1.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/instrument-identity-v1.schema.json",
+      "purpose": "Machine-readable project record at contracts/instrument-identity-v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/instrument-registry-v2.schema.json",
+      "purpose": "Machine-readable project record at contracts/instrument-registry-v2.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/inventories/TEST-POLICY-INVENTORY.json",
+      "purpose": "Machine-readable project record at contracts/inventories/TEST-POLICY-INVENTORY.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/inventories/requirement-traceability.json",
+      "purpose": "Machine-readable project record at contracts/inventories/requirement-traceability.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/ndc-source-event-binding-v1.json",
+      "purpose": "Machine-readable project record at contracts/ndc-source-event-binding-v1.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/research-governance-v1.json",
+      "purpose": "Machine-readable project record at contracts/research-governance-v1.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/research-intent-v1.schema.json",
+      "purpose": "Machine-readable project record at contracts/research-intent-v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/source-event-envelope-v1.json",
+      "purpose": "Machine-readable project record at contracts/source-event-envelope-v1.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/duplicate-json-key/contract.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/duplicate-json-key/contract.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/duplicate-json-key/manifest.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/duplicate-json-key/manifest.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/duplicate-json-key/sda1eaef565ece06433d2ce121b863bb.csv",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/duplicate-json-key/sda1eaef565ece06433d2ce121b863bb.csv",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/external-contract.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/external-contract.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/external-manifest.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/external-manifest.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/manifest-expectations-mismatch/contract.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/manifest-expectations-mismatch/contract.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/manifest-expectations-mismatch/manifest.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/manifest-expectations-mismatch/manifest.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/manifest-expectations-mismatch/sda1eaef565ece06433d2ce121b863bb.csv",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/manifest-expectations-mismatch/sda1eaef565ece06433d2ce121b863bb.csv",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/path-traversal-symbol/contract.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/path-traversal-symbol/contract.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/path-traversal-symbol/manifest.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/path-traversal-symbol/manifest.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/path-traversal-symbol/sda1eaef565ece06433d2ce121b863bb.csv",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/path-traversal-symbol/sda1eaef565ece06433d2ce121b863bb.csv",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/range-mismatch/contract.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/range-mismatch/contract.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/range-mismatch/manifest.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/range-mismatch/manifest.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/range-mismatch/sda1eaef565ece06433d2ce121b863bb.csv",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/range-mismatch/sda1eaef565ece06433d2ce121b863bb.csv",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/symlink-external.csv",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/symlink-external.csv",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/symlink-metadata/contract.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/symlink-metadata/contract.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/symlink-metadata/manifest.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/symlink-metadata/manifest.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/symlink-metadata/sda1eaef565ece06433d2ce121b863bb.csv",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/symlink-metadata/sda1eaef565ece06433d2ce121b863bb.csv",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/symlink-objects/contract.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/symlink-objects/contract.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/symlink-objects/manifest.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/symlink-objects/manifest.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/unsorted-symbols/contract.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/unsorted-symbols/contract.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/unsorted-symbols/manifest.json",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/unsorted-symbols/manifest.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/unsorted-symbols/sa25d69820545bec128df9e02140736d.csv",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/unsorted-symbols/sa25d69820545bec128df9e02140736d.csv",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "data/review-fixtures/dataset-adversarial/unsorted-symbols/sda1eaef565ece06433d2ce121b863bb.csv",
+      "purpose": "Machine-readable project record at data/review-fixtures/dataset-adversarial/unsorted-symbols/sda1eaef565ece06433d2ce121b863bb.csv",
       "retention": "current"
     },
     {
       "class": "canonical-doc",
-      "owner": "Governance",
-      "path": "docs/working-standard.md",
-      "purpose": "Permanent working standard recording the user's verbatim quality bar and concrete operating rules for every change",
+      "owner": "architecture lead",
+      "path": "docs/architecture/repository-layout.md",
+      "purpose": "Canonical repository ownership, dependency and generated-artifact boundaries",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "architecture lead",
+      "path": "docs/engineering/style-guide.md",
+      "purpose": "Canonical C++, Python, JSON, Markdown, PostgreSQL and q style contract",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "Python platform lead",
+      "path": "docs/migrations/python-research-layout-v0.6.md",
+      "purpose": "Research package 0.6 import and test-layout migration contract",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "SRE",
+      "path": "logs/README.md",
+      "purpose": "Repository-local log hierarchy, retention boundary and credential policy",
       "retention": "current"
     },
     {
@@ -162,53 +645,32 @@
       "retention": "current"
     },
     {
-      "class": "index",
-      "owner": "maintainer",
-      "path": "governance/README.md",
-      "purpose": "Index of curated governance records",
+      "class": "evidence-record",
+      "owner": "release coordinator",
+      "path": "governance/branch-protection-capture.json",
+      "purpose": "HISTORICAL point-in-time captures of branch-protection settings through the PR #104 source capture",
       "retention": "current"
     },
     {
-      "class": "evidence-record",
+      "class": "canonical-doc",
       "owner": "maintainer",
-      "path": "governance/architecture-current.md",
-      "purpose": "Current architecture record",
+      "path": "governance/current-state.md",
+      "purpose": "Machine-readable project record at governance/current-state.md",
       "retention": "current"
     },
     {
       "class": "evidence-record",
       "owner": "QA",
-      "path": "governance/baseline-inventory.md",
-      "purpose": "Baseline repository inventory record",
-      "retention": "historical"
+      "path": "governance/defects-register.csv",
+      "purpose": "Machine-readable project record at governance/defects-register.csv",
+      "retention": "current"
     },
     {
       "class": "evidence-record",
-      "owner": "release coordinator",
-      "path": "governance/branch-protection-capture.json",
-      "purpose": "HISTORICAL point-in-time captures of branch-protection settings, including the PR #70 refresh",
-      "retention": "current"
-    },
-    {
-      "class": "policy",
       "owner": "maintainer",
-      "path": "governance/full-universe-directive.md",
-      "purpose": "Full-universe-first policy, W21-W23 scope, disposition and coverage-versus-qualification rules",
+      "path": "governance/instrument-master-snapshots.json",
+      "purpose": "Immutable instrument-master provenance pointing at tracked reference-data bytes",
       "retention": "current"
-    },
-    {
-      "class": "historical-evidence",
-      "owner": "release coordinator",
-      "path": "governance/history/branch-protection-2026-11-26.json",
-      "purpose": "Archived branch-protection export from 2026-11-26",
-      "retention": "historical"
-    },
-    {
-      "class": "historical-evidence",
-      "owner": "release coordinator",
-      "path": "governance/history/branch-protection-2026-11-27.json",
-      "purpose": "Archived branch-protection export from 2026-11-27",
-      "retention": "historical"
     },
     {
       "class": "policy",
@@ -218,17 +680,10 @@
       "retention": "current"
     },
     {
-      "class": "evidence-record",
-      "owner": "QA",
-      "path": "governance/r9-defects-register.csv",
-      "purpose": "PLANNING register of audited R9.0 integration defects with OPEN_PLANNED status",
-      "retention": "current"
-    },
-    {
       "class": "policy",
       "owner": "maintainer",
       "path": "governance/release-state.json",
-      "purpose": "Canonical product release baseline R8.4.3 / PR #67, latest source revision PR #70 and governance evidence state",
+      "purpose": "Canonical imported product release baseline R8.4.3 / PR #67, later source capture PR #104 and unqualified current-development evidence",
       "retention": "current"
     },
     {
@@ -260,31 +715,101 @@
       "retention": "current"
     },
     {
-      "class": "index",
+      "class": "tooling-config",
       "owner": "maintainer",
-      "path": "references/index.md",
-      "purpose": "Pinned style reference inventory and digests",
-      "retention": "pinned-reference"
-    },
-    {
-      "class": "test-fixture",
-      "owner": "QA",
-      "path": "tests/fixtures/canonical_dates.csv",
-      "purpose": "Canonical date fixtures for automated tests",
+      "path": "python/src/nirnay/research/schemas/research-intent-v1.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/research/schemas/research-intent-v1.schema.json",
       "retention": "current"
     },
     {
-      "class": "evidence-record",
+      "class": "tooling-config",
       "owner": "maintainer",
-      "path": "governance/instrument-master-snapshots.json",
-      "purpose": "Immutable instrument-master provenance pointing at tracked reference-data bytes",
+      "path": "python/src/nirnay/resources/schemas/instrument/dataset-identity-v1.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/instrument/dataset-identity-v1.schema.json",
       "retention": "current"
     },
     {
-      "class": "evidence-record",
+      "class": "tooling-config",
       "owner": "maintainer",
-      "path": "governance/w1d-architecture.md",
-      "purpose": "W1-D bitemporal instrument registry architecture decision record",
+      "path": "python/src/nirnay/resources/schemas/instrument/identity-v1.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/instrument/identity-v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/instrument/registry-v2.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/instrument/registry-v2.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/research/dataset-manifest.v1.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/research/dataset-manifest.v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/research/dataset-publication.v1.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/research/dataset-publication.v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/research/dataset-row.v1.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/research/dataset-row.v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/research/dataset-signature.v1.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/research/dataset-signature.v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/research/experiment-record.v1.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/research/experiment-record.v1.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/research/experiment-record.v1.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/research/experiment-record.v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/research/research-job-manifest.v1.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/research/research-job-manifest.v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/research/simulation-event.v1.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/research/simulation-event.v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/research/simulation-run-record.v1.schema.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/research/simulation-run-record.v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/research/strategy-artifact.v1.json",
+      "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/research/strategy-artifact.v1.json",
       "retention": "current"
     },
     {
@@ -400,10 +925,136 @@
       "retention": "pinned-reference"
     },
     {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/fixtures/canonical_dates.csv",
+      "purpose": "Canonical date fixtures for automated tests",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/fixtures/research-intent-valid.json",
+      "purpose": "Machine-readable project record at tests/fixtures/research-intent-valid.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/research/fixtures/registry-replay-permitted.test.json",
+      "purpose": "Machine-readable project record at tests/research/fixtures/registry-replay-permitted.test.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "contracts/instrument-capability-v2.schema.json",
+      "purpose": "Capability lifecycle and evidence schema for the additive instrument taxonomy v2",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "contracts/instrument-identity-v2.schema.json",
+      "purpose": "Broker-independent instrument identity schema for the additive taxonomy v2",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "contracts/instrument-venue-registry-v1.schema.json",
+      "purpose": "Immutable venue, segment, jurisdiction and MIC registry schema",
+      "retention": "current"
+    },
+    {
       "class": "canonical-doc",
-      "owner": "Governance",
-      "path": "RULES.md",
-      "purpose": "User-authored full-universe-first development directive",
+      "owner": "maintainer",
+      "path": "governance/instrument-taxonomy-v2.md",
+      "purpose": "Universal instrument taxonomy v2 contract and lifecycle/evidence rules",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "QA",
+      "path": "governance/mic-source-snapshot.json",
+      "purpose": "MIC source snapshot and deterministic entry digest for venue identity validation",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/fixtures/instruments/test-instruments-v2.json",
+      "purpose": "Fixtures for taxonomy v2 identity and capability tests",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "maintainer",
+      "path": "governance/upstox-qualification-master.json",
+      "purpose": "Separate 2026-12-09 complete Upstox master pin used for bounded live qualification; does not replace historical pins",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/fixtures/signed-artifacts/vectors-v1.json",
+      "purpose": "Independent COSE_Sign1 golden vectors with non-production test keys",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/fixtures/trust-root/snapshot-v5.json",
+      "purpose": "Baseline structural trust snapshot fixture",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/fixtures/trust-root/snapshot-v6.json",
+      "purpose": "Rotated trust snapshot fixture",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/fixtures/trust-root/snapshot-v7-revoked.json",
+      "purpose": "Revoked-key trust snapshot fixture",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/cumulative-exposure-v1.json",
+      "purpose": "Independent integer exposure golden vector",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "maintainer",
+      "path": "governance/done.csv",
+      "purpose": "Segmented scoped closure archive; no live qualification claim",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "maintainer",
+      "path": "governance/production-architecture.md",
+      "purpose": "Production component composition, authority boundaries and reusable lifecycle ownership",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/fixtures/trust-root/snapshot-duplicate-key.json",
+      "purpose": "Negative trust-root fixture proving duplicate key-selector rejection",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "tests/fixtures/trust-root/snapshot-unknown-field.json",
+      "purpose": "Negative trust-root fixture proving unknown-field rejection",
       "retention": "current"
     }
   ],

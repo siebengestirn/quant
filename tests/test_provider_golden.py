@@ -32,9 +32,9 @@ PROVIDERS = ("fyers", "upstox")
 
 
 def _load(name: str, filename: str):
-    """Load one adapter from its absolute path under a private module name."""
+    """Load one adapter from its canonical path under a private module name."""
     spec = importlib.util.spec_from_file_location(
-        name, ROOT / "python" / filename
+        name, ROOT / "python" / "src" / "nirnay" / filename
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -43,8 +43,8 @@ def _load(name: str, filename: str):
     return module
 
 
-fyers = _load("quant_golden_fyers_socket", "fyers_socket.py")
-upstox = _load("quant_golden_upstox_v3", "upstox_v3.py")
+fyers = _load("quant_golden_fyers_socket", "providers/fyers/socket.py")
+upstox = _load("quant_golden_upstox_v3", "providers/upstox/rest.py")
 
 VALIDATE_MESSAGE = vars(fyers)["_validate_message"]
 STRICT_JSON_LOADS = vars(upstox)["_strict_json_loads"]
@@ -127,8 +127,8 @@ def test_importing_adapters_does_no_network_io() -> None:
             patch.object(socket.socket, "connect", forbidden),
             patch.object(socket.socket, "connect_ex", forbidden),
         ):
-            imported_fyers = _load(first, "fyers_socket.py")
-            imported_upstox = _load(second, "upstox_v3.py")
+            imported_fyers = _load(first, "providers/fyers/socket.py")
+            imported_upstox = _load(second, "providers/upstox/rest.py")
         assert not calls
         assert sys.modules[first] is imported_fyers
         assert sys.modules[second] is imported_upstox

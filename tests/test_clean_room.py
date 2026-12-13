@@ -46,7 +46,7 @@ PYTHON_SUITES = (
 )
 FRESH_WRAPPER = """#!/bin/sh
 echo "$*" >> "$QUANT_CLEAN_ROOM_FRESH_LOG"
-exec python3 "$(dirname "$0")/../python/dataset_contract.py" "$@"
+exec python3 "$(dirname "$0")/../python/src/nirnay/data/dataset_contract.py" "$@"
 """
 STALE_WRAPPER = """#!/bin/sh
 echo "$*" >> "$QUANT_CLEAN_ROOM_STALE_LOG"
@@ -64,9 +64,10 @@ def clean_checkout(tmp_path: Path) -> Path:
     (checkout / "data" / "review-fixtures").mkdir(parents=True)
     for relative in PYTHON_SUITES:
         shutil.copy2(ROOT / relative, checkout / relative)
+    (checkout / "python" / "src" / "nirnay" / "data").mkdir(parents=True)
     shutil.copy2(
-        ROOT / "python" / "dataset_contract.py",
-        checkout / "python" / "dataset_contract.py",
+        ROOT / "python" / "src" / "nirnay" / "data" / "dataset_contract.py",
+        checkout / "python" / "src" / "nirnay" / "data" / "dataset_contract.py",
     )
     assert not (checkout / "build").exists()
     assert not (checkout / "build-ci").exists()

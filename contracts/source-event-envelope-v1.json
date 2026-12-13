@@ -1,0 +1,446 @@
+{
+  "admission": {
+    "admissible_quality_states": [
+      "CAPTURED",
+      "DECODED",
+      "VALIDATED"
+    ],
+    "fail_closed": true,
+    "inadmissible_quality_states": [
+      "QUARANTINED"
+    ],
+    "validated_preconditions": [
+      "decoder_version is non-empty",
+      "reference_data_revision is non-empty",
+      "continuity_state is not GAP_SUSPECTED",
+      "continuity_state is not UNKNOWN"
+    ]
+  },
+  "canonicalization": {
+    "digest_algorithm": "SHA-256",
+    "digest_encoding": "64 lowercase hexadecimal characters",
+    "digest_input": "All envelope members except envelope_digest, sorted by key, serialized with json.dumps(obj, sort_keys=True, separators=(',', ':'), ensure_ascii=False)",
+    "digest_is_not_a_rights_grant": true,
+    "encoding": "UTF-8",
+    "json": "JSON object with unique string keys; no duplicate members; integers are decimal, not floats"
+  },
+  "fields": [
+    {
+      "json_type": "integer",
+      "name": "schema_version",
+      "ordinal": 1,
+      "required": true,
+      "rules": [
+        "Must equal 1 exactly."
+      ],
+      "semantic_type": "u32_literal"
+    },
+    {
+      "json_type": "string",
+      "name": "source_id",
+      "ordinal": 2,
+      "required": true,
+      "rules": [
+        "Must be non-empty after no trimming; whitespace-only is invalid."
+      ],
+      "semantic_type": "non_empty_string"
+    },
+    {
+      "json_type": "string",
+      "name": "source_product_ref",
+      "ordinal": 3,
+      "required": true,
+      "rules": [
+        "Must be a non-empty reference to a versioned source-product record. It is a reference, not an entitlement."
+      ],
+      "semantic_type": "non_empty_string"
+    },
+    {
+      "json_type": "string",
+      "name": "session_ref",
+      "ordinal": 4,
+      "required": true,
+      "rules": [
+        "Must be a non-empty reference to a source session. Per-session monotonicity is scoped to this value."
+      ],
+      "semantic_type": "non_empty_string"
+    },
+    {
+      "json_type": "string",
+      "name": "decoder_version",
+      "ordinal": 5,
+      "required": true,
+      "rules": [
+        "Must be a non-empty versioned decoder identifier. Required as evidence for VALIDATED."
+      ],
+      "semantic_type": "non_empty_string"
+    },
+    {
+      "json_type": "string",
+      "name": "reference_data_revision",
+      "ordinal": 6,
+      "required": true,
+      "rules": [
+        "Must be a non-empty reference-data revision identifier. Required as evidence for VALIDATED."
+      ],
+      "semantic_type": "non_empty_string"
+    },
+    {
+      "json_type": "string",
+      "name": "rights_evidence_ref",
+      "ordinal": 7,
+      "required": true,
+      "rules": [
+        "Must be a non-empty reference to rights evidence; the reference never grants rights and is never inferred from a URL token or checksum."
+      ],
+      "semantic_type": "non_empty_string"
+    },
+    {
+      "json_type": "integer",
+      "name": "connection_epoch",
+      "ordinal": 8,
+      "required": true,
+      "rules": [
+        "Must be greater than 0."
+      ],
+      "semantic_type": "u64_positive"
+    },
+    {
+      "json_type": "integer",
+      "name": "capture_sequence",
+      "ordinal": 9,
+      "required": true,
+      "rules": [
+        "Must be greater than 0 and strictly increasing within a (source_id, session_ref) scope."
+      ],
+      "semantic_type": "u64_positive_strictly_increasing"
+    },
+    {
+      "json_type": "integer",
+      "name": "canonical_sequence",
+      "ordinal": 10,
+      "required": true,
+      "rules": [
+        "Must be greater than 0 and strictly increasing within a (source_id, session_ref) scope; it is assigned by canonicalization, never by the provider."
+      ],
+      "semantic_type": "u64_positive_strictly_increasing"
+    },
+    {
+      "json_type": [
+        "integer",
+        "null"
+      ],
+      "name": "provider_sequence",
+      "ordinal": 11,
+      "required": true,
+      "rules": [
+        "Must be null or an integer greater than 0; 0 is invalid.",
+        "Null means the provider did not supply a sequence. No sequence may be synthesized, inferred or backfilled."
+      ],
+      "semantic_type": "u64_or_null"
+    },
+    {
+      "json_type": [
+        "integer",
+        "null"
+      ],
+      "name": "source_timestamp_ns",
+      "ordinal": 12,
+      "required": true,
+      "rules": [
+        "Must be null or an integer in the u64 range. No source time is synthesized when null."
+      ],
+      "semantic_type": "u64_or_null"
+    },
+    {
+      "json_type": "integer",
+      "name": "receive_utc_ns",
+      "ordinal": 13,
+      "required": true,
+      "rules": [
+        "Must be greater than 0."
+      ],
+      "semantic_type": "u64_positive"
+    },
+    {
+      "json_type": "integer",
+      "name": "receive_monotonic_ns",
+      "ordinal": 14,
+      "required": true,
+      "rules": [
+        "Must be greater than 0; monotonic receive time is never derived from UTC time."
+      ],
+      "semantic_type": "u64_positive"
+    },
+    {
+      "json_type": "string",
+      "name": "raw_frame_digest",
+      "ordinal": 15,
+      "required": true,
+      "rules": [
+        "Must match ^[0-9a-f]{64}$. Uppercase hex, short or long digests are invalid."
+      ],
+      "semantic_type": "hex64_lowercase"
+    },
+    {
+      "json_type": "string",
+      "name": "envelope_digest",
+      "ordinal": 16,
+      "required": true,
+      "rules": [
+        "Must match ^[0-9a-f]{64}$.",
+        "Must equal SHA-256 of the canonical sorted-key JSON of all other fields, with no field omitted except envelope_digest itself."
+      ],
+      "semantic_type": "hex64_lowercase"
+    },
+    {
+      "enum": [
+        "CAPTURED",
+        "DECODED",
+        "VALIDATED",
+        "QUARANTINED"
+      ],
+      "json_type": "string",
+      "name": "quality_state",
+      "ordinal": 17,
+      "required": true,
+      "rules": [
+        "Must be one of CAPTURED, DECODED, VALIDATED, QUARANTINED."
+      ],
+      "semantic_type": "enum"
+    },
+    {
+      "enum": [
+        "CONTINUOUS",
+        "GAP_SUSPECTED",
+        "RECOVERED",
+        "UNKNOWN"
+      ],
+      "json_type": "string",
+      "name": "continuity_state",
+      "ordinal": 18,
+      "required": true,
+      "rules": [
+        "Must be one of CONTINUOUS, GAP_SUSPECTED, RECOVERED, UNKNOWN."
+      ],
+      "semantic_type": "enum"
+    }
+  ],
+  "freeze_binding": {
+    "collection": "DISABLED",
+    "dataset_acceptance": "BLOCKED",
+    "experiment_registration": "BLOCKED",
+    "live_execution": "DISABLED",
+    "market_data": "BLOCKED",
+    "note": "A conforming envelope is necessary but never sufficient for admission. No evidence token, URL, checksum or digest in this envelope is a rights grant.",
+    "rights": "21 UNKNOWN"
+  },
+  "name": "source-event-envelope-v1",
+  "negative_cases": [
+    {
+      "case": "schema_version = 2",
+      "expected_rejection": "SCHEMA_VERSION_MISMATCH",
+      "id": "NEG-ENV-001"
+    },
+    {
+      "case": "empty source_id",
+      "expected_rejection": "EMPTY_REQUIRED_STRING",
+      "id": "NEG-ENV-002"
+    },
+    {
+      "case": "unknown extra member",
+      "expected_rejection": "UNKNOWN_OR_MISSING_MEMBER",
+      "id": "NEG-ENV-003"
+    },
+    {
+      "case": "connection_epoch = 0",
+      "expected_rejection": "INVALID_CONNECTION_EPOCH",
+      "id": "NEG-ENV-004"
+    },
+    {
+      "case": "capture_sequence repeats in the same session",
+      "expected_rejection": "NON_MONOTONIC_CAPTURE_SEQUENCE",
+      "id": "NEG-ENV-005"
+    },
+    {
+      "case": "canonical_sequence decreases in the same session",
+      "expected_rejection": "NON_MONOTONIC_CANONICAL_SEQUENCE",
+      "id": "NEG-ENV-006"
+    },
+    {
+      "case": "provider_sequence = 0",
+      "expected_rejection": "INVALID_PROVIDER_SEQUENCE",
+      "id": "NEG-ENV-007"
+    },
+    {
+      "case": "provider_sequence synthesized from capture_sequence",
+      "expected_rejection": "SYNTHESIZED_PROVIDER_SEQUENCE",
+      "id": "NEG-ENV-008"
+    },
+    {
+      "case": "uppercase raw_frame_digest",
+      "expected_rejection": "INVALID_DIGEST_FORMAT",
+      "id": "NEG-ENV-009"
+    },
+    {
+      "case": "envelope_digest computed with a missing field",
+      "expected_rejection": "ENVELOPE_DIGEST_MISMATCH",
+      "id": "NEG-ENV-010"
+    },
+    {
+      "case": "quality_state = QUARANTINED offered for admission",
+      "expected_rejection": "QUARANTINED_NOT_ADMISSIBLE",
+      "id": "NEG-ENV-011"
+    },
+    {
+      "case": "VALIDATED with empty decoder_version",
+      "expected_rejection": "VALIDATED_MISSING_REVISIONS",
+      "id": "NEG-ENV-012"
+    },
+    {
+      "case": "VALIDATED with continuity_state = GAP_SUSPECTED",
+      "expected_rejection": "VALIDATED_CONTINUITY_UNRESOLVED",
+      "id": "NEG-ENV-013"
+    },
+    {
+      "case": "VALIDATED with continuity_state = UNKNOWN",
+      "expected_rejection": "VALIDATED_CONTINUITY_UNRESOLVED",
+      "id": "NEG-ENV-014"
+    },
+    {
+      "case": "receive_monotonic_ns = 0",
+      "expected_rejection": "INVALID_RECEIVE_TIME",
+      "id": "NEG-ENV-015"
+    }
+  ],
+  "purpose": "Canonical, machine-readable identity and continuity contract for a single source event. This is a specification of the wire/identity envelope only; it does not grant rights, admit a dataset, or assert a market data claim.",
+  "rejection_reason_codes": [
+    {
+      "code": "SCHEMA_VERSION_MISMATCH",
+      "condition": "schema_version is not the literal 1"
+    },
+    {
+      "code": "UNKNOWN_OR_MISSING_MEMBER",
+      "condition": "member set differs from the canonical field list"
+    },
+    {
+      "code": "EMPTY_REQUIRED_STRING",
+      "condition": "a required non-empty string is empty or whitespace-only"
+    },
+    {
+      "code": "INVALID_CONNECTION_EPOCH",
+      "condition": "connection_epoch is not greater than 0"
+    },
+    {
+      "code": "NON_MONOTONIC_CAPTURE_SEQUENCE",
+      "condition": "capture_sequence repeats or decreases within a session"
+    },
+    {
+      "code": "NON_MONOTONIC_CANONICAL_SEQUENCE",
+      "condition": "canonical_sequence repeats or decreases within a session"
+    },
+    {
+      "code": "INVALID_PROVIDER_SEQUENCE",
+      "condition": "provider_sequence is 0 or otherwise outside u64-or-null"
+    },
+    {
+      "code": "SYNTHESIZED_PROVIDER_SEQUENCE",
+      "condition": "a provider sequence was inferred, synthesized or backfilled"
+    },
+    {
+      "code": "INVALID_SOURCE_TIMESTAMP",
+      "condition": "source_timestamp_ns is neither null nor a u64"
+    },
+    {
+      "code": "INVALID_RECEIVE_TIME",
+      "condition": "receive_utc_ns or receive_monotonic_ns is not greater than 0"
+    },
+    {
+      "code": "INVALID_DIGEST_FORMAT",
+      "condition": "raw_frame_digest or envelope_digest is not 64 lowercase hex characters"
+    },
+    {
+      "code": "ENVELOPE_DIGEST_MISMATCH",
+      "condition": "recomputed digest does not equal envelope_digest"
+    },
+    {
+      "code": "INVALID_QUALITY_STATE",
+      "condition": "quality_state is outside its enum"
+    },
+    {
+      "code": "INVALID_CONTINUITY_STATE",
+      "condition": "continuity_state is outside its enum"
+    },
+    {
+      "code": "VALIDATED_MISSING_REVISIONS",
+      "condition": "VALIDATED without decoder_version or reference_data_revision evidence"
+    },
+    {
+      "code": "VALIDATED_CONTINUITY_UNRESOLVED",
+      "condition": "VALIDATED with GAP_SUSPECTED or UNKNOWN continuity"
+    },
+    {
+      "code": "QUARANTINED_NOT_ADMISSIBLE",
+      "condition": "QUARANTINED envelope presented for admission"
+    }
+  ],
+  "schema_version": 1,
+  "source_verification": {
+    "fail_closed_on": [
+      "head mismatch",
+      "dirty checkout",
+      "missing constant",
+      "missing field token",
+      "constant value other than 1"
+    ],
+    "field_name_tokens_are": "the name of every entry in fields, in ordinal order",
+    "head_authority": "source_heads_at_record_time in CURRENT-STATE.json",
+    "purpose": "Machine-readable scan instruction for scripts/check_contracts.py; independent implementations must be present at the exact heads recorded in CURRENT-STATE.json.",
+    "repositories": [
+      "fieldbook",
+      "nirnay"
+    ],
+    "schema_version_constant_pattern": "SOURCE[_-]?EVENT[_-]?ENVELOPE[_-]?(V1[_-]?)?SCHEMA[_-]?VERSION",
+    "schema_version_constant_value": 1
+  },
+  "status": "SPECIFIED",
+  "title": "Source event envelope v1",
+  "validation_rules": [
+    {
+      "id": "ENV-V001",
+      "rule": "Reject any envelope whose member set differs from the ordered field list above; no unknown, missing or duplicate members."
+    },
+    {
+      "id": "ENV-V002",
+      "rule": "Reject unless schema_version == 1."
+    },
+    {
+      "id": "ENV-V003",
+      "rule": "Reject unless connection_epoch > 0 and receive_utc_ns > 0 and receive_monotonic_ns > 0."
+    },
+    {
+      "id": "ENV-V004",
+      "rule": "Reject a repeated or decreasing capture_sequence or canonical_sequence for the same (source_id, session_ref)."
+    },
+    {
+      "id": "ENV-V005",
+      "rule": "Reject provider_sequence == 0 and reject any synthesized provider_sequence; null is the only absence value."
+    },
+    {
+      "id": "ENV-V006",
+      "rule": "Reject a digest that is not 64 lowercase hex characters; recompute envelope_digest over all other fields and reject on mismatch."
+    },
+    {
+      "id": "ENV-V007",
+      "rule": "VALIDATED requires a non-empty decoder_version and a non-empty reference_data_revision, and continuity_state must not be GAP_SUSPECTED or UNKNOWN."
+    },
+    {
+      "id": "ENV-V008",
+      "rule": "QUARANTINED envelopes are never admissible to replay, research or publication."
+    },
+    {
+      "id": "ENV-V009",
+      "rule": "No rights, collection, market-data or live-execution permission is implied by a valid envelope."
+    }
+  ]
+}

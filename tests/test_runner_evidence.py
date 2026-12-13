@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "capture_runner_evidence.py"
 SPEC = importlib.util.spec_from_file_location("capture_runner_evidence", SCRIPT)
@@ -74,6 +76,33 @@ def read_payload(path: Path) -> dict[str, Any]:
     """Decode a written evidence file for assertions."""
     payload: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     return payload
+
+
+@pytest.mark.parametrize("version", ["5.2026.10.23", "4.1.2026.10.23"])
+def test_q_version_probe_uses_valid_terminating_expression(
+    tmp_path: Path, monkeypatch, version: str
+) -> None:
+    """The q probe emits complete version evidence and exits cleanly."""
+    qbin = tmp_path / "bin" / "q"
+    qbin.parent.mkdir()
+    qbin.touch()
+    observed = {}
+
+    def fake_run(args, **kwargs):
+        observed.update(kwargs)
+        return subprocess.CompletedProcess(
+            args,
+            0,
+            stdout=f'"QVERSION={version}"\n',
+            stderr="",
+        )
+
+    monkeypatch.setattr(runner_evidence.subprocess, "run", fake_run)
+    assert runner_evidence.probe_q_version(str(tmp_path)) == version
+    assert observed["input"] == (
+        'show "QVERSION=", (string .z.K), ".", (string .z.k); exit 0\n'
+    )
+    assert observed["timeout"] == 60
 
 
 def test_valid_evidence_is_captured_and_accepted(tmp_path: Path) -> None:
@@ -156,6 +185,31 @@ def test_observed_execution_requires_q_version_evidence() -> None:
     assert (
         "q runtime execution claimed without q version"
         in runner_evidence.validate(evidence)
+    )
+
+
+@pytest.mark.parametrize("version", ["4", "not-a-version"])
+def test_invalid_q_version_is_rejected_and_not_observed(version: str) -> None:
+    """Malformed or truncated versions cannot support an execution claim."""
+    evidence = runner_evidence.capture(
+        runner_env(), q_version=version, head_sha=SHA
+    )
+    assert evidence["native_q_runner_execution"] == "NOT_OBSERVED"
+    assert "invalid q runtime version evidence: q_version" in (
+        runner_evidence.validate(evidence)
+    )
+
+
+def test_q_runtime_version_fields_must_be_present_and_reconciled() -> None:
+    """Observed evidence must carry one consistent runtime version."""
+    evidence = runner_evidence.capture(
+        runner_env(), q_version="4.1.0", head_sha=SHA
+    )
+    evidence["q_runtime_version"] = "4.1.1"
+    assert "q runtime version fields differ" in runner_evidence.validate(evidence)
+    del evidence["q_runtime_version"]
+    assert "q runtime execution claimed without q_runtime_version" in (
+        runner_evidence.validate(evidence)
     )
 
 

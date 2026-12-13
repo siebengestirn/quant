@@ -38,6 +38,7 @@ RUNNER_EXECUTION_VALUES = frozenset(
     (RUNNER_EXECUTION_OBSERVED, RUNNER_EXECUTION_NOT_OBSERVED)
 )
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+Q_VERSION_RE = re.compile(r"^\d+(?:\.\d+)+$")
 EVIDENCE_FIELDS = (
     "runner_name",
     "runner_os",
@@ -52,6 +53,11 @@ DEREGISTRATION_REQUIREMENT = (
     "failure. This in-job capture cannot verify deregistration; the separate "
     "post-job API attestation does not claim it without API evidence."
 )
+
+
+def valid_q_version(value: str) -> bool:
+    """Require a complete dotted q runtime version."""
+    return Q_VERSION_RE.fullmatch(value.strip()) is not None
 
 
 def parse_labels(raw: str) -> list[str]:
@@ -75,7 +81,7 @@ def probe_q_version(qhome: str) -> str:
     try:
         probe = subprocess.run(
             [str(qbin), "-q"],
-            input="echo 'QVERSION=', .z.K, '.', .z.k; exit 0\n",
+            input='show "QVERSION=", (string .z.K), ".", (string .z.k); exit 0\n',
             capture_output=True,
             text=True,
             timeout=60,
@@ -84,7 +90,7 @@ def probe_q_version(qhome: str) -> str:
     except (OSError, subprocess.TimeoutExpired):
         return ""
     match = re.search(
-        r"QVERSION=(\d+(?:\.\d+){1,3})", probe.stdout + probe.stderr
+        r"QVERSION=(\d+(?:\.\d+)+)(?![\d.])", probe.stdout + probe.stderr
     )
     return match.group(1) if match else ""
 
@@ -122,7 +128,7 @@ def capture(
         if native_q_runner_execution is not None
         else (
             RUNNER_EXECUTION_OBSERVED
-            if version.strip()
+            if valid_q_version(version)
             else RUNNER_EXECUTION_NOT_OBSERVED
         )
     )
@@ -201,16 +207,25 @@ def validate(evidence: Mapping[str, object]) -> list[str]:
             and not str(lifecycle.get("deregistration_evidence", "")).strip()
         ):
             problems.append("deregistration claimed without evidence")
+    version = str(evidence.get("q_version", "")).strip()
+    runtime_version = str(evidence.get("q_runtime_version", "")).strip()
+    for field, value in (
+        ("q_version", version),
+        ("q_runtime_version", runtime_version),
+    ):
+        if value and not valid_q_version(value):
+            problems.append(f"invalid q runtime version evidence: {field}")
+    if version and runtime_version and version != runtime_version:
+        problems.append("q runtime version fields differ")
     execution = str(evidence.get("native_q_runner_execution", ""))
     if execution not in RUNNER_EXECUTION_VALUES:
         problems.append(
             "native_q_runner_execution must be OBSERVED or NOT_OBSERVED"
         )
-    if (
-        execution == RUNNER_EXECUTION_OBSERVED
-        and not str(evidence.get("q_version", "")).strip()
-    ):
+    if execution == RUNNER_EXECUTION_OBSERVED and not version:
         problems.append("q runtime execution claimed without q version")
+    if execution == RUNNER_EXECUTION_OBSERVED and not runtime_version:
+        problems.append("q runtime execution claimed without q_runtime_version")
     if not str(evidence.get("runner_attestation_mechanism", "")).strip():
         problems.append("missing runner attestation mechanism")
     return problems

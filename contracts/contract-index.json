@@ -1,0 +1,162 @@
+{
+  "blocked_research": {
+    "reason": "crates/india-reference is frozen under RRP-004; experiments and datasets remain BLOCKED under the standing freeze.",
+    "record_ref": "CURRENT-STATE.json:residual_items:RRP-RESIDUAL-002",
+    "scope": "point-in-time research and reference authority over frozen crates/india-reference",
+    "status": "BLOCKED"
+  },
+  "fixtures": {
+    "conformance_status": "SOURCE_EVENT_V1_CONFORMANCE_FIXTURE_SET",
+    "ndc-source-event-binding-v1": {
+      "conformance_status": "LOCAL_SYNTHETIC_FIXTURES_NOT_AUTHORITY_CONFORMANCE",
+      "market_data": false,
+      "note": "Fixtures exercise parsing and membership binding only. They are not exchange observations or rights evidence.",
+      "path": "contracts/fixtures/ndc-source-event-binding/manifest.json",
+      "rights_grant": false,
+      "schema_version": 1,
+      "sha256": "a68db77d17f45631fb05164086936b12aeccb61150883cbb456e79b008edfaa7",
+      "synthetic_conformance_material": true
+    },
+    "note": "The manifest lists synthetic neutral contract fixtures. They are not exchange observations, rights evidence, admitted datasets or trading permission.",
+    "path": "contracts/fixtures/manifest.json",
+    "schema_version": 1,
+    "sha256": "a0a01066050e3b75ffe5bd72d50011bf5f24cde8c7eae8884c97a33cdefa4304",
+    "source_authority": {
+      "commit": "0f2f46bd084a2808b842ce35501bb4d5c97c2123",
+      "repository": "siebensterne/siebensterne-workspace"
+    }
+  },
+  "inventory": {
+    "note": "Machine-readable executable inventory at the recorded heads. Recording does not grant rights, admit data, change gates or enable execution.",
+    "path": "contracts/executable-inventory-2026-11-29.json",
+    "schema_version": 1,
+    "sha256": "61402fa21b3a0e88f0022959bb21742a978accfe2215d5d8e4ca8490c555da24",
+    "status": "INVENTORY_RECORDED_PENDING_OWNER_REVIEW",
+    "supersedes": [
+      {
+        "role": "SUPERSEDED",
+        "sha256": "4445aa0e011f8d1c6e6187758a2a4a1b72d948f5eaa5b3154659009cecb59e47"
+      },
+      {
+        "role": "SUPERSEDED",
+        "sha256": "51883adf772c026c5e5f9b8b965e94480cd53684131f07068d404dbbc4801c2b"
+      },
+      {
+        "role": "SUPERSEDED",
+        "sha256": "d2d5074e55585e72da3941d9061805e418440181761b97060ac344562e71f72b"
+      }
+    ],
+    "supersedes_chain": [
+      "cc12b7e642de535cd71d2773088e823c5510af910bca644573f2d7eff286619f",
+      "47d5b544d3ee76c57fa2e8e35cac86bff527cc4d6306e67bd27a33eca7533750"
+    ]
+  },
+  "proposed_records": {
+    "india-reference-migration-v1": {
+      "code_freeze": "REMAINS_FROZEN_PENDING_APPROVAL",
+      "note": "Design-only P2 migration record; not approved, no gate status changed, no unfreeze of crates/india-reference, no data admitted.",
+      "path": "contracts/india-reference-migration-v1.json",
+      "schema_version": 1,
+      "sha256": "0be14328c75345a17f1a359f39670ce6112669a3985f0b18d2f0a8d776a402a6",
+      "status": "PROPOSED_NOT_APPROVED"
+    }
+  },
+  "r0_1_status": {
+    "base_sha": "6c6d2834bf45aaec78781098336e53ce8881b15b",
+    "fieldbook_head": "7f6ddaa7a875bca5ed26567a468d959a085fcebf",
+    "generator_scope": "ROOT_WORKSPACES_PLUS_NESTED_SIMULATION_AND_SBE_GEN_WORKSPACES",
+    "graph_metadata_gate": "BUILD_GRAPH_AND_METADATA_GATE_VERIFIED",
+    "inventory": "CORRECTED_REGENERATED_AND_VALIDATED",
+    "inventory_prior_sha256": "4445aa0e011f8d1c6e6187758a2a4a1b72d948f5eaa5b3154659009cecb59e47",
+    "inventory_records": 251,
+    "inventory_sha256": "61402fa21b3a0e88f0022959bb21742a978accfe2215d5d8e4ca8490c555da24",
+    "kernel_boundary_guard": "TEMPORARY_SEQUENCE_REFERENCE_GUARD",
+    "nirnay_head": "613a2f875f93124cf059e740e0cbe81bf61840c3",
+    "note": "Status references only; no right, admission, collection, market-data permission or live execution is granted. G4/G5/G9 stay BLOCKED.",
+    "simulator": "ISOLATED_TEST_ONLY_DOUBLE",
+    "status": "R0_1_HEADS_REBOUND",
+    "upstox_frozen_converter": "BLOCKED_PENDING_APPROVED_MIGRATION_RECORD",
+    "verified_runs": {
+      "nirnay_CI": "46212019771",
+      "workspace_NDC": "46198222987",
+      "workspace_conformance": "46198222937",
+      "workspace_rights_refusal_gate": "46198223102"
+    }
+  },
+  "r0_final_status": {
+    "base_sha": "c40f84924a9f6dc3cf0a4fc470309e5e5057ede2",
+    "fieldbook_head": "7f6ddaa7a875bca5ed26567a468d959a085fcebf",
+    "inventory_previous_sha256": "47d5b544d3ee76c57fa2e8e35cac86bff527cc4d6306e67bd27a33eca7533750",
+    "inventory_recorded_nirnay_head": "b5f52117f105762179f8f3f67148d6ee7c20102f",
+    "inventory_sha256": "cc12b7e642de535cd71d2773088e823c5510af910bca644573f2d7eff286619f",
+    "nirnay_head": "b5f52117f105762179f8f3f67148d6ee7c20102f",
+    "resolution": "Inventory source_heads.nirnay rebound under owner authorization; digest re-bound here; prior digest retained with role SUPERSEDED. No checker change.",
+    "status": "RESOLVED_INVENTORY_HEAD_REBOUND",
+    "verified_runs": {
+      "nirnay_CI": "46189897386",
+      "workspace_NDC": "46188004205",
+      "workspace_conformance": "46188004194",
+      "workspace_rights_refusal_gate": "46188004236"
+    }
+  },
+  "registries": {
+    "ndc-source-event-payload-registry-v2": {
+      "market_data": false,
+      "note": "This registry is an example conformance configuration. It is not a production publisher registry or authorization.",
+      "path": "configs/ndc/payload-schema-registry-v2.example.json",
+      "registry_digest": "6d1ee49143d15e066b4010c8946dd68ee1843d394d849e1fe5058f484683281e",
+      "registry_sha256": "8275dd1ee3ab7834bc712df8809ae65e5a72d2d6419a9e34a6ea26875ed6071a",
+      "rights_grant": false,
+      "schema_path": "configs/ndc/payload-schema-registry-v2.TEST_ONLY.schema.json",
+      "schema_sha256": "b169e39e30b175cc418d02f93836528fd582992051be4674d39fb8835bee931e",
+      "schema_version": "nirnay-payload-registry-v2",
+      "status": "LOCAL_TEST_ONLY_CONFIGURATION",
+      "synthetic_conformance_material": true
+    }
+  },
+  "schema_version": 1,
+  "specs": {
+    "continuous-paper-architecture-v1": {
+      "path": "contracts/continuous-paper-architecture-v1.json",
+      "schema_version": 1,
+      "sha256": "90b2a9b237fc2493d4bb9b0d2e83c9552f14171950169286c1a74407f555e868",
+      "status": "SPECIFIED_ONLY"
+    },
+    "ndc-source-event-binding-v1": {
+      "authority": "LOCAL_CANDIDATE_ONLY",
+      "blocked_by": [
+        "RRP-004",
+        "UNKNOWN_PROVIDER_RIGHTS",
+        "DATASET_ACCEPTANCE_BLOCKED"
+      ],
+      "note": "Local R03 implementation and tests only. Not Workspace-ratified; v2 payload registry is source-event-only; does not grant rights, approve data or enable trading.",
+      "path": "contracts/ndc-source-event-binding-v1.json",
+      "schema_version": 1,
+      "sha256": "aa0b933741d959512fdfea06b2f5fb97e43cdd467d7c5d32b3824c697072d375",
+      "status": "LOCAL_IMPLEMENTATION_PRESENT_NOT_AUTHORITY_APPROVED"
+    },
+    "research-governance-v1": {
+      "blocked_by": "RRP-RESIDUAL-002",
+      "path": "contracts/research-governance-v1.json",
+      "schema_version": 1,
+      "sha256": "26e3a5bd48a04a132e03301e480ce163da4a40534be988ac7c5a66f5fe8fd3c6",
+      "status": "SPECIFIED_ONLY"
+    },
+    "source-event-envelope-v1": {
+      "path": "contracts/source-event-envelope-v1.json",
+      "schema_version": 1,
+      "sha256": "8cdf03827470587cda43a6f1439a7c008588efcceb55e9795e0b9cd23392c301",
+      "status": "SPECIFIED_AND_IMPLEMENTED_INDEPENDENTLY",
+      "verification": {
+        "checker": "scripts/check_contracts.py --root .",
+        "fieldbook": "7f6ddaa7a875bca5ed26567a468d959a085fcebf",
+        "nirnay": "613a2f875f93124cf059e740e0cbe81bf61840c3",
+        "schema_version_constants": {
+          "fieldbook": "SOURCE_EVENT_SCHEMA_VERSION = 1",
+          "nirnay": "V1_SCHEMA_VERSION = 1"
+        },
+        "status": "VERIFIED_AT_EXACT_HEADS"
+      }
+    }
+  }
+}

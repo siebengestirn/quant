@@ -1,0 +1,106 @@
+{
+  "$id": "https://nirnay.dev/schemas/research/dataset-row.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "action_lineage": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "action_revision_lineage": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "action_source_hashes": {
+      "$ref": "dataset-manifest.v1.schema.json#/$defs/hashes"
+    },
+    "event": {
+      "$ref": "../market-data/canonical-event.v1.schema.json"
+    },
+    "instrument_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "known_action_ids": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "listing_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "listing_source_sha256": {
+      "$ref": "dataset-manifest.v1.schema.json#/$defs/hash"
+    },
+    "point_in_time": {
+      "const": true
+    },
+    "session_date_ist": {
+      "format": "date",
+      "type": "string"
+    },
+    "session_date_source": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "split_price_factor_den": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "split_price_factor_num": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "universe_membership_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "universe_membership_source_sha256": {
+      "anyOf": [
+        {
+          "$ref": "dataset-manifest.v1.schema.json#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "venue": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "event",
+    "instrument_id",
+    "venue",
+    "session_date_ist",
+    "session_date_source",
+    "listing_id",
+    "listing_source_sha256",
+    "universe_membership_id",
+    "universe_membership_source_sha256",
+    "action_lineage",
+    "action_revision_lineage",
+    "known_action_ids",
+    "action_source_hashes",
+    "split_price_factor_num",
+    "split_price_factor_den",
+    "point_in_time"
+  ],
+  "title": "Nirnay point-in-time dataset row v1",
+  "type": "object"
+}

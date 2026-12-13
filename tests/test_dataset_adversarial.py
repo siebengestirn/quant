@@ -32,7 +32,7 @@ CSV = (
 def _module(name: str):
     """Load the shared dataset contract module under a unique name."""
     spec = importlib.util.spec_from_file_location(
-        name, ROOT / "python" / "dataset_contract.py"
+        name, ROOT / "python" / "src" / "nirnay" / "data" / "dataset_contract.py"
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -165,7 +165,7 @@ def test_symbol_never_becomes_a_filesystem_path(tmp_path: Path):
     import sys
 
     spec = importlib.util.spec_from_file_location(
-        "path_module", ROOT / "python" / "dataset_contract.py"
+        "path_module", ROOT / "python" / "src" / "nirnay" / "data" / "dataset_contract.py"
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -196,7 +196,7 @@ def test_path_grammar_property(tmp_path: Path):
     import sys
 
     spec = importlib.util.spec_from_file_location(
-        "grammar_module", ROOT / "python" / "dataset_contract.py"
+        "grammar_module", ROOT / "python" / "src" / "nirnay" / "data" / "dataset_contract.py"
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -253,7 +253,7 @@ def test_raw_digest_grammar_is_exact():
     import sys
 
     spec = importlib.util.spec_from_file_location(
-        "raw_grammar", ROOT / "python" / "dataset_contract.py"
+        "raw_grammar", ROOT / "python" / "src" / "nirnay" / "data" / "dataset_contract.py"
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

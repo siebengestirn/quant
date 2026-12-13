@@ -6,30 +6,25 @@ import csv
 import hashlib
 import json
 import math
+import random
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_loader_support import load_test_module
+
+from nirnay.data import data_provenance as provenance
+from nirnay.data import dataset_contract as DATASET_CONTRACT
+from nirnay.identity import master as im
+from nirnay.identity import registry_service as svc
+from nirnay.research import legacy as research
+from nirnay.research import legacy_experiments as experiments
+from nirnay.research import provenance as research_provenance
 
 ROOT = Path(__file__).resolve().parent.parent
-research = load_test_module("quant_research", ROOT / "python" / "research.py")
-provenance = load_test_module(
-    "quant_data_provenance_for_research",
-    ROOT / "python" / "data_provenance.py",
-)
-research_provenance = load_test_module(
-    "quant_research_provenance_for_research",
-    ROOT / "python" / "research_provenance.py",
-)
 PRODUCTION_ADMISSION_ERROR = (
     "production admission requires an external verifier service and is not "
     "available in this process"
-)
-experiments = load_test_module(
-    "quant_research_experiments_bypass_test",
-    ROOT / "python" / "research_experiments.py",
 )
 
 
@@ -144,7 +139,8 @@ def test_report_labels_are_explicit():
     """Enforce the QUANT style contract."""
     history = research.synthetic_history()
     report = research.analyze(history, ROOT)
-    assert report["labels"]["authoritative_pnl"] == "SIMULATED"
+    assert "authoritative_pnl" not in report["labels"]
+    assert "authoritative_cpp_backtest" not in report
     assert report["labels"]["live_trading"] == "NOT IMPLEMENTED (locked)"
     assert len(report["walk_forward"]) == len(research.STRATEGIES)
 
@@ -273,11 +269,6 @@ def _write_pit_fixtures(tmp_path: Path, dates: list[str]) -> tuple[Path, Path]:
     calendar = tmp_path / "sessions.txt"
     calendar.write_text("\n".join(dates) + "\n")
     return status, calendar
-
-
-DATASET_CONTRACT = load_test_module(
-    "quant_dataset_contract_test", ROOT / "python" / "dataset_contract.py"
-)
 
 
 def _write_manifest(directory: Path) -> None:
@@ -533,7 +524,8 @@ def _run_cli(data: Path, out: Path, *extra: str) -> tuple[int, dict]:
     completed = subprocess.run(
         [
             sys.executable,
-            str(ROOT / "python" / "research.py"),
+            "-m",
+            "nirnay.research.legacy",
             "--data",
             str(data),
             "--out",
@@ -720,6 +712,176 @@ def test_selection_tests_are_not_overclaimed():
         "NOT ESTABLISHED"
     )
     assert report["methodology"]["selection_tests"]["status"] == ("UNAVAILABLE")
+
+
+def _selection_oracle_matrix(path: list[float]) -> list[list[float]]:
+    """Create complementary trial paths with a known best mean advantage."""
+    effect = 0.127
+    offsets = [effect] + [-effect / 7.0] * 7
+    return [
+        [
+            offset + value
+            for value in (
+                path if trial % 2 == 0 else [1.0 - item for item in path]
+            )
+        ]
+        for trial, offset in enumerate(offsets)
+    ]
+
+
+def test_selection_tests_match_independent_unit_block_oracle():
+    """Match closed-form binomial tails for both RC and studentized SPA-C."""
+    path = [0.0, 1.0] * 4
+    draws = 200
+    seed = 17
+    result = research.selection_test_status(
+        _selection_oracle_matrix(path), draws=draws, block_length=1, seed=seed
+    )
+
+    # Each path has four zeros and four ones, and each time has four of each
+    # across trials. Thus the per-time benchmark is 1/2 and every full-sample
+    # HAC(0) standard error is 0.5/sqrt(8). If S indices point to a one and
+    # q=S/8, the recentered RC maximum is |q-1/2|. The observed RC statistic
+    # is 0.127, so its inclusive tail is S<=2 or S>=6. The studentized SPA
+    # maximum is |q-1/2| / sqrt(q(1-q)/8), with the full-sample scale used for
+    # constant resamples; its observed value is about 0.71842 and its tail is
+    # S<=3 or S>=5. Counting indices independently avoids using the
+    # implementation under test as its own oracle.
+    rng = random.Random(seed)
+    rc_tail = 0
+    spa_tail = 0
+    for _ in range(draws):
+        indices = [rng.randrange(8) for _ in range(8)]
+        successes = int(sum(path[index] for index in indices))
+        rc_tail += successes <= 2 or successes >= 6
+        spa_tail += successes <= 3 or successes >= 5
+
+    assert result["status"] == "CALCULATED"
+    assert result["white_rc_pvalue"] == rc_tail / draws
+    assert result["hansen_spa_pvalue"] == spa_tail / draws
+    assert result["white_rc_exceedances"] == rc_tail
+    assert result["hansen_spa_exceedances"] == spa_tail
+    assert result["white_rc_statistic"] == pytest.approx(0.127)
+    assert result["hansen_spa_statistic"] == pytest.approx(
+        0.127 / (0.5 / math.sqrt(8))
+    )
+    assert result["white_rc_pvalue"] != result["hansen_spa_pvalue"]
+    assert result["method"] == "White RC and consistent Hansen SPA (SPA-C)"
+    assert result["bootstrap_method"] == "circular stationary (Politis-Romano)"
+    assert result["draws"] == draws
+    assert result["block_length"] == 1
+    assert result["expected_block_length"] == 1
+    assert result["hac_lags"] == 0
+    assert result["seed"] == seed
+    assert result["trials"] == 8
+    assert result["observations"] == 8
+
+
+def test_selection_tests_respect_time_order_and_determinism():
+    """Stationary blocks retain chronology and local seeds are reproducible."""
+    indices = research._stationary_bootstrap_indices(8, 4, random.Random(0))
+    assert indices == [6, 7, 0, 1, 2, 3, 4, 5]
+
+    interleaved = _selection_oracle_matrix([0.0, 1.0] * 4)
+    ordered = _selection_oracle_matrix([0.0] * 4 + [1.0] * 4)
+    random.seed(91)
+    state = random.getstate()
+    first = research.selection_test_status(
+        interleaved, draws=200, block_length=4, seed=23
+    )
+    assert random.getstate() == state
+    second = research.selection_test_status(
+        interleaved, draws=200, block_length=4, seed=23
+    )
+    assert first == second
+
+    reordered = research.selection_test_status(
+        ordered, draws=200, block_length=4, seed=23
+    )
+    assert reordered["hansen_spa_statistic"] != first["hansen_spa_statistic"]
+    assert (
+        reordered["white_rc_pvalue"],
+        reordered["hansen_spa_pvalue"],
+    ) != (first["white_rc_pvalue"], first["hansen_spa_pvalue"])
+
+
+def test_selection_tests_handle_constant_and_zero_variance_matrices():
+    """Degenerate scales produce bounded numeric diagnostics, never NaN."""
+    identical = research.selection_test_status(
+        [[2.0] * 8 for _ in range(8)], draws=40, block_length=4
+    )
+    assert identical["status"] == "CALCULATED"
+    assert identical["white_rc_pvalue"] == 1.0
+    assert identical["hansen_spa_pvalue"] == 1.0
+    assert identical["zero_variance_trials"] == 8
+    assert math.isfinite(identical["hansen_spa_statistic"])
+
+    effect = 0.25
+    offsets = [effect] + [-effect / 7.0] * 7
+    constant_differentials = research.selection_test_status(
+        [[offset] * 8 for offset in offsets], draws=40, block_length=4
+    )
+    assert constant_differentials["status"] == "CALCULATED"
+    assert constant_differentials["white_rc_pvalue"] == 0.0
+    assert constant_differentials["hansen_spa_pvalue"] == 0.0
+    assert constant_differentials["zero_variance_trials"] == 8
+    assert math.isfinite(constant_differentials["hansen_spa_statistic"])
+
+
+def test_selection_tests_preserve_unavailable_boundaries():
+    """Absent and undersized registrations do not acquire fabricated p-values."""
+    matrices = (
+        None,
+        [],
+        [[0.0] * 8 for _ in range(7)],
+        [[0.0] * 7 for _ in range(8)],
+        [[] for _ in range(8)],
+    )
+    for matrix in matrices:
+        result = research.selection_test_status(matrix)
+        assert result["status"] == "UNAVAILABLE"
+        assert result["white_rc_pvalue"] is None
+        assert result["hansen_spa_pvalue"] is None
+
+
+def test_selection_tests_reject_invalid_matrices_and_configuration():
+    """Ragged, non-finite and non-numeric inputs fail without bootstrapping."""
+    valid = _selection_oracle_matrix([0.0, 1.0] * 4)
+    ragged = [row.copy() for row in valid]
+    ragged[-1].pop()
+    nan_matrix = [row.copy() for row in valid]
+    nan_matrix[2][3] = math.nan
+    infinite_matrix = [row.copy() for row in valid]
+    infinite_matrix[2][3] = math.inf
+    text_matrix = [row.copy() for row in valid]
+    text_matrix[2][3] = "0.1"
+    boolean_matrix = [row.copy() for row in valid]
+    boolean_matrix[2][3] = True
+    for matrix in (
+        "not a matrix",
+        [0.0] * 8,
+        ragged,
+        nan_matrix,
+        infinite_matrix,
+        text_matrix,
+        boolean_matrix,
+    ):
+        result = research.selection_test_status(matrix)
+        assert result["status"] == "INVALID_INPUT"
+        assert result["white_rc_pvalue"] is None
+        assert result["hansen_spa_pvalue"] is None
+
+    for configuration in (
+        {"draws": 0},
+        {"draws": 1.5},
+        {"block_length": 0},
+        {"block_length": 9},
+        {"block_length": 1.5},
+        {"seed": -1},
+    ):
+        assert research.selection_test_status(valid, **configuration)["status"] == (
+            "INVALID_INPUT"
+        )
 
 
 def test_experiment_registry_records_reproducibility_inputs(tmp_path):
@@ -1075,14 +1237,6 @@ def test_feature_path_accepts_attribute_results_and_rejects_missing():
 
 def test_service_bound_resolver_integrates_with_dataset_path(tmp_path):
     """The optional resolver accepts a provider-bound registry service."""
-    im = load_test_module(
-        "quant_instrument_master_research_test",
-        ROOT / "python" / "instrument_master.py",
-    )
-    svc = load_test_module(
-        "quant_registry_service_research_test",
-        ROOT / "python" / "instrument_registry_service.py",
-    )
     identity = "NSE-CASH-RESEARCH-TEST"
     observed_at = "2025-12-31T09:00:00Z"
 
@@ -1750,10 +1904,6 @@ def test_unauthorized_approval_identity_never_real(tmp_path):
 def test_low_level_registry_writer_is_private(tmp_path):
     """12/12: no public low-level writer can bypass sink admission."""
     assert not hasattr(research, "register_experiment")
-    experiments = load_test_module(
-        "quant_research_experiments_privacy_check",
-        ROOT / "python" / "research_experiments.py",
-    )
     assert not hasattr(experiments, "register_experiment")
     assert callable(experiments._append_registry_entry)
     missing = "register_experiment"

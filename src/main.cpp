@@ -1,4 +1,6 @@
 #include "quant.hpp"
+#include "execution.hpp"
+#include "upstox_readonly.hpp"
 
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -8,6 +10,10 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 #include <cctype>
 #include <array>
@@ -28,9 +34,11 @@
 extern char** environ;  // NOLINT: required by posix_spawn.
 
 namespace quant {
+bool SyncParentDirectory(const std::string& path, std::string* error);
 namespace {
 
 const char* kConfigPath = "config.toml";
+std::string kQuantExecutablePath = "build/quant";
 
 const char* StatusName(DatasetStatus status) {
   switch (status) {
@@ -49,11 +57,7 @@ const char* StatusName(DatasetStatus status) {
 struct App {
   Config config;
   Journal journal;
-  std::shared_ptr<std::recursive_mutex> risk_authority_lock;
-  std::shared_ptr<DailyRiskState> risk_state =
-      std::make_shared<DailyRiskState>();
   DatasetVerification dataset_status;
-  std::shared_ptr<PaperBroker> paper_broker;
   bool ready = false;
 };
 
@@ -73,18 +77,6 @@ App Initialize(std::string* error) {
     *error = journal_error;
     return app;
   }
-  std::string risk_error;
-  DailyRiskState recovered;
-  if (!RecoverRiskStateFromJournal(app.config.risk_snapshot_path,
-                                   &app.journal,
-                                   &recovered,
-                                   app.config.account_id,
-                                   &risk_error)) {
-    app.journal.Close();
-    *error = "risk state recovery failed: " + risk_error;
-    return app;
-  }
-  *app.risk_state = recovered;
   std::string universe_recovery_error;
   if (!RecoverUniversePublication(app.config.universe_path,
                                   &app.journal,
@@ -92,19 +84,6 @@ App Initialize(std::string* error) {
                                   &universe_recovery_error)) {
     app.journal.Close();
     *error = "universe publication recovery failed: " + universe_recovery_error;
-    return app;
-  }
-  app.risk_authority_lock = std::make_shared<std::recursive_mutex>();
-  app.paper_broker = std::make_shared<PaperBroker>(
-      app.config,
-      &app.journal,
-      std::make_shared<Portfolio>(app.config.initial_capital),
-      app.risk_state);
-  app.paper_broker->ShareAuthorityLock(app.risk_authority_lock);
-  std::string paper_error;
-  if (!app.paper_broker->RehydrateFromJournal(&paper_error)) {
-    app.journal.Close();
-    *error = "paper order rehydration failed: " + paper_error;
     return app;
   }
   app.ready = true;
@@ -131,12 +110,13 @@ void PrintHelp() {
       << "  data sync         download BOD universe and daily history\n"
       << "  universe scan     summarise the cached dynamic universe\n"
       << "  market report     next-session research report from real data\n"
-      << "  research          run deterministic backtest on cached history\n"
-      << "  backtest          alias for research\n"
       << "  research verify   statistical verification and multiple testing\n"
       << "  replay            verify journal integrity and replay events\n"
-      << "  paper start       one simulated pass; never places real orders\n"
+      << "  project           project committed events to analytics; "
+         "no orders\n"
       << "  portfolio         event-sourced ledger state\n"
+      << "  execution status  verify execution-store health; never sends "
+         "orders\n"
       << "  report            print the most recent generated report\n";
 }
 
@@ -165,6 +145,34 @@ std::string QBinary() {
   return "q";
 }
 
+std::string CurrentExecutablePath(const char* argv0) {
+  std::error_code error;
+#if defined(__APPLE__)
+  char placeholder[1];
+  uint32_t size = 0;
+  (void)_NSGetExecutablePath(placeholder, &size);
+  if (size > 1) {
+    std::vector<char> buffer(size);
+    if (_NSGetExecutablePath(buffer.data(), &size) == 0) {
+      const auto path =
+          std::filesystem::weakly_canonical(std::string(buffer.data()), error);
+      if (!error)
+        return path.string();
+    }
+  }
+#elif defined(__linux__)
+  const auto path = std::filesystem::canonical("/proc/self/exe", error);
+  if (!error)
+    return path.string();
+#endif
+  if (argv0 != nullptr && *argv0 != '\0') {
+    const auto fallback = std::filesystem::absolute(std::string(argv0), error);
+    if (!error)
+      return fallback.lexically_normal().string();
+  }
+  return "build/quant";
+}
+
 bool QProcessAlive(const std::string& pid_path) {
   std::ifstream input(pid_path);
   std::string text;
@@ -177,6 +185,61 @@ bool QProcessAlive(const std::string& pid_path) {
   if (text.empty())
     return false;
   return std::system(("kill -0 " + text + " 2>/dev/null").c_str()) == 0;
+}
+
+std::string KdbxAuthPath(const KdbxConfig& config) {
+  return config.log_path + ".auth";
+}
+
+bool WriteKdbxAuthFile(const KdbxConfig& config, std::string* error) {
+  if (config.username.empty() || config.username.size() > 64 ||
+      !std::all_of(config.username.begin(), config.username.end(), [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '_' ||
+               c == '-' || c == '.';
+      })) {
+    *error = "KDB-X IPC username is invalid";
+    return false;
+  }
+  unsigned char random_bytes[32];
+  std::ifstream random("/dev/urandom", std::ios::binary);
+  random.read(reinterpret_cast<char*>(random_bytes), sizeof(random_bytes));
+  if (!random) {
+    *error = "cannot read secure random bytes for KDB-X IPC";
+    return false;
+  }
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string password;
+  for (const unsigned char value : random_bytes) {
+    password.push_back(kHex[(value >> 4) & 0xf]);
+    password.push_back(kHex[value & 0xf]);
+  }
+  const std::string path = KdbxAuthPath(config);
+  const std::string parent = std::filesystem::path(path).parent_path().string();
+  std::filesystem::create_directories(parent);
+  const std::string temporary =
+      path + ".tmp." + std::to_string(static_cast<long long>(getpid()));
+  const int fd = open(temporary.c_str(),
+                      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                      0600);
+  if (fd < 0) {
+    *error = "cannot create KDB-X IPC credential file";
+    return false;
+  }
+  const std::string body = config.username + ":" + password + "\n";
+  const ssize_t written = write(fd, body.data(), body.size());
+  bool ok = written == static_cast<ssize_t>(body.size()) && fsync(fd) == 0;
+  ok = close(fd) == 0 && ok;
+  if (ok && rename(temporary.c_str(), path.c_str()) != 0)
+    ok = false;
+  if (ok && !SyncParentDirectory(path, error))
+    ok = false;
+  if (!ok) {
+    std::remove(temporary.c_str());
+    if (error->empty())
+      *error = "cannot publish KDB-X IPC credential file";
+    return false;
+  }
+  return true;
 }
 
 struct IsolatedQ {
@@ -229,6 +292,7 @@ bool StartIsolatedQ(const Config& config, IsolatedQ* out, std::string* error) {
   }
   out->directory = std::string(buffer.data());
   out->config = config.kdbx;
+  out->config.enabled = true;
   out->config.port = port;
   out->config.hdb_dir = out->directory + "/hdb";
   out->config.log_path = out->directory + "/q-client.log";
@@ -238,6 +302,8 @@ bool StartIsolatedQ(const Config& config, IsolatedQ* out, std::string* error) {
       std::to_string(
           std::chrono::steady_clock::now().time_since_epoch().count());
   std::filesystem::create_directories(out->config.hdb_dir);
+  if (!WriteKdbxAuthFile(out->config, error))
+    return false;
 
   const std::string log_path = out->directory + "/q.log";
   const int log_fd =
@@ -255,12 +321,19 @@ bool StartIsolatedQ(const Config& config, IsolatedQ* out, std::string* error) {
 
   const std::string qbin = QBinary();
   const std::string endpoint = out->config.host + ":" + std::to_string(port);
+  const std::string auth_path = KdbxAuthPath(out->config);
   char* argv[] = {const_cast<char*>(qbin.data()),
                   const_cast<char*>(config.kdbx.script.data()),
                   const_cast<char*>("-p"),
                   const_cast<char*>(endpoint.data()),
+                  const_cast<char*>("-U"),
+                  const_cast<char*>(auth_path.data()),
+                  const_cast<char*>("-hdbRoot"),
+                  const_cast<char*>(out->directory.data()),
                   const_cast<char*>("-instanceId"),
                   const_cast<char*>(out->instance_id.data()),
+                  const_cast<char*>("-quantBin"),
+                  const_cast<char*>(kQuantExecutablePath.data()),
                   nullptr};
   pid_t pid = 0;
   const int spawn_error =
@@ -279,7 +352,8 @@ bool StartIsolatedQ(const Config& config, IsolatedQ* out, std::string* error) {
       CaptureCommand("ps -p " + std::to_string(pid) + " -o command=");
   if (command.find(config.kdbx.script) == std::string::npos ||
       command.find(endpoint) == std::string::npos ||
-      command.find(out->instance_id) == std::string::npos) {
+      command.find(out->instance_id) == std::string::npos ||
+      command.find(kQuantExecutablePath) == std::string::npos) {
     *error = "isolated q process identity verification failed";
     return false;
   }
@@ -362,6 +436,11 @@ int CommandDb(App& app, const std::string& action) {
     std::filesystem::create_directories(
         std::filesystem::path(app.config.kdbx.pid_path).parent_path());
     std::filesystem::create_directories(app.config.kdbx.hdb_dir);
+    std::string auth_error;
+    if (!WriteKdbxAuthFile(app.config.kdbx, &auth_error)) {
+      std::cout << auth_error << "\n";
+      return 1;
+    }
 
     const int log_fd = open(
         app.config.kdbx.log_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
@@ -378,10 +457,24 @@ int CommandDb(App& app, const std::string& action) {
 
     std::string program = qbin;
     std::string script = app.config.kdbx.script;
+    const std::string auth_path = KdbxAuthPath(app.config.kdbx);
+    const std::string instance_id =
+        "quant-production-" + std::to_string(static_cast<long long>(getpid())) +
+        "-" +
+        std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count());
     char* argv[] = {const_cast<char*>(program.data()),
                     const_cast<char*>(script.data()),
                     const_cast<char*>("-p"),
                     const_cast<char*>(endpoint.data()),
+                    const_cast<char*>("-U"),
+                    const_cast<char*>(auth_path.data()),
+                    const_cast<char*>("-hdbRoot"),
+                    const_cast<char*>(app.config.kdbx.hdb_dir.data()),
+                    const_cast<char*>("-instanceId"),
+                    const_cast<char*>(instance_id.data()),
+                    const_cast<char*>("-quantBin"),
+                    const_cast<char*>(kQuantExecutablePath.data()),
                     nullptr};
     pid_t pid = 0;
     const int spawn_error =
@@ -389,6 +482,7 @@ int CommandDb(App& app, const std::string& action) {
     posix_spawn_file_actions_destroy(&actions);
     close(log_fd);
     if (spawn_error != 0) {
+      std::remove(auth_path.c_str());
       std::cout << "failed to launch q: " << std::strerror(spawn_error) << "\n";
       return 1;
     }
@@ -401,6 +495,13 @@ int CommandDb(App& app, const std::string& action) {
       if (client.Connect(&error))
         break;
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (!client.connected()) {
+      kill(pid, SIGTERM);
+      int status = 0;
+      waitpid(pid, &status, 0);
+      std::remove(app.config.kdbx.pid_path.c_str());
+      std::remove(auth_path.c_str());
     }
     std::cout << "q pid=" << pid << " connected="
               << (client.connected() ? "true" : ("false: " + error)) << "\n";
@@ -426,6 +527,7 @@ int CommandDb(App& app, const std::string& action) {
       std::cout << "q stop failed\n";
     }
     std::remove(app.config.kdbx.pid_path.c_str());
+    std::remove(KdbxAuthPath(app.config.kdbx).c_str());
     std::cout << "q stop requested\n";
     return 0;
   }
@@ -562,6 +664,25 @@ int CommandBrokers(App& app) {
               << (feed.available ? "WORKING (read-only)" : "NOT AVAILABLE")
               << " — " << feed.detail << "\n";
   }
+  const nirnay::UpstoxReadOnlyGateway upstox_account(app.config);
+  const nirnay::UpstoxReadOnlySnapshot account = upstox_account.Check();
+  std::cout << "  UPSTOX account evidence: read_ok=" << account.read_ok
+            << " active=" << account.profile_active
+            << " nse=" << account.nse_entitled
+            << " delivery=" << account.delivery_product_enabled
+            << " intraday=" << account.intraday_product_enabled
+            << " market_limit=" << account.market_and_limit_enabled
+            << " nse_eq_active=" << account.nse_eq_segment_active
+            << " kill_switch=" << account.nse_eq_kill_switch_enabled
+            << " funds_available=" << account.funds_available
+            << " registered_ip_count=" << account.registered_ip_count << "\n"
+            << "    " << account.detail << "\n";
+  if (account.read_ok) {
+    std::cout << "    profile_sha256=" << account.profile_sha256 << "\n"
+              << "    static_ip_sha256=" << account.static_ip_sha256 << "\n"
+              << "    kill_switch_sha256=" << account.kill_switch_sha256 << "\n"
+              << "    funds_sha256=" << account.funds_sha256 << "\n";
+  }
   const ZerodhaGateway gateway(app.config, nullptr);
   std::string detail;
   std::string error;
@@ -683,10 +804,12 @@ std::vector<Instrument> LoadUniverse(App& app, std::string* error) {
     instrument.cas_eligible = fields[7] == "true";
     instrument.eligible = fields[8] == "true";
     if (fields.size() > 10) {
-      instrument.instrument_class =
-          static_cast<InstrumentClass>(std::stoi(fields[10]));
+      // Legacy cache ordinals migrate explicitly at this read boundary
+      // (R9-014); aligned ordinals pass through unchanged.
+      instrument.instrument_class = MigrateLegacyInstrumentClass(
+          static_cast<InstrumentClass>(std::stoi(fields[10])));
     } else {
-      instrument.instrument_class = InstrumentClass::kEquity;
+      instrument.instrument_class = InstrumentClass::kCashEquity;
     }
     // The canonical ID is written by 'data sync' from the verified W1 tuple.
     // A legacy cache without the column leaves identity unknown; it is never
@@ -844,16 +967,15 @@ DailyReport BuildReport(App& app, bool* ok) {
   report.regime =
       index_it == history.end() ? 0.0 : RegimeScore(index_it->second);
 
-  Portfolio paper(app.config.initial_capital);
-  RiskEngine risk(app.config, app.risk_state, &app.journal);
-  risk.ShareAuthorityLock(app.risk_authority_lock);
+  Portfolio portfolio(app.config.initial_capital);
+  RiskEngine risk(app.config);
   const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::system_clock::now().time_since_epoch())
                           .count();
   for (const Instrument& instrument : candidates) {
     auto quote_it = by_symbol.find(instrument.symbol);
     if (quote_it == by_symbol.end() ||
-        instrument.instrument_class != InstrumentClass::kEquity) {
+        instrument.instrument_class != InstrumentClass::kCashEquity) {
       continue;
     }
     const Quote& quote = quote_it->second;
@@ -915,7 +1037,7 @@ DailyReport BuildReport(App& app, bool* ok) {
     signal.score = score;
     signal.features = features;
     signal.tradable = true;
-    const RiskDecision decision = risk.Evaluate(signal, quote, paper, now);
+    const RiskDecision decision = risk.Evaluate(signal, quote, portfolio, now);
     if (!decision.approved) {
       report.rejections.push_back(instrument.symbol + ": risk rejected — " +
                                   decision.reason);
@@ -975,53 +1097,10 @@ DailyReport BuildReport(App& app, bool* ok) {
               "open session"
             : "no candidate passed filters with live depth and risk approval";
   } else {
-    report.decision = "SIMULATED SHORTLIST ONLY";
+    report.decision = "RESEARCH SHORTLIST ONLY";
     report.decision_reason =
         "conditional research candidates; live execution remains locked and "
-        "order-book confirmation is required before paper entry";
-  }
-  RiskSnapshot checkpoint;
-  checkpoint.account_id = "PRIMARY";
-  checkpoint.session_id = app.risk_state->date;
-  checkpoint.policy_version = app.risk_state->policy_version;
-  checkpoint.journal_sequence = app.risk_state->journal_sequence;
-  checkpoint.starting_equity_paise =
-      app.risk_state->starting_equity.valid()
-          ? app.risk_state->starting_equity.paise()
-          : 0;
-  checkpoint.current_equity_paise = app.risk_state->current_equity.valid()
-                                        ? app.risk_state->current_equity.paise()
-                                        : 0;
-  checkpoint.peak_equity_paise = app.risk_state->peak_equity.valid()
-                                     ? app.risk_state->peak_equity.paise()
-                                     : 0;
-  checkpoint.low_equity_paise = app.risk_state->low_equity.valid()
-                                    ? app.risk_state->low_equity.paise()
-                                    : 0;
-  checkpoint.realized_pnl_paise = app.risk_state->realized_pnl.valid()
-                                      ? app.risk_state->realized_pnl.paise()
-                                      : 0;
-  checkpoint.unrealized_pnl_paise = app.risk_state->unrealized_pnl.valid()
-                                        ? app.risk_state->unrealized_pnl.paise()
-                                        : 0;
-  checkpoint.halted = app.risk_state->halted;
-  checkpoint.halt_reason = app.risk_state->halt_reason;
-  std::string checkpoint_error;
-  const auto identity_events = app.journal.Replay(&checkpoint_error);
-  if (!checkpoint_error.empty() ||
-      !FillRiskCheckpointIdentity(
-          &checkpoint, identity_events, &checkpoint_error)) {
-    report.rejections.push_back("risk checkpoint identity failed: " +
-                                checkpoint_error);
-    *ok = false;
-    return report;
-  }
-  if (!SaveRiskSnapshot(
-          app.config.risk_snapshot_path, checkpoint, &checkpoint_error)) {
-    report.rejections.push_back("risk checkpoint not committed: " +
-                                checkpoint_error);
-    *ok = false;
-    return report;
+        "order-book confirmation is required before any order proposal";
   }
   *ok = true;
   return report;
@@ -1040,57 +1119,6 @@ int CommandMarketReport(App& app) {
   std::cout << text;
   std::cout << "\nSaved: " << (error.empty() ? path : "not saved") << "\n";
   return ok ? 0 : 2;
-}
-
-int CommandResearch(App& app) {
-  const auto history = LoadHistory(app);
-  if (history.size() < 10) {
-    std::cout << "INCONCLUSIVE: fewer than 10 cached series; run 'quant data "
-                 "sync'.\n";
-    return 2;
-  }
-  const BacktestMetrics metrics = RunBacktest(history, app.config);
-  std::ostringstream oss;
-  oss << "== SIMULATED: deterministic event-driven backtest ==\n"
-      << "series=" << history.size() << " trades=" << metrics.trades
-      << " wins=" << metrics.wins << "\n"
-      << "gross_pnl_inr=" << std::fixed << std::setprecision(2)
-      << metrics.gross_pnl.rupees() << "\n"
-      << "net_pnl_inr=" << metrics.net_pnl.rupees() << "\n"
-      << "realized_inr=" << metrics.realized_pnl.rupees()
-      << " unrealized_inr=" << metrics.unrealized_pnl.rupees() << "\n"
-      << "brokerage_inr=" << metrics.brokerage.rupees()
-      << " statutory_inr=" << metrics.statutory.rupees()
-      << " open_positions=" << metrics.open_positions << "\n"
-      << "max_drawdown_inr=" << metrics.max_drawdown.rupees() << "\n"
-      << "final_equity_inr=" << metrics.final_equity << "\n"
-      << "sharpe=" << metrics.sharpe << " sortino=" << metrics.sortino << "\n"
-      << "gross_profit_factor=" << metrics.profit_factor << " ("
-      << metrics.profit_factor_status << ")\n"
-      << "cost_to_gross=" << metrics.cost_to_gross << " ("
-      << metrics.cost_to_gross_status << ")\n"
-      << "halted=" << (metrics.halted ? "true" : "false") << "\n"
-      << "terminal_liquidation_requested="
-      << (metrics.terminal_liquidation_requested ? "true" : "false") << "\n"
-      << "terminal_liquidation_completed="
-      << (metrics.terminal_liquidation_completed ? "true" : "false") << "\n"
-      << "terminal_liquidation_failed="
-      << (metrics.terminal_liquidation_failed ? "true" : "false") << "\n"
-      << "terminal_open_positions=" << metrics.terminal_open_positions << "\n"
-      << "labels: SIMULATED fills at next-day open, conservative 10 bps "
-         "slippage, "
-         "no order-book history, no survivorship-bias correction.\n";
-  const std::string json =
-      "{\"trades\":" + std::to_string(metrics.trades) +
-      ",\"net_pnl_inr\":" + std::to_string(metrics.net_pnl.rupees()) +
-      ",\"sharpe\":" + std::to_string(metrics.sharpe) +
-      ",\"max_drawdown_inr\":" + std::to_string(metrics.max_drawdown.rupees()) +
-      "}";
-  WriteTextFile(app.config.report_dir + "/backtest.json", json);
-  WriteTextFile(app.config.report_dir + "/backtest.md", oss.str());
-  std::cout << oss.str();
-  std::cout << "Saved: " << app.config.report_dir << "/backtest.json\n";
-  return 0;
 }
 
 int CommandVerify(App& app) {
@@ -1113,13 +1141,13 @@ int CommandVerify(App& app) {
       << "observations=" << returns.size() << " trials=8 (strategy families)\n"
       << "bootstrap_sharpe_95ci=[" << ci[0] << ", " << ci[2]
       << "] median=" << ci[1] << "\n"
-      << "deflated_sharpe_8_trials=" << DeflatedSharpe(ci[1], 8, returns.size())
-      << "\n"
+      << "conservative_sharpe_haircut_8_trials="
+      << ConservativeSharpeHaircut(ci[1], 8, returns.size()) << "\n"
       << "INCONCLUSIVE: no strategy result is validated by this baseline "
          "check; "
          "purged walk-forward, embargo, bootstrap CI, deflated IC and a "
          "CSCV-style "
-         "PBO proxy are in python/research.py; White Reality Check, Hansen SPA "
+         "PBO proxy are in python/src/nirnay/research/legacy.py; White Reality Check, Hansen SPA "
          "and "
          "full CSCV logit distribution are NOT IMPLEMENTED.\n";
   WriteTextFile(app.config.report_dir + "/verification.md", oss.str());
@@ -1145,89 +1173,27 @@ int CommandReplay(App& app) {
   return 0;
 }
 
-bool RebuildPortfolio(App& app, Portfolio* out, std::string* error) {
-  return RebuildPortfolioFromJournal(
-      &app.journal, app.config.initial_capital, out, error);
-}
-
-int CommandPaper(App& app) {
-  bool ok = false;
-  const DailyReport report = BuildReport(app, &ok);
-  if (!ok) {
-    std::cout << "PAPER: no action — " << report.decision_reason << "\n";
+int CommandProject(App& app) {
+  if (!app.config.kdbx.enabled) {
+    std::cout << "BLOCKED: analytics projection is disabled\n";
     return 2;
   }
-  Portfolio portfolio;
-  std::string replay_error;
-  if (!RebuildPortfolio(app, &portfolio, &replay_error)) {
-    std::cout << "FAILED: portfolio replay — " << replay_error << "\n";
-    return 1;
+  KdbxClient client(app.config.kdbx);
+  KdbxMarketDataPublisher publisher(client);
+  MarketDataPipeline pipeline(&app.journal);
+  const KdbxCheckpoint checkpoint;
+  std::string error;
+  const PipelineResult result =
+      pipeline.Publish(checkpoint, &publisher, &error);
+  if (result.status != PipelineStatus::kComplete) {
+    std::cout << "PROJECTION FAILED: " << result.detail << "\n";
+    if (!error.empty() && error != result.detail)
+      std::cout << "detail=" << error << "\n";
+    return 2;
   }
-  std::cout << "== SIMULATED: paper pass, no broker orders ==\n";
-  std::cout << "market_status=" << report.market_status << "\n";
-  if (report.candidates.empty()) {
-    std::cout << "NO TRADE — " << report.decision_reason << "\n";
-  } else {
-    const CandidateReport& candidate = report.candidates.front();
-    std::cout << "would_enter=" << candidate.symbol
-              << " qty=" << candidate.quantity
-              << " estimated_cost_inr=" << candidate.total_cost.rupees()
-              << "\n";
-    std::cout
-        << "entry is conditional on live opening-range confirmation; "
-           "no simulated fill recorded without a verified open session.\n";
-    if (report.market_status.find("OPEN") != std::string::npos) {
-      Json::Object payload;
-      payload["action"] = Json::String("PAPER_ENTRY_CONDITIONAL");
-      payload["symbol"] = Json::String(candidate.symbol);
-      payload["qty"] = Json::Number(candidate.quantity);
-      payload["price_paise"] = Json::Number(
-          static_cast<double>(Money::FromRupees(candidate.last).paise()));
-      Event event;
-      event.type = EventType::kPaperIntent;
-      event.payload = Json::ObjectValue(payload).Dump();
-      std::string error;
-      if (!app.journal.Append(&event, &error)) {
-        std::cout << "FAILED: paper intent journal append — " << error << "\n";
-        return 1;
-      }
-      std::cout << "journal: conditional paper intent recorded\n";
-    }
-  }
-  const Ledger ledger = portfolio.ledger();
-  std::cout << "equity_inr=" << portfolio.equity().rupees()
-            << " cash_inr=" << ledger.cash.rupees()
-            << " drawdown_inr=" << portfolio.drawdown().rupees() << "\n";
-  return 0;
-}
-
-int CommandPortfolio(App& app) {
-  Portfolio portfolio;
-  std::string replay_error;
-  if (!RebuildPortfolio(app, &portfolio, &replay_error)) {
-    std::cout << "FAILED: portfolio replay — " << replay_error << "\n";
-    return 1;
-  }
-  const Ledger ledger = portfolio.ledger();
-  std::cout << "== VERIFIED: event-sourced ledger (SIMULATED unless paper "
-               "fills) ==\n";
-  std::cout << "initial_capital_inr=" << ledger.initial_capital.rupees() << "\n"
-            << "cash_inr=" << ledger.cash.rupees() << "\n"
-            << "invested_inr=" << ledger.invested.rupees() << "\n"
-            << "realized_pnl_inr=" << ledger.realized_pnl.rupees() << "\n"
-            << "unrealized_pnl_inr=" << ledger.unrealized_pnl.rupees() << "\n"
-            << "brokerage_inr=" << ledger.brokerage.rupees() << "\n"
-            << "statutory_inr=" << ledger.statutory.rupees() << "\n"
-            << "operating_inr=" << ledger.operating.rupees() << "\n"
-            << "estimated_tax_inr=" << ledger.estimated_tax.rupees() << "\n"
-            << "equity_inr=" << portfolio.equity().rupees() << "\n"
-            << "peak_equity_inr=" << ledger.peak_equity.rupees() << "\n"
-            << "drawdown_inr=" << portfolio.drawdown().rupees() << "\n"
-            << "reinvestable_realized_profit_inr="
-            << std::max(0.0, ledger.realized_pnl.rupees()) << "\n"
-            << "external_flows_inr=" << ledger.external_flows.rupees()
-            << " (must be zero; non-zero is a reconciliation exception)\n"
-            << "open_positions=" << portfolio.open_position_count() << "\n";
+  std::cout << "projection=COMPLETE published=" << result.published
+            << " skipped=" << result.skipped
+            << " recovery_checkpoint=NOT_WRITTEN\n";
   return 0;
 }
 
@@ -1333,7 +1299,40 @@ int CommandFsync(const std::string& path) {
   return 0;
 }
 
+int CommandExecutionStatus() {
+  const char* dsn = std::getenv("NIRNAY_EXECUTION_DSN");
+  if (dsn == nullptr || *dsn == '\0') {
+    std::cout << "NO_ROUTE: execution store is not configured; transmission "
+                 "disabled\n";
+    return 2;
+  }
+  try {
+    nirnay::PostgresExecutionStore store(dsn);
+    store.VerifyProjection();
+    std::cout << "execution_authority=POSTGRESQL "
+                 "outbox_status_projection=VERIFIED "
+                 "orders_outbox_consistency=VERIFIED "
+                 "reservation_consistency=VERIFIED "
+                 "journal_lifecycle=VERIFIED journal_sequence=VERIFIED "
+                 "journal_chain=VERIFIED global_head=VERIFIED "
+                 "aggregate_heads=VERIFIED legacy_v1=VERIFIED_IF_PRESENT "
+                 "external_signed_checkpoint=NOT_IMPLEMENTED "
+                 "ledger_projection=REPLAY_VERIFIED "
+                 "execution_ingestion=EVIDENCE_SCHEMA_IMPLEMENTED "
+                 "broker_execution_authentication=NOT_QUALIFIED "
+                 "settlement_reconciliation=NOT_IMPLEMENTED "
+                 "route_transmission=DISABLED\n";
+    return 0;
+  } catch (const std::exception& error) {
+    std::cout << "NO_ROUTE: execution authority verification failed: "
+              << error.what() << "\n";
+    return 2;
+  }
+}
+
 int RunCli(int argc, char** argv) {
+  if (argc > 0)
+    kQuantExecutablePath = CurrentExecutablePath(argv[0]);
   if (argc < 2) {
     PrintHelp();
     return 0;
@@ -1378,21 +1377,16 @@ int RunCli(int argc, char** argv) {
   if (command == "research" && argc >= 3 && std::string(argv[2]) == "verify") {
     return CommandVerify(app);
   }
-  if (command == "research")
-    return CommandResearch(app);
-  if (command == "backtest")
-    return CommandResearch(app);
   if (command == "verify")
     return CommandVerify(app);
   if (command == "replay")
     return CommandReplay(app);
-  if (command == "paper" && argc >= 3 && std::string(argv[2]) == "start") {
-    return CommandPaper(app);
-  }
-  if (command == "portfolio")
-    return CommandPortfolio(app);
+  if (command == "project")
+    return CommandProject(app);
   if (command == "report")
     return CommandReport(app);
+  if (command == "execution" && argc >= 3 && std::string(argv[2]) == "status")
+    return CommandExecutionStatus();
   PrintHelp();
   return 1;
 }

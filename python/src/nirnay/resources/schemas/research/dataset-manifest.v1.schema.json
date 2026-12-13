@@ -1,0 +1,137 @@
+{
+  "$defs": {
+    "hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "hashes": {
+      "items": {
+        "$ref": "#/$defs/hash"
+      },
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "$id": "https://nirnay.dev/schemas/research/dataset-manifest.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "adjustment_policy": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "corporate_action_source_hashes": {
+      "$ref": "#/$defs/hashes"
+    },
+    "created_at_utc_ns": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "data_sha256": {
+      "$ref": "#/$defs/hash"
+    },
+    "dataset_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "dataset_origin": {
+      "enum": [
+        "SYNTHETIC",
+        "MARKET"
+      ]
+    },
+    "knowledge_policy": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "listing_source_hashes": {
+      "$ref": "#/$defs/hashes"
+    },
+    "point_in_time": {
+      "const": true
+    },
+    "providers": {
+      "items": {
+        "enum": [
+          "upstox",
+          "fyers",
+          "synthetic"
+        ]
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "raw_prices_mutated": {
+      "const": false
+    },
+    "row_count": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "session_date_policy": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "source_event_hashes": {
+      "$ref": "#/$defs/hashes"
+    },
+    "source_frame_hashes": {
+      "$ref": "#/$defs/hashes"
+    },
+    "survivorship_completeness_independently_verified": {
+      "type": "boolean"
+    },
+    "survivorship_control_source_hashes": {
+      "$ref": "#/$defs/hashes"
+    },
+    "timezone": {
+      "const": "Asia/Kolkata"
+    },
+    "universe_id": {
+      "minLength": 1,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "universe_membership_filter_applied": {
+      "type": "boolean"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "schema_version",
+    "dataset_id",
+    "dataset_origin",
+    "created_at_utc_ns",
+    "knowledge_policy",
+    "timezone",
+    "session_date_policy",
+    "row_count",
+    "providers",
+    "universe_id",
+    "universe_membership_filter_applied",
+    "survivorship_control_source_hashes",
+    "survivorship_completeness_independently_verified",
+    "source_event_hashes",
+    "source_frame_hashes",
+    "listing_source_hashes",
+    "corporate_action_source_hashes",
+    "point_in_time",
+    "raw_prices_mutated",
+    "adjustment_policy",
+    "warnings",
+    "data_sha256"
+  ],
+  "title": "Nirnay point-in-time dataset manifest v1",
+  "type": "object"
+}

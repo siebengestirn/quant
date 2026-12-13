@@ -1,5 +1,7 @@
 #include "quant.hpp"
 
+#include "quant/instrument_identity.hpp"
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -210,24 +212,6 @@ std::string ReadFile(const std::string& path, std::string* error) {
                      std::istreambuf_iterator<char>());
 }
 
-bool WriteFile(const std::string& path,
-               const std::string& content,
-               std::string* error) {
-  std::ofstream output(path, std::ios::binary | std::ios::trunc);
-  if (!output.is_open()) {
-    if (error)
-      *error = "cannot write " + path;
-    return false;
-  }
-  output << content;
-  output.flush();
-  if (!output.good()) {
-    if (error)
-      *error = "failed to write " + path;
-    return false;
-  }
-  return true;
-}
 int OpenDatasetObject(int root_fd, const char* name, std::string* error) {
   int fd =
       openat(root_fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
@@ -550,37 +534,14 @@ std::string CanonicalInstrumentId(const std::string& exchange,
                                   const std::string& segment,
                                   const std::string& isin,
                                   const std::string& trading_series) {
-  // Shared W1 cash-equity contract. The tuple and the unit separator match
-  // python.instrument_master.identity_components/derive_canonical_id exactly.
-  // Only NSE cash equities have a canonical schema in this build; every other
-  // class must stay unknown rather than reuse this formula.
-  constexpr const char* const kIdentityVersion = "v1";
-  constexpr const char* const kCashExchange = "NSE";
-  constexpr const char* const kCashSegment = "NSE_EQ";
-  if (exchange != kCashExchange || segment != kCashSegment ||
-      trading_series.empty() || isin.size() != 12 ||
-      isin.compare(0, 2, "IN") != 0 || isin[11] < '0' || isin[11] > '9') {
-    return "";
-  }
-  for (size_t i = 2; i < 11; ++i) {
-    const char c = isin[i];
-    if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')))
-      return "";
-  }
-  std::string payload;
-  payload.reserve(exchange.size() + segment.size() + isin.size() +
-                  trading_series.size() + 4);
-  auto add = [&payload](const std::string& component) {
-    if (!payload.empty())
-      payload.push_back('\x1f');
-    payload += component;
-  };
-  add(kIdentityVersion);
-  add(exchange);
-  add(segment);
-  add(isin);
-  add(trading_series);
-  return "NSE-CASH-" + Sha256Hex(payload).substr(0, 32);
+  // Compatibility adapter for legacy market-data/journal callers. The sole
+  // derivation implementation lives in instrument_identity.cpp; this function
+  // deliberately adds no second canonicalization or validation path.
+  Json::Object fields;
+  fields["isin"] = Json::String(isin);
+  fields["trading_series"] = Json::String(trading_series);
+  std::string error;
+  return DeriveInstrumentId("CASH_EQUITY", exchange, segment, fields, &error);
 }
 
 Json::Object DatasetExpectationsJson(const DatasetExpectations& expected) {
@@ -708,6 +669,41 @@ bool ParseDatasetExpectations(const Json& value,
   return ParseExpectations(value, expected, error);
 }
 
+std::string ActiveHistoryDirectory(const std::string& history_dir) {
+  const std::string pointer_path = history_dir + "/CURRENT";
+  std::error_code ec;
+  const bool present = std::filesystem::exists(pointer_path, ec);
+  if (ec)
+    return "";
+  if (!present)
+    return history_dir;  // Explicit pre-generation compatibility path.
+  std::string read_error;
+  const std::string content = ReadFile(pointer_path, &read_error);
+  if (!read_error.empty())
+    return "";
+  Json pointer;
+  if (!Json::Parse(content, &pointer, &read_error) ||
+      pointer.type() != Json::Type::kObject || pointer.object().size() != 3)
+    return "";
+  const Json* schema = pointer.Find("schema_version");
+  const Json* generation = pointer.Find("generation");
+  const Json* digest = pointer.Find("manifest_sha256");
+  int64_t version = 0;
+  if (schema == nullptr || !schema->as_integer(&version) || version != 1 ||
+      generation == nullptr || generation->type() != Json::Type::kString ||
+      digest == nullptr || digest->type() != Json::Type::kString)
+    return "";
+  const std::string name = generation->as_string();
+  if (name.empty() || name == "." || name == ".." ||
+      name.find_first_of("/\\\r\n") != std::string::npos)
+    return "";
+  const std::string active = history_dir + "/.generations/" + name;
+  const std::string manifest = ReadFile(active + "/manifest.json", &read_error);
+  if (!read_error.empty() || Sha256Hex(manifest) != digest->as_string())
+    return "";
+  return active;
+}
+
 bool ReadDatasetExpectations(const std::string& history_dir,
                              DatasetExpectations* expected,
                              std::string* error) {
@@ -716,9 +712,15 @@ bool ReadDatasetExpectations(const std::string& history_dir,
       *error = "expectations output required";
     return false;
   }
+  const std::string active_dir = ActiveHistoryDirectory(history_dir);
+  if (active_dir.empty()) {
+    if (error)
+      *error = "active history generation pointer is invalid";
+    return false;
+  }
   std::string parse_error;
   const std::string content =
-      ReadFile(history_dir + "/" + kContractFile, &parse_error);
+      ReadFile(active_dir + "/" + kContractFile, &parse_error);
   if (!parse_error.empty()) {
     if (error)
       *error = parse_error;
@@ -857,7 +859,10 @@ DatasetVerification VerifyDataset(const std::string& history_dir,
       *error = reason;
     return result;
   };
-  int root_fd = open(history_dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  const std::string active_dir = ActiveHistoryDirectory(history_dir);
+  if (active_dir.empty())
+    return block("active history generation pointer is invalid");
+  int root_fd = open(active_dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (root_fd < 0)
     return block("cannot pin snapshot directory");
   std::string parse_error;
@@ -1102,6 +1107,107 @@ DatasetVerification VerifyDataset(const std::string& history_dir,
   if (error)
     error->clear();
   return result;
+}
+
+namespace {
+
+constexpr const char* kIdentitySidecarFile = "identity.json";
+
+Json::Object IdentitySidecarUnsigned(const ResolutionProof& proof,
+                                     const std::string& manifest_bytes) {
+  return {
+      {"dataset_manifest_sha256", Json::String(Sha256Hex(manifest_bytes))},
+      {"identity_contract_digest", Json::String(InstrumentContractDigest())},
+      {"identity_resolution_proof",
+       Json::ObjectValue(ResolutionProofJson(proof))},
+      {"registry_revision_digest",
+       Json::String(proof.registry_revision_digest)},
+      {"schema_version", Json::String("dataset-identity-v1")}};
+}
+
+bool WriteIdentitySidecar(const std::string& history_dir,
+                          const ResolutionProof& proof,
+                          const RegistryRevision& revision,
+                          std::string* error) {
+  if (!VerifyResolutionProof(proof, revision, error))
+    return false;
+  const std::string manifest_path = history_dir + "/" + kManifestFile;
+  std::string read_error;
+  const std::string manifest_bytes = ReadFile(manifest_path, &read_error);
+  if (!read_error.empty()) {
+    if (error)
+      *error = read_error;
+    return false;
+  }
+  Json::Object payload = IdentitySidecarUnsigned(proof, manifest_bytes);
+  payload["identity_sidecar_digest"] = Json::String(
+      Sha256Hex(InstrumentCanonicalJson(Json::ObjectValue(payload))));
+  const std::string write_error =
+      WriteTextFile(history_dir + "/" + kIdentitySidecarFile,
+                    InstrumentCanonicalJson(Json::ObjectValue(payload)) + "\n");
+  if (!write_error.empty()) {
+    if (error)
+      *error = write_error;
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+bool WriteDatasetContractWithIdentity(const std::string& history_dir,
+                                      const DatasetExpectations& expected,
+                                      const ResolutionProof& proof,
+                                      const RegistryRevision& revision,
+                                      std::string* error) {
+  if (!WriteDatasetManifest(history_dir, expected, error))
+    return false;
+  return WriteIdentitySidecar(history_dir, proof, revision, error);
+}
+
+bool VerifyDatasetIdentitySidecar(const std::string& history_dir,
+                                  const ResolutionProof& proof,
+                                  const RegistryRevision& revision,
+                                  std::string* error) {
+  try {
+    const std::string sidecar_path = history_dir + "/" + kIdentitySidecarFile;
+    std::string read_error;
+    const std::string contents = ReadFile(sidecar_path, &read_error);
+    if (!read_error.empty()) {
+      if (error)
+        *error = read_error;
+      return false;
+    }
+    Json document;
+    if (!Json::Parse(contents, &document, error))
+      return false;
+    const auto digest = document.Find("identity_sidecar_digest");
+    if (digest == nullptr || digest->type() != Json::Type::kString)
+      return false;
+    Json::Object unsigned_document = document.object();
+    unsigned_document.erase("identity_sidecar_digest");
+    const std::string expected_digest = Sha256Hex(
+        InstrumentCanonicalJson(Json::ObjectValue(unsigned_document)));
+    if (digest->as_string() != expected_digest)
+      return false;
+    const std::string manifest_bytes =
+        ReadFile(history_dir + "/" + kManifestFile, &read_error);
+    if (!read_error.empty()) {
+      if (error)
+        *error = read_error;
+      return false;
+    }
+    if (InstrumentCanonicalJson(Json::ObjectValue(unsigned_document)) !=
+        InstrumentCanonicalJson(
+            Json::ObjectValue(IdentitySidecarUnsigned(proof, manifest_bytes))))
+      return false;
+    return VerifyResolutionProof(proof, revision, error);
+  } catch (const std::exception& exception) {
+    if (error != nullptr)
+      *error = std::string("invalid identity sidecar canonical JSON: ") +
+               exception.what();
+    return false;
+  }
 }
 
 }  // namespace quant

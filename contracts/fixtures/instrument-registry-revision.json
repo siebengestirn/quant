@@ -1,0 +1,92 @@
+{
+  "expected_proof": {
+    "canonical_instrument_id": "NSE-CASH-14cfc95d85251914eae612536c350312",
+    "exchange": "NSE",
+    "identity_contract_digest": "ee1a7e5903175c3a9771f746c2475bcf46cf4b012f47b06fe61b70b1cd071421",
+    "identity_definition_digest": "3f919d77a34352df3b45df11298add495d2e211dc1cfcb63efbb90b51a4f2fc3",
+    "identity_resolution_digest": "0e38312a927d6a6e7cc34d6437ee5ff44c124627b440cd0116f076d1198bf3d8",
+    "instrument_class": "CASH_EQUITY",
+    "known_at_utc_ns": 1700000002000000000,
+    "listing_id": "NSE-CASH-LISTING-TEST",
+    "listing_observation_digest": "e203fad6d7b0d42681f8a501d5f2e7b33cdf9b738639eb98719ec2e8661a8187",
+    "market_date": "2026-06-01",
+    "provider": "upstox",
+    "provider_instrument_id": "TEST_KEY",
+    "provider_mapping_observation_digest": "676ea367219795acff9290650117664bc85f4dc6f2264efba5be77c11b4ee267",
+    "registry_revision_digest": "ccd4207f0f41e08c5ff91808977604a018e41b745aef0fd773a9af3b21735e3a",
+    "resolution_status": "RESOLVED",
+    "segment": "NSE_EQ"
+  },
+  "revision": {
+    "identity_contract_digest": "ee1a7e5903175c3a9771f746c2475bcf46cf4b012f47b06fe61b70b1cd071421",
+    "records": [
+      {
+        "family_id": "NSE-CASH-14cfc95d85251914eae612536c350312",
+        "ingested_at_utc_ns": 1700000001000000000,
+        "observed_at_utc_ns": 1700000000000000000,
+        "payload": {
+          "canonical_instrument_id": "NSE-CASH-14cfc95d85251914eae612536c350312",
+          "exchange": "NSE",
+          "fields": {
+            "isin": "INE002A01018",
+            "trading_series": "EQ"
+          },
+          "identity_definition_digest": "3f919d77a34352df3b45df11298add495d2e211dc1cfcb63efbb90b51a4f2fc3",
+          "identity_schema_version": "v1",
+          "instrument_class": "CASH_EQUITY",
+          "segment": "NSE_EQ"
+        },
+        "payload_digest": "abe47ca7953e3b664f5c8ab82f93257c13dced47067e19dcfcfd4a1b3a8f2fee",
+        "record_id": "definition-v1",
+        "record_kind": "INSTRUMENT_DEFINITION",
+        "registry_version": "instrument-registry-v2",
+        "source_digest": "33d05db39c4419595553028ca8c24cd68f5ff950c4367cd58e2c2f3f29a430a0",
+        "supersedes": null,
+        "tombstone": false,
+        "valid_from": "2026-01-01",
+        "valid_to": null
+      },
+      {
+        "family_id": "NSE-CASH-LISTING-TEST",
+        "ingested_at_utc_ns": 1700000001000000000,
+        "observed_at_utc_ns": 1700000000000000000,
+        "payload": {
+          "canonical_instrument_id": "NSE-CASH-14cfc95d85251914eae612536c350312",
+          "listing_id": "NSE-CASH-LISTING-TEST",
+          "trading_symbol": "TEST"
+        },
+        "payload_digest": "e203fad6d7b0d42681f8a501d5f2e7b33cdf9b738639eb98719ec2e8661a8187",
+        "record_id": "listing-v1",
+        "record_kind": "LISTING",
+        "registry_version": "instrument-registry-v2",
+        "source_digest": "33d05db39c4419595553028ca8c24cd68f5ff950c4367cd58e2c2f3f29a430a0",
+        "supersedes": null,
+        "tombstone": false,
+        "valid_from": "2026-01-01",
+        "valid_to": null
+      },
+      {
+        "family_id": "upstox:TEST_KEY",
+        "ingested_at_utc_ns": 1700000001000000000,
+        "observed_at_utc_ns": 1700000000000000000,
+        "payload": {
+          "listing_id": "NSE-CASH-LISTING-TEST",
+          "provider": "upstox",
+          "provider_instrument_id": "TEST_KEY"
+        },
+        "payload_digest": "676ea367219795acff9290650117664bc85f4dc6f2264efba5be77c11b4ee267",
+        "record_id": "mapping-v1",
+        "record_kind": "PROVIDER_MAPPING",
+        "registry_version": "instrument-registry-v2",
+        "source_digest": "33d05db39c4419595553028ca8c24cd68f5ff950c4367cd58e2c2f3f29a430a0",
+        "supersedes": null,
+        "tombstone": false,
+        "valid_from": "2026-01-01",
+        "valid_to": null
+      }
+    ],
+    "registry_revision_digest": "ccd4207f0f41e08c5ff91808977604a018e41b745aef0fd773a9af3b21735e3a",
+    "registry_version": "instrument-registry-v2",
+    "resolver_algorithm_version": "instrument-resolver-v1"
+  }
+}

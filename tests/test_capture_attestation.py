@@ -8,13 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 from fetcher_test_support import StubResponse
-from test_loader_support import load_test_module
+
+from nirnay.identity import snapshot_fetcher as fetcher
 
 ROOT = Path(__file__).resolve().parent.parent
-fetcher = load_test_module(
-    "quant_fetcher_attestation",
-    ROOT / "scripts" / "fetch_instrument_snapshots.py",
-)
 PROVENANCE = ROOT / "governance" / "instrument-master-snapshots.json"
 REFERENCE = ROOT / "reference-data" / "instrument-master"
 

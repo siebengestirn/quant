@@ -1,0 +1,38 @@
+{
+  "files": [
+    {
+      "fixture_id": "reject-ndc-order-sequence-domain",
+      "path": "reject-ndc-order-sequence-domain.json",
+      "sha256": "62d0230250cd264a536bf5746ab99296d0c08647b782c871c1f23b1ca85f416b"
+    },
+    {
+      "fixture_id": "reject-ndc-order-sequence-number",
+      "path": "reject-ndc-order-sequence-number.json",
+      "sha256": "6c9d475629d1bdbbd1390b0976b9fd86397f69d1590cbf4ac8b8060c76ae412e"
+    },
+    {
+      "fixture_id": "reject-ndc-envelope-not-canonical",
+      "path": "reject-ndc-envelope-not-canonical.json",
+      "sha256": "3d7cb0017255c1e7c4abf323fd55833568f476c01d9a3fff3aeec6000b3e66a5"
+    },
+    {
+      "fixture_id": "accept-ndc-source-event-baseline",
+      "path": "accept-ndc-source-event-baseline.json",
+      "sha256": "d891bac5c47bad962782ccdc8aae8a16094f4c2421451e1ca8854a24ca6fd414"
+    },
+    {
+      "fixture_id": "accept-ndc-source-event-second",
+      "path": "accept-ndc-source-event-second.json",
+      "sha256": "691c9249bf501b455765cab84a4bfa2d0709ad8a442d3656fd859d593024458d"
+    },
+    {
+      "fixture_id": "accept-ndc-source-event-unicode-escapes",
+      "path": "accept-ndc-source-event-unicode-escapes.json",
+      "sha256": "bb26bbbe1b26d1c29fd8bfdc0954d8386cf699d62ed5c0e1488f1e1bf61bcbac"
+    }
+  ],
+  "market_data": false,
+  "rights_grant": false,
+  "schema_version": 1,
+  "synthetic_conformance_material": true
+}

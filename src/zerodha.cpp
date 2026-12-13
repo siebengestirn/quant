@@ -119,7 +119,8 @@ bool OrderStateMachine::Transition(OrderState to) {
 // Zerodha gateway.
 // ---------------------------------------------------------------------------
 ZerodhaGateway::ZerodhaGateway(Config config, Journal* journal)
-    : config_(std::move(config)), journal_(journal) {
+    : config_(std::move(config)) {
+  (void)journal;
 }
 
 bool ZerodhaGateway::ReadOnlyConnectivity(std::string* detail,
@@ -166,38 +167,6 @@ bool ZerodhaGateway::ReadOnlyConnectivity(std::string* detail,
         "no order endpoints contacted";
   }
   return true;
-}
-
-OrderResult ZerodhaGateway::Submit(const OrderRequest& request) const {
-  OrderResult result;
-  result.accepted = false;
-  result.simulated = false;
-  result.status = "LOCKED";
-  result.message =
-      "LIVE EXECUTION LOCKED. No order was transmitted. Requires explicit "
-      "authorization, QUANT_LIVE_AUTHORIZED=1, mode=LIVE, and verified broker "
-      "and exchange compliance (broker-server hosting, static IP eligibility, "
-      "algo tagging, rate limits).";
-  (void)request;
-  ComplianceGateState gate;
-  std::string gate_error;
-  if (LiveRouteAuthorized(gate, &gate_error)) {
-    result.status = "LOCKED";
-    result.message = "LIVE EXECUTION LOCKED: " + gate_error;
-  }
-  if (journal_ != nullptr) {
-    Json::Object payload;
-    payload["event"] = Json::String("LIVE_ORDER_BLOCKED");
-    payload["symbol"] = Json::String(request.symbol);
-    payload["client_order_id"] = Json::String(request.client_order_id);
-    payload["mode"] = Json::String(std::string(ModeName(config_.mode)));
-    Event event;
-    event.type = EventType::kOrder;
-    event.payload = Json::ObjectValue(payload).Dump();
-    std::string ignored;
-    journal_->Append(&event, &ignored);
-  }
-  return result;
 }
 
 std::string ZerodhaGateway::ComplianceGate() const {

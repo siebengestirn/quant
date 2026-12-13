@@ -1,0 +1,82 @@
+{
+  "$defs": {
+    "iana": {
+      "pattern": "^[A-Za-z]+(_[A-Za-z]+)*(/[A-Za-z]+(_[A-Za-z]+)*)?$",
+      "type": "string"
+    },
+    "token": {
+      "pattern": "^[!-~]+$",
+      "type": "string"
+    }
+  },
+  "$id": "urn:nirnay:instrument-venue-registry:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "venues": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "$ref": "#/$defs/token"
+          },
+          "jurisdiction": {
+            "pattern": "^([A-Z]{2}|MULTI)$",
+            "type": "string"
+          },
+          "mic": {
+            "$ref": "#/$defs/token"
+          },
+          "segments": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "calendar_id": {
+                  "$ref": "#/$defs/token"
+                },
+                "code": {
+                  "$ref": "#/$defs/token"
+                },
+                "instrument_classes": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "code",
+                "calendar_id",
+                "instrument_classes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "timezone": {
+            "$ref": "#/$defs/iana"
+          }
+        },
+        "required": [
+          "code",
+          "mic",
+          "jurisdiction",
+          "timezone",
+          "segments"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "venues"
+  ],
+  "title": "Nirnay venue registry v1 (taxonomy reference data; calendar_id is a reference, not a qualified calendar)",
+  "type": "object"
+}

@@ -1,0 +1,84 @@
+{
+  "$defs": {
+    "calendarDate": {
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "type": "string"
+    },
+    "derivedId": {
+      "pattern": "^(NSE-CASH-[0-9a-f]{32}|NIRNAY-[A-Z0-9_]+-[0-9a-f]{32})$",
+      "type": "string"
+    },
+    "sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "token": {
+      "pattern": "^[!-~]+$",
+      "type": "string"
+    }
+  },
+  "$id": "urn:nirnay:instrument-identity:2",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonical_instrument_id": {
+      "$ref": "#/$defs/derivedId"
+    },
+    "exchange": {
+      "$ref": "#/$defs/token"
+    },
+    "fields": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "identity_definition_digest": {
+      "$ref": "#/$defs/sha256"
+    },
+    "identity_schema_version": {
+      "const": "v2"
+    },
+    "instrument_class": {
+      "enum": [
+        "CASH_EQUITY",
+        "ETF",
+        "REIT",
+        "INVIT",
+        "INDEX",
+        "EQUITY_FUTURE",
+        "EQUITY_OPTION",
+        "CURRENCY_FUTURE",
+        "CURRENCY_OPTION",
+        "COMMODITY_FUTURE",
+        "COMMODITY_OPTION",
+        "DEBT_GOVERNMENT",
+        "DEBT_CORPORATE",
+        "MUTUAL_FUND",
+        "OTHER_APPROVED"
+      ]
+    },
+    "jurisdiction": {
+      "pattern": "^([A-Z]{2}|MULTI)$",
+      "type": "string"
+    },
+    "segment": {
+      "$ref": "#/$defs/token"
+    },
+    "venue": {
+      "$ref": "#/$defs/token"
+    }
+  },
+  "required": [
+    "instrument_class",
+    "venue",
+    "exchange",
+    "segment",
+    "jurisdiction",
+    "identity_schema_version",
+    "fields"
+  ],
+  "title": "Nirnay instrument identity definition v2 (additive over v1; v1 scopes delegate to v1 derivation)",
+  "type": "object"
+}

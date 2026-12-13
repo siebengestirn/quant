@@ -1,0 +1,198 @@
+{
+  "instruments": [
+    {
+      "case": "legacy-nse-cash",
+      "expected_instrument_id": "NSE-CASH-14cfc95d85251914eae612536c350312",
+      "fields": {
+        "isin": "INE002A01018",
+        "trading_series": "EQ"
+      },
+      "instrument_class": "CASH_EQUITY",
+      "segment": "NSE_EQ",
+      "venue": "NSE"
+    },
+    {
+      "case": "bse-cash-isin",
+      "expected_instrument_id": "NIRNAY-CASH_EQUITY-5920f22ec58fdbb79591bd44bd3d5760",
+      "fields": {
+        "identifier_scheme": "ISIN",
+        "identifier_value": "XX0000000011",
+        "series": "EQ"
+      },
+      "instrument_class": "CASH_EQUITY",
+      "segment": "BSE_EQ",
+      "venue": "BSE"
+    },
+    {
+      "case": "us-equity-cusip",
+      "expected_instrument_id": "NIRNAY-CASH_EQUITY-51b95d3987f3ee91e9f176a12569871f",
+      "fields": {
+        "identifier_scheme": "CUSIP",
+        "identifier_value": "XX0000001",
+        "series": "COMMON"
+      },
+      "instrument_class": "CASH_EQUITY",
+      "segment": "NASDAQ_EQ",
+      "venue": "NASDAQ"
+    },
+    {
+      "case": "us-equity-figi",
+      "expected_instrument_id": "NIRNAY-CASH_EQUITY-da6a7042df5462cc5fd0c60e3cd687d5",
+      "fields": {
+        "identifier_scheme": "FIGI",
+        "identifier_value": "XX0000000001",
+        "series": "COMMON"
+      },
+      "instrument_class": "CASH_EQUITY",
+      "segment": "NYSE_EQ",
+      "venue": "NYSE"
+    },
+    {
+      "case": "nse-etf",
+      "expected_instrument_id": "NIRNAY-ETF-b9334c411e095343768538169928c370",
+      "fields": {
+        "isin": "INE002A01018",
+        "series": "BEES"
+      },
+      "instrument_class": "ETF",
+      "segment": "NSE_EQ",
+      "venue": "NSE"
+    },
+    {
+      "case": "nse-reit",
+      "expected_instrument_id": "NIRNAY-REIT-ec4848b354c25fceef3d8278626426b9",
+      "fields": {
+        "isin": "INE002A01018",
+        "series": "EQ"
+      },
+      "instrument_class": "REIT",
+      "segment": "NSE_EQ",
+      "venue": "NSE"
+    },
+    {
+      "case": "nse-invit",
+      "expected_instrument_id": "NIRNAY-INVIT-155c3d0d1ef1b11b2ef59bf8856fd328",
+      "fields": {
+        "isin": "XX0000000033",
+        "series": "EQ"
+      },
+      "instrument_class": "INVIT",
+      "segment": "BSE_EQ",
+      "venue": "BSE"
+    },
+    {
+      "case": "nse-index",
+      "expected_instrument_id": "NIRNAY-INDEX-e97def19159f227b165ba4ae6c421348",
+      "fields": {
+        "currency": "INR",
+        "index_id": "NIFTY50"
+      },
+      "instrument_class": "INDEX",
+      "segment": "NSE_INDEX",
+      "venue": "NSE"
+    },
+    {
+      "case": "nse-equity-future",
+      "expected_instrument_id": "NIRNAY-EQUITY_FUTURE-befc537e5fb33b8280633df9c6917b79",
+      "fields": {
+        "contract_series_id": "NIFTY26DECFUT",
+        "expiry": "2026-12-31",
+        "underlying_reference_class": "CASH_EQUITY",
+        "underlying_reference_id": "NSE-CASH-14cfc95d85251914eae612536c350312"
+      },
+      "instrument_class": "EQUITY_FUTURE",
+      "segment": "NSE_FO",
+      "venue": "NSE"
+    },
+    {
+      "case": "us-index-future",
+      "expected_instrument_id": "NIRNAY-EQUITY_FUTURE-aaf0f363a56ebfaa746d96772d661d9c",
+      "fields": {
+        "contract_series_id": "ESZ26",
+        "expiry": "2026-12-18",
+        "underlying_reference_class": "INDEX",
+        "underlying_reference_id": "NIRNAY-INDEX-e97def19159f227b165ba4ae6c421348"
+      },
+      "instrument_class": "EQUITY_FUTURE",
+      "segment": "CME_FUT",
+      "venue": "CME"
+    },
+    {
+      "case": "nse-currency-future",
+      "expected_instrument_id": "NIRNAY-CURRENCY_FUTURE-ca8aa39c4910c55412442904063e5578",
+      "fields": {
+        "contract_series_id": "USDINR26DECFUT",
+        "expiry": "2026-12-31",
+        "underlying_reference_class": "CURRENCY_PAIR",
+        "underlying_reference_id": "REFERENCE-CURRENCY_PAIR-52f9a0f13110ede297e85bc01fe1ec24"
+      },
+      "instrument_class": "CURRENCY_FUTURE",
+      "segment": "NSE_CD",
+      "venue": "NSE"
+    },
+    {
+      "case": "mcx-commodity-option",
+      "expected_instrument_id": "NIRNAY-COMMODITY_OPTION-588c7dfbae4ee7eb6d5ebd06341679ff",
+      "fields": {
+        "contract_series_id": "GOLD26DEC60000CE",
+        "expiry": "2026-12-31",
+        "option_type": "CE",
+        "strike": "60000",
+        "underlying_reference_class": "COMMODITY",
+        "underlying_reference_id": "REFERENCE-COMMODITY-da09ad3730b3ba9b6ac77cd407bda24f"
+      },
+      "instrument_class": "COMMODITY_OPTION",
+      "segment": "MCX_COM",
+      "venue": "MCX"
+    },
+    {
+      "case": "gov-debt",
+      "expected_instrument_id": "NIRNAY-DEBT_GOVERNMENT-bbedf1cfa44479f00cdaefd1bcc044f7",
+      "fields": {
+        "isin": "XX0000000022",
+        "series": "GSEC"
+      },
+      "instrument_class": "DEBT_GOVERNMENT",
+      "segment": "NSE_GSEC",
+      "venue": "NSE"
+    },
+    {
+      "case": "corp-debt",
+      "expected_instrument_id": "NIRNAY-DEBT_CORPORATE-cecb51e4453e61a5fc06c2620805c5ec",
+      "fields": {
+        "isin": "XX0000000044",
+        "series": "DEBT"
+      },
+      "instrument_class": "DEBT_CORPORATE",
+      "segment": "BSE_GSEC",
+      "venue": "BSE"
+    },
+    {
+      "case": "mutual-fund-scheme",
+      "expected_instrument_id": "NIRNAY-MUTUAL_FUND-d5f360a5b095a6093bd93714c67c259b",
+      "fields": {
+        "fund_house_id": "TESTAMC",
+        "option": "GROWTH",
+        "plan": "DIRECT",
+        "scheme_id": "TEST001"
+      },
+      "instrument_class": "MUTUAL_FUND",
+      "segment": "MF_IN",
+      "venue": "FUND_IN"
+    },
+    {
+      "case": "mutual-fund-isin",
+      "expected_instrument_id": "NIRNAY-MUTUAL_FUND-1faaf16b570ea8e4c8e6e146b9855761",
+      "fields": {
+        "isin": "XX0000000055",
+        "option": "IDCW",
+        "plan": "REGULAR"
+      },
+      "instrument_class": "MUTUAL_FUND",
+      "segment": "MF_US",
+      "venue": "FUND_US"
+    }
+  ],
+  "note": "TEST_ONLY synthetic software-test fixtures; not market evidence; identifiers are synthetic (XX prefix / TEST ids) and confer no market-data rights.",
+  "status": "TEST_ONLY"
+}

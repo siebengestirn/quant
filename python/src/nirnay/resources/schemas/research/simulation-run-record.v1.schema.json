@@ -1,0 +1,310 @@
+{
+  "$defs": {
+    "cashRow": {
+      "additionalProperties": false,
+      "properties": {
+        "delta": {
+          "type": "string"
+        },
+        "event_id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "fill",
+            "charge"
+          ],
+          "type": "string"
+        },
+        "logical_time_ns": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "event_id",
+        "kind",
+        "delta",
+        "logical_time_ns"
+      ],
+      "type": "object"
+    },
+    "chargeRow": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "type": "string"
+        },
+        "as_of_ns": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "assumption": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "event_id": {
+          "type": "string"
+        },
+        "held_ns": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "instrument": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "borrow",
+            "funding"
+          ],
+          "type": "string"
+        },
+        "logical_time_ns": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "rate_bps_per_day": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "event_id",
+        "instrument",
+        "kind",
+        "amount",
+        "held_ns",
+        "as_of_ns",
+        "logical_time_ns",
+        "rate_bps_per_day",
+        "assumption"
+      ],
+      "type": "object"
+    },
+    "fillRow": {
+      "additionalProperties": false,
+      "properties": {
+        "client_order_id": {
+          "type": "string"
+        },
+        "event_id": {
+          "type": "string"
+        },
+        "fees": {
+          "type": "string"
+        },
+        "impact_cost": {
+          "type": "string"
+        },
+        "liquidity": {
+          "enum": [
+            "maker",
+            "taker"
+          ],
+          "type": "string"
+        },
+        "logical_time_ns": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "price": {
+          "type": "string"
+        },
+        "quantity": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "side": {
+          "enum": [
+            "buy",
+            "sell"
+          ],
+          "type": "string"
+        },
+        "spread_cost": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "event_id",
+        "client_order_id",
+        "quantity",
+        "price",
+        "fees",
+        "impact_cost",
+        "spread_cost",
+        "liquidity",
+        "logical_time_ns"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://nirnay.dev/schemas/research/simulation-run-record.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Content-addressed replay record; P&L basis is verifier-derived, never producer-asserted",
+  "properties": {
+    "cash_rows": {
+      "items": {
+        "$ref": "#/$defs/cashRow"
+      },
+      "type": "array"
+    },
+    "charge_rows": {
+      "items": {
+        "$ref": "#/$defs/chargeRow"
+      },
+      "type": "array"
+    },
+    "config_hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "emitted_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "ending_cash": {
+      "type": "string"
+    },
+    "engine_config": {
+      "type": "object"
+    },
+    "fees": {
+      "type": "string"
+    },
+    "fill_rows": {
+      "items": {
+        "$ref": "#/$defs/fillRow"
+      },
+      "type": "array"
+    },
+    "fills_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "final_state_hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "gross_pnl": {
+      "type": "string"
+    },
+    "impact_cost": {
+      "type": "string"
+    },
+    "initial_state_hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "input_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "input_events": {
+      "items": {
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "marks": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "model_config": {
+      "type": "object"
+    },
+    "model_digests": {
+      "items": {
+        "pattern": "^[0-9a-f]{64}$",
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "net_pnl": {
+      "type": "string"
+    },
+    "positions": {
+      "items": {
+        "maxItems": 2,
+        "minItems": 2,
+        "prefixItems": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          }
+        ],
+        "type": "array"
+      },
+      "type": "array"
+    },
+    "record_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "run_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "seeds": {
+      "type": "object"
+    },
+    "seeds_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "spread_cost": {
+      "type": "string"
+    },
+    "starting_cash": {
+      "type": "string"
+    },
+    "strategy_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "unmarked_residual": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "schema_version",
+    "run_id",
+    "record_sha256",
+    "input_events",
+    "engine_config",
+    "model_config",
+    "seeds",
+    "input_digest",
+    "config_hash",
+    "model_digests",
+    "seeds_digest",
+    "initial_state_hash",
+    "final_state_hash",
+    "emitted_digest",
+    "fills_digest",
+    "fill_rows",
+    "marks",
+    "starting_cash",
+    "ending_cash",
+    "positions",
+    "net_pnl",
+    "gross_pnl",
+    "fees",
+    "impact_cost",
+    "spread_cost",
+    "unmarked_residual",
+    "strategy_id"
+  ],
+  "title": "Nirnay simulation run record v1",
+  "type": "object"
+}

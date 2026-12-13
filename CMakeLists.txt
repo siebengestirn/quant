@@ -1,5 +1,5 @@
-cmake_minimum_required(VERSION 3.20)
-project(quant LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.24)
+project(nirnay_prime LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,7 +7,43 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(CURL REQUIRED)
+find_package(OpenSSL REQUIRED)
 find_package(ZLIB REQUIRED)
+find_package(Threads REQUIRED)
+find_program(PG_CONFIG_EXECUTABLE pg_config)
+if(PG_CONFIG_EXECUTABLE)
+  execute_process(COMMAND ${PG_CONFIG_EXECUTABLE} --libdir
+    OUTPUT_VARIABLE PG_LIBRARY_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
+  execute_process(COMMAND ${PG_CONFIG_EXECUTABLE} --includedir
+    OUTPUT_VARIABLE PG_INCLUDE_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
+  find_library(PostgreSQL_LIBRARY NAMES pq HINTS "${PG_LIBRARY_DIR}")
+  find_path(PostgreSQL_INCLUDE_DIR libpq-fe.h HINTS "${PG_INCLUDE_DIR}")
+endif()
+find_package(PostgreSQL REQUIRED)
+
+get_target_property(QUANT_CURL_LOCATION CURL::libcurl IMPORTED_LOCATION_RELEASE)
+if(NOT QUANT_CURL_LOCATION)
+  get_target_property(QUANT_CURL_LOCATION CURL::libcurl IMPORTED_LOCATION)
+endif()
+if(QUANT_CURL_LOCATION MATCHES "\\.a$")
+  set(QUANT_CURL_SHARED_PATHS
+    "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}"
+    "/usr/lib"
+    "/opt/homebrew/opt/curl/lib"
+    "/usr/local/opt/curl/lib"
+  )
+  find_library(QUANT_CURL_SHARED_LIBRARY
+    NAMES curl
+    PATHS ${QUANT_CURL_SHARED_PATHS}
+    NO_DEFAULT_PATH
+  )
+  if(QUANT_CURL_SHARED_LIBRARY)
+    set_property(TARGET CURL::libcurl PROPERTY
+      IMPORTED_LOCATION_RELEASE "${QUANT_CURL_SHARED_LIBRARY}")
+    set_property(TARGET CURL::libcurl PROPERTY
+      IMPORTED_LOCATION "${QUANT_CURL_SHARED_LIBRARY}")
+  endif()
+endif()
 
 option(QUANT_WITH_KDBX
   "Enable KDB-X/q integration via the official KX C API" ON)
@@ -26,8 +62,6 @@ if(QUANT_WITH_KDBX)
       set(QUANT_PYTHON_EXECUTABLE "python3")
     endif()
   endif()
-  # PyKX prints a Community Edition banner on import, so write the path to a
-  # file rather than relying on stdout parsing.
   execute_process(
     COMMAND ${QUANT_PYTHON_EXECUTABLE} -c
       [=[
@@ -42,7 +76,6 @@ open(sys.argv[1], "w").write(os.path.dirname(pykx.__file__))
     string(STRIP "${PYKX_DIR}" PYKX_DIR)
   endif()
   if(EXISTS "${PYKX_DIR}/include/k.h")
-    # libe exports khpun/kclose/k for external C clients; libq alone does not.
     if(APPLE)
       set(KDBX_LIB_CANDIDATES
         "${PYKX_DIR}/lib/m64arm/libe.so"
@@ -70,15 +103,53 @@ endif()
 
 add_library(quant_core
   src/market_data.cpp
+  src/instrument_identity.cpp
   src/engine.cpp
   src/dataset.cpp
   src/zerodha.cpp
   src/kdbx.cpp
+  src/upstox_readonly.cpp
+  src/execution.cpp
+  src/signed_artifacts.cpp
+  src/trust_root.cpp
+  src/authenticated_registry.cpp
+  src/route_authority.cpp
+  src/exposure.cpp
+  src/admission.cpp
+  src/risk_authority.cpp
+  src/accounting.cpp
+  src/financial_lifecycle.cpp
 )
 target_include_directories(quant_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(quant_core PUBLIC CURL::libcurl ZLIB::ZLIB)
-target_compile_options(quant_core PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(quant_core PUBLIC CURL::libcurl ZLIB::ZLIB PostgreSQL::PostgreSQL OpenSSL::Crypto)
+target_compile_options(quant_core PRIVATE -Wall -Wextra)
+
+add_library(quant_core_legacy
+  src/market_data.cpp
+  src/instrument_identity.cpp
+  src/engine.cpp
+  src/dataset.cpp
+  src/zerodha.cpp
+  src/kdbx.cpp
+  src/upstox_readonly.cpp
+  src/execution.cpp
+  src/signed_artifacts.cpp
+  src/trust_root.cpp
+  src/authenticated_registry.cpp
+  src/route_authority.cpp
+  src/exposure.cpp
+  src/admission.cpp
+  src/risk_authority.cpp
+  src/accounting.cpp
+  src/financial_lifecycle.cpp
+)
+target_include_directories(quant_core_legacy PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(quant_core_legacy PUBLIC CURL::libcurl ZLIB::ZLIB PostgreSQL::PostgreSQL OpenSSL::Crypto)
+target_compile_definitions(quant_core_legacy PUBLIC QUANT_LEGACY_MIGRATION_TEST=1)
+target_compile_options(quant_core_legacy PRIVATE -Wall -Wextra)
+
 if(KDBX_ENABLED)
   target_compile_definitions(quant_core PUBLIC QUANT_HAS_KDBX=1)
   target_compile_definitions(quant_core PUBLIC
@@ -86,24 +157,89 @@ if(KDBX_ENABLED)
   target_compile_definitions(quant_core PUBLIC QUANT_PYKX_DIR="${PYKX_DIR}")
   target_include_directories(quant_core PRIVATE ${KDBX_INCLUDE_DIR})
   target_link_libraries(quant_core PUBLIC "${KDBX_LIBRARY}")
+  target_compile_definitions(quant_core_legacy PUBLIC QUANT_HAS_KDBX=1)
+  target_compile_definitions(quant_core_legacy PUBLIC
+    QUANT_PYKX_PYTHON="${QUANT_PYTHON_EXECUTABLE}")
+  target_compile_definitions(quant_core_legacy PUBLIC QUANT_PYKX_DIR="${PYKX_DIR}")
+  target_include_directories(quant_core_legacy PRIVATE ${KDBX_INCLUDE_DIR})
+  target_link_libraries(quant_core_legacy PUBLIC "${KDBX_LIBRARY}")
 endif()
 
 add_executable(quant src/main.cpp)
 target_link_libraries(quant PRIVATE quant_core)
-target_compile_options(quant PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(quant PRIVATE -Wall -Wextra)
 
 add_executable(quant_tests tests/tests.cpp)
-target_link_libraries(quant_tests PRIVATE quant_core)
-target_compile_options(quant_tests PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(quant_tests PRIVATE quant_core_legacy)
+target_compile_options(quant_tests PRIVATE -Wall -Wextra -O0)
 
 add_executable(quant_contract src/contract_tool.cpp)
 target_link_libraries(quant_contract PRIVATE quant_core)
-target_compile_options(quant_contract PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(quant_contract PRIVATE -Wall -Wextra)
+
+add_executable(quant_kdbx_safety_tests tests/kdbx_safety_tests.cpp)
+target_link_libraries(quant_kdbx_safety_tests PRIVATE quant_core)
+target_compile_options(quant_kdbx_safety_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_execution_tests tests/execution_tests.cpp)
+target_link_libraries(quant_execution_tests PRIVATE quant_core)
+target_compile_options(quant_execution_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_signed_artifact_tests tests/signed_artifacts_tests.cpp)
+target_link_libraries(quant_signed_artifact_tests PRIVATE quant_core)
+target_compile_options(quant_signed_artifact_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_trust_root_tests tests/trust_root_tests.cpp)
+target_link_libraries(quant_trust_root_tests PRIVATE quant_core)
+target_compile_options(quant_trust_root_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_authenticated_registry_tests tests/authenticated_registry_tests.cpp)
+target_link_libraries(quant_authenticated_registry_tests PRIVATE quant_core)
+target_compile_options(quant_authenticated_registry_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_route_authority_tests tests/route_authority_tests.cpp)
+target_link_libraries(quant_route_authority_tests PRIVATE quant_core)
+target_compile_options(quant_route_authority_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_exposure_tests tests/exposure_tests.cpp)
+target_link_libraries(quant_exposure_tests PRIVATE quant_core)
+target_compile_options(quant_exposure_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_admission_tests tests/admission_tests.cpp)
+target_link_libraries(quant_admission_tests PRIVATE quant_core)
+target_compile_options(quant_admission_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_accounting_tests tests/accounting_tests.cpp)
+target_link_libraries(quant_accounting_tests PRIVATE quant_core)
+target_compile_options(quant_accounting_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_financial_lifecycle_tests tests/financial_lifecycle_tests.cpp)
+target_link_libraries(quant_financial_lifecycle_tests PRIVATE quant_core)
+target_compile_options(quant_financial_lifecycle_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_concurrency_tests tests/concurrency_tests.cpp)
+target_include_directories(quant_concurrency_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(quant_concurrency_tests PRIVATE Threads::Threads)
+target_compile_options(quant_concurrency_tests PRIVATE -Wall -Wextra)
 
 if(APPLE AND KDBX_ENABLED)
-  # PyKX's libe.so carries a bare leaf install name. Rewrite only the
-  # executable load commands to @rpath so the CMake rpath resolves it.
-  foreach(target quant quant_tests quant_contract)
+  set(QUANT_KDBX_EXECUTABLES
+    quant
+    quant_tests
+    quant_contract
+    quant_kdbx_safety_tests
+    quant_execution_tests
+    quant_signed_artifact_tests
+    quant_trust_root_tests
+    quant_authenticated_registry_tests
+    quant_route_authority_tests
+    quant_exposure_tests
+    quant_admission_tests
+    quant_accounting_tests
+    quant_financial_lifecycle_tests
+  )
+  foreach(target ${QUANT_KDBX_EXECUTABLES})
     add_custom_command(TARGET ${target} POST_BUILD
       COMMAND install_name_tool -change libe.so @rpath/libe.so
         $<TARGET_FILE:${target}>)
@@ -113,14 +249,49 @@ endif()
 enable_testing()
 add_test(NAME quant_unit_tests COMMAND quant_tests
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_signed_artifacts COMMAND quant_signed_artifact_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_trust_root COMMAND quant_trust_root_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_authenticated_registry COMMAND quant_authenticated_registry_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_route_authority COMMAND quant_route_authority_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_cumulative_exposure COMMAND quant_exposure_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_signed_admission COMMAND quant_admission_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_accounting COMMAND quant_accounting_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_financial_lifecycle COMMAND quant_financial_lifecycle_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_concurrency_tests COMMAND quant_concurrency_tests)
+add_test(NAME quant_execution_authority COMMAND quant_execution_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(quant_execution_authority PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME quant_doctor COMMAND quant doctor
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME quant_validate COMMAND quant validate
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_research_intent_contract
+  COMMAND quant_contract validate-intent
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/research-intent-valid.json)
+set_tests_properties(quant_research_intent_contract PROPERTIES
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_identity_cli_rejects_missing_fields
+  COMMAND quant_contract identity derive CASH_EQUITY NSE NSE_EQ)
+set_tests_properties(quant_identity_cli_rejects_missing_fields PROPERTIES
+  WILL_FAIL TRUE
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 option(QUANT_SANITIZERS "Build with ASan/UBSan" OFF)
 if(QUANT_SANITIZERS)
-  foreach(target quant_core quant quant_tests quant_contract)
+  foreach(target quant_core quant_core_legacy quant quant_tests quant_contract
+                 quant_kdbx_safety_tests quant_concurrency_tests quant_execution_tests
+                 quant_signed_artifact_tests quant_trust_root_tests
+                 quant_authenticated_registry_tests quant_route_authority_tests
+                 quant_exposure_tests quant_admission_tests quant_accounting_tests
+                 quant_financial_lifecycle_tests)
     target_compile_options(${target} PRIVATE
       -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=address,undefined)

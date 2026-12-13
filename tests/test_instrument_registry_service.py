@@ -2,20 +2,13 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
-from test_loader_support import load_test_module
+from nirnay.identity import master as im
+from nirnay.identity import registry_service as service
+from nirnay.identity import snapshot_fetcher as fetcher
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "python"))
-im = load_test_module(
-    "instrument_master", ROOT / "python" / "instrument_master.py"
-)
-service = load_test_module(
-    "instrument_registry_service",
-    ROOT / "python" / "instrument_registry_service.py",
-)
 
 CID = "NSE-CASH-SERVICE-TEST"
 OLD_KEY = "TOKEN_OLD"
@@ -120,6 +113,22 @@ def test_historical_symbol_mapping_resolves_on_both_sides() -> None:
     assert old.established is True
     assert new.canonical_instrument_id == CID
     assert new.status == service.RESOLVED
+
+
+def test_identity_resolution_is_separate_from_freshness_eligibility() -> None:
+    """A historical identity can resolve without becoming trading-eligible."""
+    resolver = _service([_alias(im.PROVIDER_FYERS, OLD_KEY)])
+
+    state = resolver.resolve(
+        im.provider_alias(im.PROVIDER_FYERS, OLD_KEY), DAY, T1
+    )
+    gated = resolver.resolve_for(im.PROVIDER_FYERS, OLD_KEY, DAY, T1)
+
+    assert state is not None
+    assert state.canonical_instrument_id == CID
+    assert state.data_freshness == im.UNKNOWN
+    assert gated.status == service.STALE_DATA
+    assert gated.canonical_instrument_id is None
 
 
 def test_unknown_validity_is_refused() -> None:
@@ -329,7 +338,7 @@ def test_pinned_snapshots_do_not_claim_live_validity() -> None:
     """Default loading is offline and never asserts live effective dates."""
     provenance = ROOT / "governance" / "instrument-master-snapshots.json"
     meta = im.load_provenance(provenance)[im.PROVIDER_FYERS]
-    rows = im.observations_from_snapshots()
+    rows = fetcher.observations_from_snapshots()
     alias_row = next(
         row
         for row in rows

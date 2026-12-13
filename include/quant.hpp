@@ -30,8 +30,9 @@ namespace quant {
 
 class Journal;
 struct Event;
-struct PaperOrder;
+struct OrderIntent;
 struct DailyRiskState;
+struct RegistryRevision;
 
 // ---------------------------------------------------------------------------
 // Money: integer paise. Conversions are explicit to prevent unit confusion.
@@ -71,35 +72,27 @@ constexpr bool CheckedMultiply(int64_t left, int64_t right, int64_t* out) {
     *out = 0;
     return true;
   }
-#if defined(__SIZEOF_INT128__)
-  const __int128 product = static_cast<__int128>(left) * right;
-  if (product > std::numeric_limits<int64_t>::max() ||
-      product < std::numeric_limits<int64_t>::min()) {
+  const auto magnitude = [](int64_t value) {
+    return value < 0 ? uint64_t{0} - static_cast<uint64_t>(value)
+                     : static_cast<uint64_t>(value);
+  };
+  const uint64_t left_magnitude = magnitude(left);
+  const uint64_t right_magnitude = magnitude(right);
+  const bool negative = (left < 0) != (right < 0);
+  const uint64_t signed_max =
+      static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+  const uint64_t limit = signed_max + (negative ? uint64_t{1} : uint64_t{0});
+  if (left_magnitude > limit / right_magnitude)
     return false;
-  }
-  *out = static_cast<int64_t>(product);
-  return true;
-#else
-  if (left == -1 || right == -1) {
-    if (left == std::numeric_limits<int64_t>::min() ||
-        right == std::numeric_limits<int64_t>::min()) {
-      return false;
-    }
-  }
-  if (left > 0) {
-    if (right > 0 && left > std::numeric_limits<int64_t>::max() / right)
-      return false;
-    if (right < 0 && right < std::numeric_limits<int64_t>::min() / left)
-      return false;
+  const uint64_t product = left_magnitude * right_magnitude;
+  if (!negative) {
+    *out = static_cast<int64_t>(product);
+  } else if (product == signed_max + uint64_t{1}) {
+    *out = std::numeric_limits<int64_t>::min();
   } else {
-    if (right > 0 && left < std::numeric_limits<int64_t>::min() / right)
-      return false;
-    if (right < 0 && left < std::numeric_limits<int64_t>::max() / right)
-      return false;
+    *out = -static_cast<int64_t>(product);
   }
-  *out = left * right;
   return true;
-#endif
 }
 
 }  // namespace money_detail
@@ -217,11 +210,10 @@ bool IsCanonicalExchangeDate(std::string_view text);
 // Enumerations and configuration.
 // ---------------------------------------------------------------------------
 enum class Mode {
-  kDisabled,
-  kBacktest,
-  kPaper,
-  kReadOnlyBroker,
-  kLive,
+  kDisabled = 0,
+  kResearch = 1,
+  kReadOnlyBroker = 3,
+  kLive = 4,
 };
 
 // kUnknown is appended so serialized ordinals of the existing providers stay
@@ -236,7 +228,7 @@ enum class EventType {
   kOrder,
   kFill,
   kAccounting,
-  kPaperIntent,
+  kLegacyConditionalIntent,  // Ordinal retained for read-only legacy migration.
   kHeartbeat,
 };
 
@@ -274,6 +266,52 @@ struct KdbxStatus {
   bool pykx_present = false;
   bool connected = false;
   std::string detail;
+};
+
+struct ExchangeSession {
+  std::string calendar_id;
+  std::string session_id;
+  std::string market_date;
+  int64_t open_ms = 0;
+  int64_t close_ms = 0;
+  std::string status;
+};
+
+// A digest-pinned exchange-calendar artifact. Digest verification establishes
+// byte integrity only; exchange provenance remains deployment evidence.
+class ExchangeCalendar {
+ public:
+  static std::shared_ptr<const ExchangeCalendar> Load(
+      const std::string& path,
+      const std::string& expected_sha256,
+      bool allow_synthetic,
+      std::string* error);
+  bool SessionAt(int64_t now_ms,
+                 ExchangeSession* session,
+                 std::string* error) const;
+  bool CoversMarketDate(const std::string& market_date) const;
+  bool CoversMarketDateRange(const std::string& from_date,
+                             const std::string& to_date) const;
+  // Explicit NORMAL_OPEN market dates from the verified artifact, inclusive of
+  // both bounds. No weekday or other calendar inference is performed.
+  std::vector<std::string> ExpectedMarketDates(
+      const std::string& from_date,
+      const std::string& to_date) const;
+  const std::string& calendar_id() const {
+    return calendar_id_;
+  }
+  const std::string& source_sha256() const {
+    return source_sha256_;
+  }
+  bool synthetic() const {
+    return synthetic_;
+  }
+
+ private:
+  std::string calendar_id_;
+  std::string source_sha256_;
+  bool synthetic_ = false;
+  std::vector<ExchangeSession> sessions_;
 };
 
 struct Config {
@@ -315,6 +353,14 @@ struct Config {
   std::string history_raw_dir = "data/cache/raw";
   std::string report_dir = "data/reports";
   std::vector<std::string> index_symbols;
+  std::string exchange_calendar_path;
+  std::string exchange_calendar_sha256;
+  bool allow_synthetic_exchange_calendar = false;
+  // Explicit market-data entitlement reference recorded by the operator
+  // (R9-017). Empty means UNBOUND: production quotes fetched without an
+  // entitlement reference stay inadmissible downstream. Never a credential.
+  std::string market_data_entitlement_ref;
+  std::shared_ptr<const ExchangeCalendar> exchange_calendar;
   KdbxConfig kdbx;
 };
 
@@ -401,7 +447,50 @@ enum class InstrumentClass {
   kDerivative,
   kSme,
   kOther,
+  // Taxonomy-aligned values (R9-014/R9-023), appended after the legacy
+  // coarse values so universe-CSV ordinals written for existing classes are
+  // unchanged. The legacy values are retained only for migration of those
+  // persisted ordinals; production assignment uses the aligned values,
+  // whose canonical names match python nirnay.identity.taxonomy exactly.
+  kCashEquity,
+  kEquityFuture,
+  kEquityOption,
+  kCurrencyFuture,
+  kCurrencyOption,
+  kCommodityFuture,
+  kCommodityOption,
+  kOtherApproved,
 };
+
+// Explicit per-field disposition vocabulary, mirroring
+// python nirnay.identity.taxonomy.FieldDisposition. An inapplicable field
+// is never represented by a fabricated numeric zero.
+enum class FieldDisposition {
+  kSupported,
+  kNotApplicable,
+  kNotProvided,
+  kNotEntitled,
+  kUnknown,
+  kInvalid,
+};
+const char* FieldDispositionName(FieldDisposition disposition);
+// Canonical taxonomy name for an aligned class, or nullptr for legacy
+// coarse classes and kUnknown (no taxonomy name is invented for them).
+const char* TaxonomyInstrumentClassName(InstrumentClass instrument_class);
+bool IsTaxonomyAlignedInstrumentClass(InstrumentClass instrument_class);
+// Strict taxonomy-name lookup (the ten canonical Python names only).
+bool InstrumentClassFromTaxonomyName(std::string_view name,
+                                     InstrumentClass* out);
+// Explicit migration for legacy universe-CSV ordinals: the coarse cash
+// buckets (kEquity/kSme/kOther) written for NSE_EQ cash records map to
+// kCashEquity; every other value is returned unchanged.
+InstrumentClass MigrateLegacyInstrumentClass(InstrumentClass instrument_class);
+// Analytics-field disposition for a class, mirroring taxonomy
+// applicable_fields exactly for aligned classes. Legacy coarse classes,
+// kUnknown, kOtherApproved, and unrecognised field names fail closed to
+// kUnknown.
+FieldDisposition ApplicableFieldDisposition(InstrumentClass instrument_class,
+                                            std::string_view field);
 
 // Identity contract (R9.0 Programme C). Provider symbols and provider keys are
 // versioned aliases: they may be renamed or reassigned by the provider and are
@@ -461,12 +550,27 @@ struct Quote {
       0;  // system clock UTC, audit chronology only; not a market event time.
   uint64_t sequence = 0;
   std::string quality;  // ok | stale | missing_depth | cross_provider_mismatch
+  // Explicit source provenance (R9-017). A Provider enum is a label, not
+  // evidence. Trusted ingestion binds an observation to the exact raw
+  // payload bytes it was parsed from: provenance_capture_sha256 is the
+  // lowercase hex SHA-256 of those bytes, provenance_entitlement_ref names
+  // the entitlement under which the capture was made, and
+  // provenance_observed_at_ms is the wall-clock capture time in epoch ms.
+  // Empty/zero means UNBOUND and is inadmissible for production providers;
+  // partial provenance is invalid. Isolated synthetic fixtures are exempt
+  // only under the explicit isolated-test admission in SourceAdmissible.
+  std::string provenance_capture_sha256;
+  std::string provenance_entitlement_ref;
+  int64_t provenance_observed_at_ms = 0;
 };
 
 // The one admissibility gate shared by every C++ market-data boundary. A
 // provider enum is metadata carried by an observation, NOT proof of its
-// provenance. Trusted ingestion must bind observations to immutable raw
-// payload evidence; this gate alone does not establish source authenticity.
+// provenance (R9-017). Production providers must additionally carry bound
+// provenance: a well-formed capture SHA-256 over the exact raw payload
+// bytes, an explicit entitlement reference, and a positive capture time.
+// The digest proves byte integrity of the named capture only; origin
+// authenticity and entitlement validity remain qualification evidence.
 //
 // isolated_test_admission defaults to false and is the only narrow exception:
 // it admits kSynthetic solely for a SELFTEST-marked quote whose canonical id
@@ -474,6 +578,15 @@ struct Quote {
 // isolated q instance in verified test mode may set the private client flag
 // that enables it.
 bool IsolatedTestAdmissibleQuote(const Quote& source);
+// Shared R9-017 capture-provenance contract for quotes and bars. When
+// required is true all three fields must be present and well-formed; when
+// false, absent provenance is accepted but partial or malformed provenance
+// is still rejected.
+bool ValidateCaptureProvenance(const std::string& capture_sha256,
+                              const std::string& entitlement_ref,
+                              int64_t observed_at_ms,
+                              bool required,
+                              std::string* reason);
 bool SourceAdmissible(const Quote& source,
                       std::string* reason,
                       bool isolated_test_admission = false);
@@ -487,6 +600,12 @@ struct Candle {
   double volume = 0.0;
   int64_t open_interest = -1;  // -1 means unavailable, 0 is a real zero.
   int64_t timestamp_ms = 0;
+  // Bar source provenance (R9-017), same contract as Quote: the SHA-256 of
+  // the exact raw payload bytes the bar was parsed from, the entitlement
+  // reference, and the wall-clock capture time. Empty/zero is UNBOUND.
+  std::string provenance_capture_sha256;
+  std::string provenance_entitlement_ref;
+  int64_t provenance_observed_at_ms = 0;
 };
 
 struct FeatureSet {
@@ -515,23 +634,6 @@ struct Signal {
   FeatureSet features;
   bool tradable = false;
   std::string rejection_reason;
-};
-
-struct OrderRequest {
-  std::string symbol;
-  std::string provider_key;
-  OrderSide side = OrderSide::kBuy;
-  int quantity = 0;
-  double limit_price = 0.0;
-  std::string client_order_id;
-};
-
-struct OrderResult {
-  bool accepted = false;
-  bool simulated = false;
-  std::string broker_order_id;
-  std::string status;
-  std::string message;
 };
 
 struct Position {
@@ -613,7 +715,7 @@ class CostAggregator {
                          const std::string& session);
 
   // Records a committed execution's DP entitlement. Estimation never mutates
-  // this state; only an actual or simulated recognised execution may do so.
+  // this state; only an externally evidenced recognised execution may do so.
   // dp_applicable reports whether this execution is the first qualifying
   // delivery sell for the scrip/session.
   bool RecognizeExecution(const std::string& symbol,
@@ -817,7 +919,7 @@ class RiskAuthorization {
   const std::string& canonical_instrument_id() const {
     return canonical_instrument_id_;
   }
-  bool Verify(const PaperOrder& order,
+  bool Verify(const OrderIntent& order,
               const Config& config,
               int64_t now_ms,
               std::string* error) const;
@@ -838,7 +940,11 @@ class RiskAuthorization {
   std::string venue_;
   std::string listing_id_;
   Provider market_data_source_ = Provider::kUnknown;
-  int64_t market_data_version_ = 0;
+  uint64_t market_data_version_ = 0;
+  // R9-017 provenance bound into the signature at authorization time.
+  std::string market_data_capture_sha256_;
+  std::string market_data_entitlement_ref_;
+  int64_t market_data_observed_at_ms_ = 0;
   std::string symbol_;
   OrderSide side_ = OrderSide::kBuy;
   int quantity_ = 0;
@@ -862,6 +968,9 @@ struct DailyRiskState {
   Money low_equity;
   Money realized_pnl;
   Money unrealized_pnl;
+  // Runtime authorization gate; established only by clean initialization or
+  // successful journal reconstruction, never inferred from process startup.
+  bool recovery_verified = false;
   bool halted = false;
   std::string halt_reason;
 };
@@ -948,7 +1057,7 @@ struct SizingResult {
   std::string reason;
 };
 
-// Single authoritative sizing calculation shared by risk, backtest and paper.
+// Single authoritative sizing calculation shared by risk and order admission.
 // Uses current verified equity, available cash, reserves, drawdown and costs.
 SizingResult SizePosition(const Config& config,
                           const Portfolio& portfolio,
@@ -971,7 +1080,7 @@ class RiskEngine {
   RiskAuthorization Authorize(const Signal& signal,
                               const Quote& quote,
                               const Portfolio& portfolio,
-                              const PaperOrder& order,
+                              const OrderIntent& order,
                               int64_t now_ms);
   const DailyRiskState& daily_state() const {
     return *state_;
@@ -981,8 +1090,11 @@ class RiskEngine {
   }
 
  private:
+  void InitializeAuthority();
   Config config_;
   std::shared_ptr<DailyRiskState> state_;
+  std::shared_ptr<const ExchangeCalendar> exchange_calendar_;
+  std::string exchange_calendar_error_;
   Journal* journal_ = nullptr;
   std::shared_ptr<std::recursive_mutex> authority_lock_ =
       std::make_shared<std::recursive_mutex>();
@@ -998,56 +1110,12 @@ double VolumeBreakoutScore(const FeatureSet& features);
 double RegimeScore(const std::vector<Candle>& index_candles);
 double EnsembleScore(const FeatureSet& features, double regime);
 
-struct BacktestMetrics {
-  int trades = 0;
-  int wins = 0;
-  int open_positions = 0;
-  Money gross_pnl;
-  Money net_pnl;
-  Money realized_pnl;
-  Money unrealized_pnl;
-  Money brokerage;
-  Money statutory;
-  Money slippage;
-  Money max_drawdown;
-  bool terminal_liquidation_requested = false;
-  bool terminal_liquidation_completed = false;
-  bool terminal_liquidation_failed = false;
-  int terminal_open_positions = 0;
-  bool halted = false;
-  std::string profit_factor_status = "UNDEFINED";
-  std::string cost_to_gross_status = "NOT_MEANINGFUL";
-  std::vector<std::string> warnings;
-  std::vector<std::string> audit;
-  double sharpe = 0.0;
-  double sortino = 0.0;
-  double profit_factor = 0.0;
-  double cost_to_gross = 0.0;
-  double final_equity = 0.0;
-};
-
-// Conservative long-stop fill: if the stop was crossed, assume the adverse
-// path occurred before any favourable move. A gap-down fills at the open.
-Money ConservativeStopFill(double entry_price,
-                           const Candle& candle,
-                           double stop_fraction = 0.05);
-
-// First session strictly after the given date, in an instrument's own series.
-size_t NextSessionIndex(const std::vector<Candle>& series,
-                        const std::string& date);
-
-// Average volume from observations strictly before the given index.
-double PriorAverageVolume(const std::vector<Candle>& series,
-                          size_t index,
-                          size_t window = 20);
-
-BacktestMetrics RunBacktest(
-    const std::map<std::string, std::vector<Candle>>& history,
-    const Config& config);
 std::vector<double> BootstrapSharpeCI(const std::vector<double>& returns,
                                       uint64_t seed,
                                       size_t draws = 1000);
-double DeflatedSharpe(double sharpe, size_t trials, size_t observations);
+double ConservativeSharpeHaircut(double sharpe,
+                                 size_t trials,
+                                 size_t observations);
 
 // ---------------------------------------------------------------------------
 // Append-only journal with checksums, ids and deterministic replay.
@@ -1119,12 +1187,17 @@ class Journal {
 
  private:
   std::string path_;
+  std::string journal_name_;
   uint64_t next_sequence_ = 1;
   size_t size_ = 0;
   bool healthy_ = false;
   bool locked_ = false;
   std::thread::id writer_thread_;
   int lock_fd_ = -1;
+  int dir_fd_ = -1;
+  int append_fd_ = -1;
+  dev_t journal_device_ = 0;
+  ino_t journal_inode_ = 0;
 };
 
 // KDB-X is a materialised analytical projection of the C++ journal. A
@@ -1196,9 +1269,9 @@ class MarketDataPipeline {
   Journal* journal_;
 };
 
-// Paper execution is a local simulation. It never contacts a broker order
-// endpoint and never requires a live trading session.
-enum class PaperOrderState {
+// External order states represent route evidence, including ambiguity. They
+// never authorize a state transition by themselves.
+enum class ExternalOrderState {
   kIntent,
   kRiskApproved,
   kSubmitted,
@@ -1211,7 +1284,7 @@ enum class PaperOrderState {
   kExpired,
   kAmbiguous,
 };
-const char* PaperOrderStateName(PaperOrderState state);
+const char* ExternalOrderStateName(ExternalOrderState state);
 
 // One versioned fill identity, used by live application and by replay. The
 // reducer below is the only place that mutates order fill accumulators.
@@ -1224,7 +1297,7 @@ struct FillRecord {
   int64_t price_paise = 0;
   int64_t notional_paise = 0;
 };
-struct PaperOrder {
+struct OrderIntent {
   std::string id;
   std::string symbol;
   OrderSide side = OrderSide::kBuy;
@@ -1232,7 +1305,7 @@ struct PaperOrder {
   int filled_quantity = 0;
   Money limit_price;
   Money average_fill;
-  PaperOrderState state = PaperOrderState::kIntent;
+  ExternalOrderState state = ExternalOrderState::kIntent;
   struct Fill {
     std::string id;
     int quantity = 0;
@@ -1255,71 +1328,6 @@ struct PaperOrder {
   size_t posted_fill_count = 0;
   std::string reason;
   std::vector<std::string> audit;
-};
-
-class PaperBroker {
- public:
-  PaperBroker(Config config,
-              Journal* journal,
-              std::shared_ptr<Portfolio> portfolio,
-              std::shared_ptr<DailyRiskState> risk_state = nullptr);
-  PaperOrder* CreateIntent(const std::string& symbol,
-                           OrderSide side,
-                           int quantity,
-                           Money limit_price,
-                           std::string* error);
-  bool RiskApprove(const std::string& id,
-                   const RiskAuthorization& authorization,
-                   const Quote& market_snapshot,
-                   int64_t now_ms,
-                   std::string* error);
-  bool Reject(const std::string& id,
-              const std::string& reason,
-              std::string* error);
-  bool Submit(const std::string& id, std::string* error);
-  bool Acknowledge(const std::string& id, std::string* error);
-  bool ApplyQuote(const std::string& id,
-                  const Quote& quote,
-                  int64_t now_ms,
-                  std::string* error);
-  bool Cancel(const std::string& id, std::string* error);
-  bool Expire(const std::string& id, std::string* error);
-  bool MarkAmbiguous(const std::string& id, std::string* error);
-  bool ResolveAmbiguous(const std::string& id,
-                        PaperOrderState resolved_state,
-                        const std::string& operator_id,
-                        const std::string& reason,
-                        std::string* error);
-  bool Reconcile(const std::string& id, std::string* error);
-  bool RehydrateFromJournal(std::string* error);
-  const PaperOrder* Find(const std::string& id) const;
-  void ShareAuthorityLock(std::shared_ptr<std::recursive_mutex> lock) {
-    authority_lock_ = std::move(lock);
-  }
-  size_t order_count() const {
-    return orders_.size();
-  }
-
- private:
-  bool ApplyFillRecord(PaperOrder* order,
-                       const FillRecord& fill,
-                       std::string* error);
-  bool Transition(PaperOrder* order,
-                  PaperOrderState state,
-                  const std::string& reason,
-                  std::string* error,
-                  const PaperOrder::Fill* fill = nullptr);
-  Config config_;
-  Journal* journal_;
-  std::shared_ptr<Portfolio> portfolio_;
-  std::shared_ptr<DailyRiskState> risk_state_;
-  std::map<std::string, PaperOrder> orders_;
-  std::set<std::string> posted_ids_;
-  std::set<std::string> consumed_authorizations_;
-  std::set<std::string> all_fill_ids_;
-  std::shared_ptr<std::recursive_mutex> authority_lock_ =
-      std::make_shared<std::recursive_mutex>();
-  uint64_t next_id_ = 1;
 };
 
 // ---------------------------------------------------------------------------
@@ -1388,7 +1396,7 @@ class Json {
 bool ParseFillRecord(const Json& payload, FillRecord* out, std::string* error);
 Json::Object FillRecordJson(const FillRecord& record);
 bool ValidateFillRecord(const FillRecord& record,
-                        const PaperOrder& order,
+                        const OrderIntent& order,
                         std::string* error);
 
 // ---------------------------------------------------------------------------
@@ -1460,6 +1468,15 @@ struct FeedStatus {
 // parsed and unmapped; parsed splits into the remaining disposition buckets.
 // The census is built from the raw provider array, before any filtering, so a
 // record can never disappear without an explicit disposition.
+struct UniverseDisposition {
+  size_t index = 0;
+  std::string provider_key;
+  std::string trading_symbol;
+  std::string disposition;
+  std::string reason;
+  std::string record_sha256;
+};
+
 struct UniverseCensus {
   size_t records_received = 0;
   size_t records_parsed = 0;
@@ -1469,17 +1486,37 @@ struct UniverseCensus {
   size_t records_invalid = 0;
   size_t records_out_of_scope = 0;
   size_t records_quarantined = 0;
+  std::vector<UniverseDisposition> dispositions;
+  bool disposition_ledger_required = false;
+  std::string disposition_sha256;
+  std::string raw_capture_sha256;
+  std::string raw_capture_path;
+  bool ledger_reconciles() const;
   bool reconciles() const {
-    return records_received == records_parsed + records_unmapped &&
-           records_parsed == records_supported + records_ambiguous +
-                                 records_invalid + records_out_of_scope +
-                                 records_quarantined;
+    const bool aggregate =
+        records_received == records_parsed + records_unmapped &&
+        records_parsed == records_supported + records_ambiguous +
+                             records_invalid + records_out_of_scope +
+                             records_quarantined;
+    return aggregate &&
+           (!disposition_ledger_required || ledger_reconciles());
   }
 };
 UniverseCensus BuildUniverseCensus(const std::vector<Instrument>& instruments);
 // Classifies the exact raw BOD array. Suspended provider keys are quarantined.
 UniverseCensus BuildRawUniverseCensus(
     const Json& raw_records, const std::set<std::string>& suspended_keys = {});
+Json UniverseDispositionLedgerJson(const UniverseCensus& census);
+std::string UniverseDispositionDigest(const UniverseCensus& census);
+std::string HistorySourceProvenance(const UniverseCensus* raw_census);
+struct UniverseSourceCapture {
+  std::string sha256;
+  std::string path;
+};
+UniverseSourceCapture PreserveUniverseSourceCapture(
+    const std::string& directory,
+    const std::string& compressed_bytes,
+    std::string* error);
 
 struct UniverseResult {
   std::vector<Instrument> instruments;
@@ -1542,7 +1579,9 @@ struct HistoryParseResult {
   std::vector<std::string> errors;
 };
 HistoryParseResult BuildHistoryCsv(const Json& candles,
-                                   const std::string& symbol);
+                                   const std::string& symbol,
+                                   const std::string& requested_from = "",
+                                   const std::string& requested_to = "");
 bool PublishHistoryFile(const std::string& path,
                         const std::string& content,
                         std::string* error);
@@ -1561,6 +1600,7 @@ struct HistorySyncOutcome {
   bool sessions_present = false;
   bool publication_ok = false;
   bool calendar_verified = false;
+  bool identity_complete = true;
   size_t expected = 0;
   size_t fetched = 0;
 };
@@ -1598,24 +1638,33 @@ class MarketDataService {
   Journal* journal_;
 };
 
-// Compatibility alias only. Provider symbols/keys are versioned aliases; the
-// W1 canonical_instrument_id is the primary identity and is copied from the
-// matched instrument master record, never derived from an alias at quote time.
+struct RegistryRevision;
+struct ResolutionProof;
+
+// Compatibility alias only. Provider symbols/keys are versioned aliases and
+// never establish canonical identity; quote identity requires a v2 proof.
 std::string ProvisionalPermanentId(const std::string& symbol,
                                    const std::string& provider_key);
 void ProvisionalVenueIdentity(const std::string& provider_key,
                               std::string* venue,
                               std::string* listing_id);
-// Resolve a provider key/symbol to its master record. nullptr means the
-// observation is unattributed and its canonical identity remains unknown.
-const Instrument* ResolveQuoteInstrument(
-    const std::vector<Instrument>& instruments,
-    const std::string& symbol,
-    const std::string& provider_key);
+// Resolve a provider key to a structured identity proof. Unresolved,
+// ambiguous, stale and version-mismatched results fail closed.
+bool ResolveQuoteInstrument(const RegistryRevision& revision,
+                            const std::string& provider,
+                            const std::string& provider_key,
+                            const std::string& market_date,
+                            int64_t known_at_utc_ns,
+                            ResolutionProof* out,
+                            std::string* error);
 Quote NormalizeUpstoxQuote(const Json& item,
                            const std::string& symbol,
                            const std::string& provider_key,
                            const Instrument* matched = nullptr);
+Quote NormalizeUpstoxQuote(const Json& item,
+                           const std::string& symbol,
+                           const std::string& provider_key,
+                           const ResolutionProof* proof);
 double SpreadBps(const Quote& quote);
 bool IsStale(const Quote& quote, int64_t now_ms, int max_age_seconds);
 bool IsStaleProviderUpdate(const Quote& quote,
@@ -1636,6 +1685,13 @@ std::vector<Instrument> ApplyEligibility(
 // C API (k.h) over loopback IPC. Only whitelisted .quant.* functions may be
 // invoked; arbitrary q expressions are never accepted from callers.
 // ---------------------------------------------------------------------------
+enum class KdbxWriteStatus {
+  kNotAttempted,
+  kApplied,
+  kDuplicateIdentical,
+  kRejected
+};
+
 class KdbxClient {
  public:
   explicit KdbxClient(KdbxConfig config);
@@ -1647,6 +1703,7 @@ class KdbxClient {
   bool Connect(std::string* error);
   void Disconnect();
   bool connected() const;
+  KdbxWriteStatus last_write_status() const;
 
   bool Reset(std::string* error);
   bool IngestQuote(const Quote& quote,
@@ -1674,6 +1731,23 @@ class KdbxClient {
   std::unique_ptr<Impl> impl_;
 };
 
+class KdbxMarketDataPublisher final : public MarketDataPublisher {
+ public:
+  explicit KdbxMarketDataPublisher(KdbxClient& client) : client_(client) {
+  }
+  bool PublishQuote(const Quote& quote,
+                    uint64_t sequence,
+                    const std::string& event_id,
+                    std::string* error) override;
+  bool PublishBar(const Candle& candle,
+                  const std::string& symbol,
+                  const std::string& canonical_instrument_id,
+                  std::string* error) override;
+
+ private:
+  KdbxClient& client_;
+};
+
 // ---------------------------------------------------------------------------
 // Zerodha execution adapter. Read-only operations are supported; all order
 // submission paths are hard-locked and never reach the network.
@@ -1698,12 +1772,10 @@ class ZerodhaGateway {
  public:
   ZerodhaGateway(Config config, Journal* journal);
   bool ReadOnlyConnectivity(std::string* detail, std::string* error) const;
-  OrderResult Submit(const OrderRequest& request) const;  // Always locked.
   std::string ComplianceGate() const;
 
  private:
   Config config_;
-  Journal* journal_;
 };
 
 // ---------------------------------------------------------------------------
@@ -1798,6 +1870,13 @@ void PopulateHistoryContractIdentities(
     const std::vector<Instrument>& targets,
     const std::vector<std::string>& index_symbols,
     DatasetExpectations* contract);
+void ResolveHistoryContractIdentities(
+    const RegistryRevision& revision,
+    const std::string& market_date,
+    int64_t known_at_utc_ns,
+    const std::vector<Instrument>& targets,
+    const std::vector<std::string>& index_symbols,
+    DatasetExpectations* contract);
 
 Json::Object DatasetExpectationsJson(const DatasetExpectations& expected);
 std::string CanonicalDatasetExpectations(const DatasetExpectations& expected);
@@ -1807,6 +1886,9 @@ bool ValidateDatasetExpectations(const DatasetExpectations& expected,
 bool ParseDatasetExpectations(const Json& value,
                               DatasetExpectations* expected,
                               std::string* error);
+// Resolve one manifest-verified generation, or a legacy directory when no
+// CURRENT pointer exists. A malformed pointer fails closed with an empty path.
+std::string ActiveHistoryDirectory(const std::string& history_dir);
 bool ReadDatasetExpectations(const std::string& history_dir,
                              DatasetExpectations* expected,
                              std::string* error);
@@ -1816,6 +1898,15 @@ bool WriteDatasetContract(const std::string& history_dir,
 bool WriteDatasetManifest(const std::string& history_dir,
                           const DatasetExpectations& expected,
                           std::string* error);
+bool WriteDatasetContractWithIdentity(const std::string& history_dir,
+                                      const DatasetExpectations& expected,
+                                      const ResolutionProof& proof,
+                                      const RegistryRevision& revision,
+                                      std::string* error);
+bool VerifyDatasetIdentitySidecar(const std::string& history_dir,
+                                  const ResolutionProof& proof,
+                                  const RegistryRevision& revision,
+                                  std::string* error);
 
 // Verification without authoritative expectations is never COMPLETE.
 DatasetVerification VerifyDataset(const std::string& history_dir,

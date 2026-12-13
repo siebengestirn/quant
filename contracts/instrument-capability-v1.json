@@ -1,0 +1,37 @@
+{
+  "capabilities": {
+    "offline_derivation_conformance": {
+      "classes": [
+        "CASH_EQUITY",
+        "ETF",
+        "INDEX",
+        "EQUITY_FUTURE",
+        "EQUITY_OPTION",
+        "CURRENCY_FUTURE",
+        "CURRENCY_OPTION",
+        "COMMODITY_FUTURE",
+        "COMMODITY_OPTION",
+        "OTHER_APPROVED"
+      ],
+      "status": "IN_SCOPE_SYNTHETIC_FIXTURE_CONFORMANCE"
+    },
+    "offline_registry_resolution": {
+      "status": "IN_SCOPE_VERSIONED_PROOF_CONFORMANCE"
+    },
+    "paper_execution": {
+      "status": "OUT_OF_SCOPE_UNQUALIFIED"
+    },
+    "per_class_analytics_qualification": {
+      "status": "OUT_OF_SCOPE"
+    },
+    "production_execution": {
+      "status": "DISABLED_UNQUALIFIED"
+    },
+    "q_storage_projection": {
+      "status": "OUT_OF_SCOPE_FOLLOW_UP"
+    }
+  },
+  "schema_version": 1,
+  "status": "OFFLINE_CONTRACT_DEVELOPMENT_ONLY",
+  "title": "Instrument identity capability boundary v1"
+}

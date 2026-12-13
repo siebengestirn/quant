@@ -3,6 +3,7 @@
 #include <curl/curl.h>
 #include <zlib.h>
 
+#include <atomic>
 #include <cerrno>
 #include <charconv>
 #include <chrono>
@@ -72,6 +73,67 @@ bool IsolatedTestAdmissibleQuote(const Quote& source) {
          source.canonical_instrument_id.rfind("NSE-CASH-BENCHMARK", 0) == 0;
 }
 
+namespace {
+
+bool CaptureDigestWellFormed(std::string_view digest) {
+  if (digest.size() != 64)
+    return false;
+  for (const char c : digest) {
+    const bool digit = c >= '0' && c <= '9';
+    const bool lower_hex = c >= 'a' && c <= 'f';
+    if (!digit && !lower_hex)
+      return false;
+  }
+  return true;
+}
+
+bool EntitlementRefWellFormed(std::string_view ref) {
+  if (ref.empty() || ref.size() > 128)
+    return false;
+  for (const unsigned char c : ref) {
+    if (c <= ' ' || c == 127)
+      return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+bool ValidateCaptureProvenance(const std::string& capture_sha256,
+                               const std::string& entitlement_ref,
+                               int64_t observed_at_ms,
+                               bool required,
+                               std::string* reason) {
+  auto fail = [reason](const std::string& text) {
+    if (reason)
+      *reason = text;
+    return false;
+  };
+  const bool capture_present = !capture_sha256.empty();
+  const bool entitlement_present = !entitlement_ref.empty();
+  const bool observed_present = observed_at_ms != 0;
+  const bool all_present =
+      capture_present && entitlement_present && observed_present;
+  const bool any_present =
+      capture_present || entitlement_present || observed_present;
+  if (!all_present) {
+    if (required)
+      return fail(
+          "market data provenance is unbound: capture digest, "
+          "entitlement reference and observed-at time are required");
+    if (any_present)
+      return fail("partial market data provenance is invalid");
+    return true;
+  }
+  if (!CaptureDigestWellFormed(capture_sha256))
+    return fail("provenance capture digest must be a lowercase hex SHA-256");
+  if (!EntitlementRefWellFormed(entitlement_ref))
+    return fail("provenance entitlement reference is malformed");
+  if (!(observed_at_ms > 0))
+    return fail("provenance observed-at time must be positive");
+  return true;
+}
+
 bool SourceAdmissible(const Quote& source,
                       std::string* reason,
                       bool isolated_test_admission) {
@@ -94,6 +156,21 @@ bool SourceAdmissible(const Quote& source,
   } else if (const char* provider_reason =
                  InadmissibleProviderReason(source.source)) {
     return fail(provider_reason);
+  }
+  // R9-017: a provider label is not provenance. Production observations
+  // must bind the exact raw payload bytes (capture digest), the entitlement
+  // under which they were captured, and the wall-clock capture time.
+  // Partial provenance is invalid; only the narrow isolated-synthetic
+  // fixture path above is exempt from requiring it.
+  {
+    const bool isolated_fixture =
+        source.source == Provider::kSynthetic && isolated_test_admission;
+    std::string provenance_error;
+    if (!ValidateCaptureProvenance(source.provenance_capture_sha256,
+                                   source.provenance_entitlement_ref,
+                                   source.provenance_observed_at_ms,
+                                   !isolated_fixture, &provenance_error))
+      return fail(provenance_error);
   }
   if (source.canonical_instrument_id.empty())
     return fail("admissible market data requires a canonical instrument id");
@@ -160,14 +237,8 @@ bool ParseArray(std::string_view text, std::vector<std::string>* out) {
   return true;
 }
 
-std::string UtcSessionDate(int64_t now_ms) {
-  const time_t seconds = static_cast<time_t>(now_ms / 1000);
-  std::tm utc{};
-  gmtime_r(&seconds, &utc);
-  std::ostringstream oss;
-  oss << std::put_time(&utc, "%Y-%m-%d");
-  return oss.str();
-}
+constexpr const char* kRiskRecoveryRequired =
+    "risk persistence failure; successful recovery required";
 
 using money_detail::CheckedAdd;
 using money_detail::CheckedMultiply;
@@ -283,31 +354,52 @@ std::string HexEncode(std::string_view input) {
   return out;
 }
 
-std::string HexDecode(std::string_view input) {
+bool HexDecode(std::string_view input, std::string* out) {
+  if (out == nullptr || input.size() % 2 != 0)
+    return false;
   auto nibble = [](char c) -> int {
     if (c >= '0' && c <= '9')
       return c - '0';
     if (c >= 'a' && c <= 'f')
       return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F')
-      return c - 'A' + 10;
     return -1;
   };
-  std::string out;
-  for (size_t i = 0; i + 1 < input.size(); i += 2) {
+  std::string decoded;
+  decoded.reserve(input.size() / 2);
+  for (size_t i = 0; i < input.size(); i += 2) {
     const int hi = nibble(input[i]);
     const int lo = nibble(input[i + 1]);
     if (hi < 0 || lo < 0)
-      return "";
-    out.push_back(static_cast<char>((hi << 4) | lo));
+      return false;
+    decoded.push_back(static_cast<char>((hi << 4) | lo));
   }
-  return out;
+  *out = std::move(decoded);
+  return true;
 }
 
+constexpr size_t kMaxHttpResponseBytes = 8u * 1024u * 1024u;
+constexpr size_t kMaxDecompressedBytes = 64u * 1024u * 1024u;
+
+struct CurlResponseSink {
+  std::string* body = nullptr;
+  size_t received = 0;
+  bool exceeded = false;
+};
+
 size_t CurlWrite(void* contents, size_t size, size_t nmemb, void* userdata) {
+  auto* sink = static_cast<CurlResponseSink*>(userdata);
+  if (sink == nullptr || sink->body == nullptr ||
+      (size != 0 && nmemb > std::numeric_limits<size_t>::max() / size)) {
+    return 0;
+  }
   const size_t bytes = size * nmemb;
-  auto* body = static_cast<std::string*>(userdata);
-  body->append(static_cast<const char*>(contents), bytes);
+  if (bytes >
+      kMaxHttpResponseBytes - std::min(sink->received, kMaxHttpResponseBytes)) {
+    sink->exceeded = true;
+    return 0;
+  }
+  sink->body->append(static_cast<const char*>(contents), bytes);
+  sink->received += bytes;
   return bytes;
 }
 
@@ -414,10 +506,8 @@ std::string_view ModeName(Mode mode) {
   switch (mode) {
     case Mode::kDisabled:
       return "DISABLED";
-    case Mode::kBacktest:
-      return "BACKTEST";
-    case Mode::kPaper:
-      return "PAPER";
+    case Mode::kResearch:
+      return "RESEARCH";
     case Mode::kReadOnlyBroker:
       return "READ_ONLY_BROKER";
     case Mode::kLive:
@@ -427,10 +517,8 @@ std::string_view ModeName(Mode mode) {
 }
 
 Mode ParseMode(std::string_view text) {
-  if (text == "BACKTEST")
-    return Mode::kBacktest;
-  if (text == "PAPER")
-    return Mode::kPaper;
+  if (text == "RESEARCH")
+    return Mode::kResearch;
   if (text == "READ_ONLY_BROKER")
     return Mode::kReadOnlyBroker;
   if (text == "LIVE")
@@ -532,6 +620,14 @@ ConfigResult LoadConfig(const std::string& path) {
   c.http_timeout_seconds =
       static_cast<int>(IntegerOr(values, dat + "HTTP_TIMEOUT_SECONDS", 30));
   c.keychain_prefix = StringOr(values, dat + "KEYCHAIN_PREFIX", "NIRNAY_");
+  c.exchange_calendar_path =
+      StringOr(values, dat + "EXCHANGE_CALENDAR_PATH", "");
+  c.exchange_calendar_sha256 =
+      StringOr(values, dat + "EXCHANGE_CALENDAR_SHA256", "");
+  c.allow_synthetic_exchange_calendar =
+      BoolOr(values, dat + "ALLOW_SYNTHETIC_EXCHANGE_CALENDAR", false);
+  c.market_data_entitlement_ref =
+      StringOr(values, dat + "MARKET_DATA_ENTITLEMENT_REF", "");
 
   c.max_spread_bps = DoubleOr(values, exe + "MAX_SPREAD_BPS", 35.0);
   c.max_participation_fraction =
@@ -637,6 +733,26 @@ std::vector<std::string> ValidateConfig(const Config& config) {
   if (config.data_dir.empty() || config.journal_path.empty() ||
       config.report_dir.empty() || config.keychain_prefix.empty()) {
     errors.push_back("storage paths and keychain prefix must be non-empty");
+  }
+  if (config.exchange_calendar_path.empty() !=
+      config.exchange_calendar_sha256.empty()) {
+    errors.push_back(
+        "exchange calendar path and SHA-256 must be configured together");
+  }
+  if (!config.market_data_entitlement_ref.empty() &&
+      !EntitlementRefWellFormed(config.market_data_entitlement_ref)) {
+    errors.push_back("market data entitlement reference is malformed");
+  }
+  if ((config.live_trading_enabled || config.mode == Mode::kLive) &&
+      config.exchange_calendar == nullptr &&
+      config.exchange_calendar_path.empty()) {
+    errors.push_back("live mode requires a digest-pinned exchange calendar");
+  }
+  if ((config.live_trading_enabled || config.mode == Mode::kLive) &&
+      (config.allow_synthetic_exchange_calendar ||
+       (config.exchange_calendar != nullptr &&
+        config.exchange_calendar->synthetic()))) {
+    errors.push_back("synthetic exchange calendars are forbidden in live mode");
   }
   if (config.allow_margin || config.allow_short_selling) {
     errors.push_back(
@@ -1155,6 +1271,133 @@ bool ExecutionProfileSupported(ExecutionProfile profile) {
   return profile == ExecutionProfile::kDaily;
 }
 
+const char* FieldDispositionName(FieldDisposition disposition) {
+  switch (disposition) {
+    case FieldDisposition::kSupported:
+      return "SUPPORTED";
+    case FieldDisposition::kNotApplicable:
+      return "NOT_APPLICABLE";
+    case FieldDisposition::kNotProvided:
+      return "NOT_PROVIDED";
+    case FieldDisposition::kNotEntitled:
+      return "NOT_ENTITLED";
+    case FieldDisposition::kUnknown:
+      return "UNKNOWN";
+    case FieldDisposition::kInvalid:
+      return "INVALID";
+  }
+  return "UNKNOWN";
+}
+
+const char* TaxonomyInstrumentClassName(InstrumentClass instrument_class) {
+  switch (instrument_class) {
+    case InstrumentClass::kCashEquity:
+      return "CASH_EQUITY";
+    case InstrumentClass::kEtf:
+      return "ETF";
+    case InstrumentClass::kIndex:
+      return "INDEX";
+    case InstrumentClass::kEquityFuture:
+      return "EQUITY_FUTURE";
+    case InstrumentClass::kEquityOption:
+      return "EQUITY_OPTION";
+    case InstrumentClass::kCurrencyFuture:
+      return "CURRENCY_FUTURE";
+    case InstrumentClass::kCurrencyOption:
+      return "CURRENCY_OPTION";
+    case InstrumentClass::kCommodityFuture:
+      return "COMMODITY_FUTURE";
+    case InstrumentClass::kCommodityOption:
+      return "COMMODITY_OPTION";
+    case InstrumentClass::kOtherApproved:
+      return "OTHER_APPROVED";
+    case InstrumentClass::kUnknown:
+    case InstrumentClass::kEquity:
+    case InstrumentClass::kFund:
+    case InstrumentClass::kDerivative:
+    case InstrumentClass::kSme:
+    case InstrumentClass::kOther:
+      return nullptr;
+  }
+  return nullptr;
+}
+
+bool IsTaxonomyAlignedInstrumentClass(InstrumentClass instrument_class) {
+  return TaxonomyInstrumentClassName(instrument_class) != nullptr;
+}
+
+bool InstrumentClassFromTaxonomyName(std::string_view name,
+                                     InstrumentClass* out) {
+  if (out == nullptr)
+    return false;
+  struct Entry {
+    const char* name;
+    InstrumentClass value;
+  };
+  static constexpr Entry kEntries[] = {
+      {"CASH_EQUITY", InstrumentClass::kCashEquity},
+      {"ETF", InstrumentClass::kEtf},
+      {"INDEX", InstrumentClass::kIndex},
+      {"EQUITY_FUTURE", InstrumentClass::kEquityFuture},
+      {"EQUITY_OPTION", InstrumentClass::kEquityOption},
+      {"CURRENCY_FUTURE", InstrumentClass::kCurrencyFuture},
+      {"CURRENCY_OPTION", InstrumentClass::kCurrencyOption},
+      {"COMMODITY_FUTURE", InstrumentClass::kCommodityFuture},
+      {"COMMODITY_OPTION", InstrumentClass::kCommodityOption},
+      {"OTHER_APPROVED", InstrumentClass::kOtherApproved},
+  };
+  for (const Entry& entry : kEntries) {
+    if (name == entry.name) {
+      *out = entry.value;
+      return true;
+    }
+  }
+  return false;
+}
+
+InstrumentClass MigrateLegacyInstrumentClass(InstrumentClass instrument_class) {
+  switch (instrument_class) {
+    case InstrumentClass::kEquity:
+    case InstrumentClass::kSme:
+    case InstrumentClass::kOther:
+      return InstrumentClass::kCashEquity;
+    default:
+      return instrument_class;
+  }
+}
+
+FieldDisposition ApplicableFieldDisposition(InstrumentClass instrument_class,
+                                            std::string_view field) {
+  // Mirrors python taxonomy.applicable_fields for aligned classes. Every
+  // other input fails closed to UNKNOWN: no disposition is inferred from a
+  // legacy coarse class.
+  if (!IsTaxonomyAlignedInstrumentClass(instrument_class) ||
+      instrument_class == InstrumentClass::kOtherApproved)
+    return FieldDisposition::kUnknown;
+  const bool is_future = instrument_class == InstrumentClass::kEquityFuture ||
+                         instrument_class == InstrumentClass::kCurrencyFuture ||
+                         instrument_class == InstrumentClass::kCommodityFuture;
+  const bool is_option = instrument_class == InstrumentClass::kEquityOption ||
+                         instrument_class == InstrumentClass::kCurrencyOption ||
+                         instrument_class == InstrumentClass::kCommodityOption;
+  const bool is_derivative = is_future || is_option;
+  if (field == "close")
+    return FieldDisposition::kSupported;
+  if (field == "volume") {
+    if (instrument_class == InstrumentClass::kIndex)
+      return FieldDisposition::kUnknown;
+    return FieldDisposition::kSupported;
+  }
+  if (field == "open_interest")
+    return is_derivative ? FieldDisposition::kSupported
+                         : FieldDisposition::kNotApplicable;
+  if (field == "delta" || field == "gamma" || field == "theta" ||
+      field == "vega" || field == "rho")
+    return is_option ? FieldDisposition::kSupported
+                     : FieldDisposition::kNotApplicable;
+  return FieldDisposition::kUnknown;
+}
+
 bool LiveRouteAuthorized(const ComplianceGateState& gate, std::string* error) {
   if (!gate.written_broker_approval || !gate.compliance_signoff ||
       !gate.operational_risk_signoff || !gate.sandbox_certified ||
@@ -1274,6 +1517,12 @@ bool MarketDataPipeline::IngestQuote(const Quote& quote, std::string* error) {
   payload["receive_timestamp_ms"] = Json::Integer(quote.receive_timestamp_ms);
   payload["receive_wall_clock_ms"] = Json::Integer(quote.receive_wall_clock_ms);
   payload["quality"] = Json::String(quote.quality);
+  payload["provenance_capture_sha256"] =
+      Json::String(quote.provenance_capture_sha256);
+  payload["provenance_entitlement_ref"] =
+      Json::String(quote.provenance_entitlement_ref);
+  payload["provenance_observed_at_ms"] =
+      Json::Integer(quote.provenance_observed_at_ms);
   Event event;
   event.type = EventType::kQuote;
   event.payload = Json::ObjectValue(payload).Dump();
@@ -1311,6 +1560,9 @@ bool MarketDataPipeline::IngestBar(const Candle& candle,
   observed.exchange_timestamp_ms = candle.timestamp_ms;
   observed.provider_timestamp_ms = candle.timestamp_ms;
   observed.receive_timestamp_ms = candle.timestamp_ms;
+  observed.provenance_capture_sha256 = candle.provenance_capture_sha256;
+  observed.provenance_entitlement_ref = candle.provenance_entitlement_ref;
+  observed.provenance_observed_at_ms = candle.provenance_observed_at_ms;
   std::string admissibility_error;
   if (!SourceAdmissible(observed, &admissibility_error)) {
     if (error)
@@ -1321,6 +1573,12 @@ bool MarketDataPipeline::IngestBar(const Candle& candle,
   payload["symbol"] = Json::String(symbol);
   payload["canonical_instrument_id"] = Json::String(canonical_instrument_id);
   payload["source"] = Json::Number(static_cast<int>(source));
+  payload["provenance_capture_sha256"] =
+      Json::String(candle.provenance_capture_sha256);
+  payload["provenance_entitlement_ref"] =
+      Json::String(candle.provenance_entitlement_ref);
+  payload["provenance_observed_at_ms"] =
+      Json::Integer(candle.provenance_observed_at_ms);
   payload["date"] = Json::String(candle.date);
   payload["timestamp_ms"] = Json::Integer(candle.timestamp_ms);
   payload["open"] = Json::Number(candle.open);
@@ -1427,6 +1685,19 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
           static_cast<int64_t>(number("receive_wall_clock_ms"));
       const Json* quality = payload.Find("quality");
       quote.quality = quality == nullptr ? "" : quality->as_string();
+      // Legacy payloads without provenance restore as UNBOUND and fail the
+      // admissibility gate below; provenance is never invented on replay.
+      const Json* capture = payload.Find("provenance_capture_sha256");
+      quote.provenance_capture_sha256 =
+          capture == nullptr ? "" : capture->as_string();
+      const Json* entitlement = payload.Find("provenance_entitlement_ref");
+      quote.provenance_entitlement_ref =
+          entitlement == nullptr ? "" : entitlement->as_string();
+      const Json* observed_at = payload.Find("provenance_observed_at_ms");
+      quote.provenance_observed_at_ms =
+          observed_at == nullptr
+              ? 0
+              : static_cast<int64_t>(observed_at->as_int(0));
       std::string admissibility_error;
       if (!SourceAdmissible(quote, &admissibility_error)) {
         result.status = PipelineStatus::kFailed;
@@ -1491,6 +1762,17 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
         observed.exchange_timestamp_ms = observed_time;
         observed.provider_timestamp_ms = observed_time;
         observed.receive_timestamp_ms = observed_time;
+        const Json* capture = payload.Find("provenance_capture_sha256");
+        observed.provenance_capture_sha256 =
+            capture == nullptr ? "" : capture->as_string();
+        const Json* entitlement = payload.Find("provenance_entitlement_ref");
+        observed.provenance_entitlement_ref =
+            entitlement == nullptr ? "" : entitlement->as_string();
+        const Json* observed_at = payload.Find("provenance_observed_at_ms");
+        observed.provenance_observed_at_ms =
+            observed_at == nullptr
+                ? 0
+                : static_cast<int64_t>(observed_at->as_int(0));
         std::string admissibility_error;
         if (!SourceAdmissible(observed, &admissibility_error)) {
           result.status = PipelineStatus::kFailed;
@@ -1521,23 +1803,8 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
   return result;
 }
 
-namespace {
-
-std::string DurableId(const char* prefix) {
-  std::random_device random;
-  std::ostringstream oss;
-  oss << prefix << '-';
-  for (int i = 0; i < 4; ++i) {
-    const uint32_t value = random();
-    oss << std::hex << std::setw(8) << std::setfill('0') << value;
-  }
-  return oss.str();
-}
-}  // namespace
-
 // ---------------------------------------------------------------------------
-// Paper execution: local simulated order lifecycle. No broker endpoint is
-// reachable from this class by construction.
+// External execution evidence is validated before any ledger posting.
 // ---------------------------------------------------------------------------
 bool ParseFillRecord(const Json& payload, FillRecord* out, std::string* error) {
   auto fail = [error](const char* reason) {
@@ -1588,7 +1855,7 @@ Json::Object FillRecordJson(const FillRecord& record) {
 }
 
 bool ValidateFillRecord(const FillRecord& record,
-                        const PaperOrder& order,
+                        const OrderIntent& order,
                         std::string* error) {
   auto fail = [error](const char* reason) {
     if (error)
@@ -1609,7 +1876,7 @@ bool ValidateFillRecord(const FillRecord& record,
                                      &expected) ||
       expected != record.notional_paise)
     return fail("fill notional is not quantity times price");
-  for (const PaperOrder::Fill& existing : order.fills) {
+  for (const OrderIntent::Fill& existing : order.fills) {
     if (existing.id != record.id)
       continue;
     if (existing.quantity != record.quantity ||
@@ -1619,769 +1886,6 @@ bool ValidateFillRecord(const FillRecord& record,
     return true;  // Identical retry: idempotent no-op.
   }
   return true;
-}
-
-bool PaperBroker::ApplyFillRecord(PaperOrder* order,
-                                  const FillRecord& record,
-                                  std::string* error) {
-  if (order == nullptr) {
-    if (error)
-      *error = "unknown order";
-    return false;
-  }
-  if (!ValidateFillRecord(record, *order, error))
-    return false;
-  for (const PaperOrder::Fill& existing : order->fills)
-    if (existing.id == record.id)
-      return true;  // Already applied; idempotent retry.
-  int64_t total_notional = 0;
-  int64_t total_quantity = 0;
-  if (!money_detail::CheckedAdd(order->cumulative_notional_paise,
-                                record.notional_paise,
-                                &total_notional) ||
-      !money_detail::CheckedAdd(static_cast<int64_t>(order->filled_quantity),
-                                static_cast<int64_t>(record.quantity),
-                                &total_quantity) ||
-      total_quantity > static_cast<int64_t>(order->quantity) ||
-      total_quantity <= 0) {
-    if (error)
-      *error = "fill accumulator overflow or overfill";
-    return false;
-  }
-  if (all_fill_ids_.find(record.id) != all_fill_ids_.end()) {
-    if (error)
-      *error = "fill identity already used by another order";
-    return false;
-  }
-  PaperOrder::Fill lot;
-  lot.id = record.id;
-  lot.quantity = record.quantity;
-  lot.price_paise = record.price_paise;
-  lot.notional_paise = record.notional_paise;
-  order->fills.push_back(lot);
-  order->filled_quantity = static_cast<int>(total_quantity);
-  order->cumulative_notional_paise = total_notional;
-  // Explicit rounding rule: integer floor division of exact cumulative paise.
-  order->average_fill = Money::FromPaise(total_notional / total_quantity);
-  if (!order->average_fill.valid()) {
-    if (error)
-      *error = "computed average fill is invalid";
-    return false;
-  }
-  return true;
-}
-
-const char* PaperOrderStateName(PaperOrderState state) {
-  switch (state) {
-    case PaperOrderState::kIntent:
-      return "INTENT";
-    case PaperOrderState::kRiskApproved:
-      return "RISK_APPROVED";
-    case PaperOrderState::kSubmitted:
-      return "SUBMITTED";
-    case PaperOrderState::kAcknowledged:
-      return "ACKNOWLEDGED";
-    case PaperOrderState::kWorking:
-      return "WORKING";
-    case PaperOrderState::kPartiallyFilled:
-      return "PARTIALLY_FILLED";
-    case PaperOrderState::kFilled:
-      return "FILLED";
-    case PaperOrderState::kRejected:
-      return "REJECTED";
-    case PaperOrderState::kCancelled:
-      return "CANCELLED";
-    case PaperOrderState::kExpired:
-      return "EXPIRED";
-    case PaperOrderState::kAmbiguous:
-      return "AMBIGUOUS";
-  }
-  return "UNKNOWN";
-}
-
-PaperBroker::PaperBroker(Config config,
-                         Journal* journal,
-                         std::shared_ptr<Portfolio> portfolio,
-                         std::shared_ptr<DailyRiskState> risk_state)
-    : config_(std::move(config)),
-      journal_(journal),
-      portfolio_(std::move(portfolio)),
-      risk_state_(risk_state == nullptr ? std::make_shared<DailyRiskState>()
-                                        : std::move(risk_state)) {
-}
-
-namespace {
-bool PaperStateMatchesFills(PaperOrderState state, int filled, int quantity) {
-  if (filled < 0 || quantity <= 0 || filled > quantity)
-    return false;
-  switch (state) {
-    case PaperOrderState::kIntent:
-    case PaperOrderState::kRiskApproved:
-    case PaperOrderState::kSubmitted:
-    case PaperOrderState::kAcknowledged:
-    case PaperOrderState::kWorking:
-      return filled == 0;
-    case PaperOrderState::kPartiallyFilled:
-      return filled > 0 && filled < quantity;
-    case PaperOrderState::kFilled:
-      return filled == quantity;
-    case PaperOrderState::kCancelled:
-    case PaperOrderState::kExpired:
-    case PaperOrderState::kRejected:
-    case PaperOrderState::kAmbiguous:
-      return filled == 0 || filled < quantity;
-  }
-  return false;
-}
-
-bool IsValidPaperTransition(PaperOrderState from, PaperOrderState to) {
-  if (from == to)
-    return true;
-  switch (from) {
-    case PaperOrderState::kIntent:
-      return to == PaperOrderState::kRiskApproved ||
-             to == PaperOrderState::kRejected ||
-             to == PaperOrderState::kAmbiguous;
-    case PaperOrderState::kRiskApproved:
-      return to == PaperOrderState::kSubmitted ||
-             to == PaperOrderState::kRejected ||
-             to == PaperOrderState::kCancelled ||
-             to == PaperOrderState::kAmbiguous;
-    case PaperOrderState::kSubmitted:
-      return to == PaperOrderState::kAcknowledged ||
-             to == PaperOrderState::kRejected ||
-             to == PaperOrderState::kCancelled ||
-             to == PaperOrderState::kAmbiguous;
-    case PaperOrderState::kAcknowledged:
-    case PaperOrderState::kWorking:
-    case PaperOrderState::kPartiallyFilled:
-      return to == PaperOrderState::kWorking ||
-             to == PaperOrderState::kPartiallyFilled ||
-             to == PaperOrderState::kFilled ||
-             to == PaperOrderState::kCancelled ||
-             to == PaperOrderState::kExpired ||
-             to == PaperOrderState::kAmbiguous;
-    case PaperOrderState::kAmbiguous:
-      return to == PaperOrderState::kCancelled ||
-             to == PaperOrderState::kRejected;
-    case PaperOrderState::kFilled:
-    case PaperOrderState::kRejected:
-    case PaperOrderState::kCancelled:
-    case PaperOrderState::kExpired:
-      return false;
-  }
-  return false;
-}
-}  // namespace
-
-bool PaperBroker::Transition(PaperOrder* order,
-                             PaperOrderState state,
-                             const std::string& reason,
-                             std::string* error,
-                             const PaperOrder::Fill* fill) {
-  if (order == nullptr) {
-    if (error)
-      *error = "unknown order";
-    return false;
-  }
-  if (!IsValidPaperTransition(order->state, state)) {
-    if (error)
-      *error = "invalid paper order state transition";
-    return false;
-  }
-  if (!PaperStateMatchesFills(state, order->filled_quantity, order->quantity)) {
-    if (error)
-      *error = "order state is inconsistent with reconstructed fills";
-    return false;
-  }
-  Json::Object payload;
-  payload["order_id"] = Json::String(order->id);
-  payload["symbol"] = Json::String(order->symbol);
-  payload["side"] =
-      Json::String(order->side == OrderSide::kBuy ? "BUY" : "SELL");
-  payload["state"] = Json::String(PaperOrderStateName(state));
-  payload["schema_version"] = Json::UInteger(1);
-  payload["causation_id"] = Json::String(order->causation_id);
-  payload["correlation_id"] = Json::String(order->correlation_id);
-  payload["observation_ms"] = Json::Integer(0);
-  payload["quantity"] = Json::Integer(order->quantity);
-  payload["filled_quantity"] = Json::Integer(order->filled_quantity);
-  payload["limit_price_paise"] = Json::Integer(order->limit_price.paise());
-  payload["instrument_key"] = Json::String(order->instrument_key);
-  payload["order_type"] = Json::String(order->order_type);
-  payload["time_in_force"] = Json::String(order->time_in_force);
-  payload["risk_policy_id"] = Json::String(order->risk_policy_id);
-  payload["config_version"] = Json::String(order->config_version);
-  payload["execution_model"] = Json::String(order->execution_model);
-  if (fill != nullptr) {
-    FillRecord record;
-    record.version = 2;
-    record.id = fill->id;
-    record.order_id = order->id;
-    record.symbol = order->symbol;
-    record.quantity = fill->quantity;
-    record.price_paise = fill->price_paise;
-    record.notional_paise = fill->notional_paise;
-    for (const auto& [key, value] : FillRecordJson(record))
-      payload[key] = value;
-  }
-  payload["reason"] = Json::String(reason);
-  Event event;
-  event.type = EventType::kPaperIntent;
-  event.payload = Json::ObjectValue(payload).Dump();
-  if (journal_ != nullptr && !journal_->Append(&event, error))
-    return false;
-  order->state = state;
-  order->reason = reason;
-  order->audit.push_back(std::string(PaperOrderStateName(state)) + ": " +
-                         reason);
-  return true;
-}
-
-PaperOrder* PaperBroker::CreateIntent(const std::string& symbol,
-                                      OrderSide side,
-                                      int quantity,
-                                      Money limit_price,
-                                      std::string* error) {
-  if (symbol.empty() || quantity <= 0 || !limit_price.valid() ||
-      !(limit_price > Money::FromPaise(0))) {
-    if (error)
-      *error = "invalid paper order intent";
-    return nullptr;
-  }
-  PaperOrder order;
-  order.id = DurableId("PO");
-  order.client_order_id = order.id;
-  order.causation_id = order.id;
-  order.correlation_id = order.id;
-  ++next_id_;
-  order.symbol = symbol;
-  order.instrument_key = symbol + "-PERMANENT";
-  order.side = side;
-  order.quantity = quantity;
-  order.limit_price = limit_price;
-  if (!Transition(
-          &order, PaperOrderState::kIntent, "local intent created", error))
-    return nullptr;
-  const auto inserted = orders_.emplace(order.id, order);
-  return &inserted.first->second;
-}
-
-bool PaperBroker::RiskApprove(const std::string& id,
-                              const RiskAuthorization& authorization,
-                              const Quote& market_snapshot,
-                              int64_t now_ms,
-                              std::string* error) {
-  std::lock_guard<std::recursive_mutex> guard(*authority_lock_);
-  auto it = orders_.find(id);
-  if (it == orders_.end() || it->second.state != PaperOrderState::kIntent) {
-    if (error)
-      *error = "order is not in INTENT state";
-    return false;
-  }
-  if (!authorization.Verify(it->second, config_, now_ms, error))
-    return false;
-  if (!authorization.VerifyMarketDataSnapshot(market_snapshot, error))
-    return false;
-  if (risk_state_ == nullptr ||
-      !authorization.VerifyRiskState(*risk_state_, now_ms, error))
-    return false;
-  if (consumed_authorizations_.find(authorization.signature()) !=
-      consumed_authorizations_.end()) {
-    if (error)
-      *error = "risk authorization already consumed";
-    return false;
-  }
-  // Durable one-time consumption is journalled before the state transition.
-  if (journal_ != nullptr) {
-    Json::Object payload;
-    payload["action"] = Json::String("RISK_AUTH_CONSUMED");
-    payload["signature"] = Json::String(authorization.signature());
-    payload["order_id"] = Json::String(id);
-    Event event;
-    event.type = EventType::kHeartbeat;
-    event.payload = Json::ObjectValue(payload).Dump();
-    if (!journal_->Append(&event, error))
-      return false;
-  }
-  consumed_authorizations_.insert(authorization.signature());
-  it->second.risk_policy_id = authorization.policy_version();
-  if (!Transition(&it->second,
-                  PaperOrderState::kRiskApproved,
-                  "approved by authoritative risk capability",
-                  error)) {
-    consumed_authorizations_.erase(authorization.signature());
-    return false;
-  }
-  return true;
-}
-
-bool PaperBroker::Reject(const std::string& id,
-                         const std::string& reason,
-                         std::string* error) {
-  auto it = orders_.find(id);
-  if (it == orders_.end()) {
-    if (error)
-      *error = "unknown order";
-    return false;
-  }
-  return Transition(&it->second, PaperOrderState::kRejected, reason, error);
-}
-
-bool PaperBroker::Submit(const std::string& id, std::string* error) {
-  auto it = orders_.find(id);
-  if (it == orders_.end() ||
-      it->second.state != PaperOrderState::kRiskApproved) {
-    if (error)
-      *error = "order is not risk-approved";
-    return false;
-  }
-  return Transition(
-      &it->second, PaperOrderState::kSubmitted, "paper submission", error);
-}
-
-bool PaperBroker::Acknowledge(const std::string& id, std::string* error) {
-  auto it = orders_.find(id);
-  if (it == orders_.end() || it->second.state != PaperOrderState::kSubmitted) {
-    if (error)
-      *error = "order is not submitted";
-    return false;
-  }
-  return Transition(&it->second,
-                    PaperOrderState::kAcknowledged,
-                    "simulated acknowledgement",
-                    error);
-}
-
-bool PaperBroker::ApplyQuote(const std::string& id,
-                             const Quote& quote,
-                             int64_t now_ms,
-                             std::string* error) {
-  if (quote.quality == "stale" || quote.quality == "missing_depth" ||
-      quote.quality == "cross_provider_mismatch") {
-    if (error)
-      *error = "quote quality rejects fill";
-    return false;
-  }
-  const int64_t stale_ms =
-      static_cast<int64_t>(config_.stale_quote_seconds) * 1000;
-  const int64_t quote_ms = std::max({quote.provider_timestamp_ms,
-                                     quote.exchange_timestamp_ms,
-                                     quote.last_trade_timestamp_ms});
-  if (quote_ms <= 0 || now_ms - quote_ms > stale_ms || quote_ms > now_ms) {
-    if (error)
-      *error = "stale or invalid quote timestamp";
-    return false;
-  }
-  auto it = orders_.find(id);
-  if (it == orders_.end() ||
-      (it->second.state != PaperOrderState::kAcknowledged &&
-       it->second.state != PaperOrderState::kWorking &&
-       it->second.state != PaperOrderState::kPartiallyFilled)) {
-    if (error)
-      *error = "order is not working";
-    return false;
-  }
-  PaperOrder& order = it->second;
-  const PaperOrder snapshot = order;
-  if (quote.symbol != order.symbol) {
-    if (error)
-      *error = "quote symbol mismatch";
-    return false;
-  }
-  const bool buy = order.side == OrderSide::kBuy;
-  const double executable = buy ? quote.ask : quote.bid;
-  const int64_t depth = buy ? quote.ask_qty : quote.bid_qty;
-  const bool price_eligible = buy ? executable <= order.limit_price.rupees()
-                                  : executable >= order.limit_price.rupees();
-  if (!price_eligible || depth <= 0 || !(executable > 0.0) ||
-      !std::isfinite(executable)) {
-    // A limit touch without depth is explicitly not a fill.
-    return true;
-  }
-  const double participation = config_.max_participation_fraction;
-  int fill = static_cast<int>(std::min<int64_t>(
-      order.quantity - order.filled_quantity,
-      static_cast<int64_t>(
-          std::floor(static_cast<double>(depth) * participation))));
-  if (fill <= 0)
-    return true;
-  const Money price = Money::FromRupees(executable);
-  if (!price.valid()) {
-    if (error)
-      *error = "invalid fill price";
-    return false;
-  }
-  FillRecord record;
-  record.version = 2;
-  record.id = DurableId("FILL");
-  record.order_id = order.id;
-  record.symbol = order.symbol;
-  record.quantity = fill;
-  record.price_paise = price.paise();
-  if (!money_detail::CheckedMultiply(record.price_paise,
-                                     static_cast<int64_t>(fill),
-                                     &record.notional_paise)) {
-    if (error)
-      *error = "fill notional overflow";
-    return false;
-  }
-  if (!ApplyFillRecord(&order, record, error))
-    return false;
-  const PaperOrder::Fill& lot = order.fills.back();
-  const PaperOrderState state = order.filled_quantity >= order.quantity
-                                    ? PaperOrderState::kFilled
-                                    : PaperOrderState::kPartiallyFilled;
-  const std::string reason = "simulated fill " + std::to_string(fill) + " @ " +
-                             std::to_string(price.paise());
-  // One event records the fill and its resulting state atomically.
-  if (!Transition(&order, state, reason, error, &lot)) {
-    order = snapshot;
-    return false;
-  }
-  return true;
-}
-
-bool PaperBroker::Cancel(const std::string& id, std::string* error) {
-  auto it = orders_.find(id);
-  if (it == orders_.end() ||
-      (it->second.state != PaperOrderState::kWorking &&
-       it->second.state != PaperOrderState::kAcknowledged &&
-       it->second.state != PaperOrderState::kPartiallyFilled)) {
-    if (error)
-      *error = "order cannot be cancelled in this state";
-    return false;
-  }
-  return Transition(
-      &it->second, PaperOrderState::kCancelled, "cancel acknowledged", error);
-}
-
-bool PaperBroker::Expire(const std::string& id, std::string* error) {
-  auto it = orders_.find(id);
-  if (it == orders_.end()) {
-    if (error)
-      *error = "unknown order";
-    return false;
-  }
-  if (it->second.state == PaperOrderState::kAmbiguous) {
-    if (error)
-      *error = "ambiguous order requires operator resolution";
-    return false;
-  }
-  return Transition(
-      &it->second, PaperOrderState::kExpired, "session expired", error);
-}
-
-bool PaperBroker::MarkAmbiguous(const std::string& id, std::string* error) {
-  auto it = orders_.find(id);
-  if (it == orders_.end()) {
-    if (error)
-      *error = "unknown order";
-    return false;
-  }
-  return Transition(&it->second,
-                    PaperOrderState::kAmbiguous,
-                    "uncertain outcome requires reconciliation",
-                    error);
-}
-
-bool PaperBroker::Reconcile(const std::string& id, std::string* error) {
-  auto it = orders_.find(id);
-  if (it == orders_.end() || portfolio_ == nullptr) {
-    if (error)
-      *error = "unknown order or missing portfolio";
-    return false;
-  }
-  PaperOrder& order = it->second;
-  if (order.state == PaperOrderState::kAmbiguous) {
-    if (error)
-      *error = "ambiguous order requires manual reconciliation";
-    return false;
-  }
-  if (order.state != PaperOrderState::kFilled &&
-      order.state != PaperOrderState::kPartiallyFilled)
-    return true;
-  for (size_t index = order.posted_fill_count; index < order.fills.size();
-       ++index) {
-    const PaperOrder::Fill& lot = order.fills[index];
-    const std::string posting_id = lot.id;
-    const std::string marker = "EXEC_TAG " + posting_id;
-    if (posted_ids_.find(posting_id) != posted_ids_.end() ||
-        portfolio_->HasAudit(marker)) {
-      posted_ids_.insert(posting_id);
-      order.posted_fill_count = index + 1;
-      continue;
-    }
-    AccountingPosting posting;
-    posting.posting_id = posting_id;
-    posting.order_id = order.id;
-    posting.action = order.side == OrderSide::kBuy ? "BUY" : "SELL";
-    posting.symbol = order.symbol;
-    posting.quantity = lot.quantity;
-    posting.price_paise = lot.price_paise;
-    posting.notional_paise = lot.notional_paise;
-    posting.costs = EstimateCosts(Money::FromPaise(lot.notional_paise),
-                                  config_.execution_delivery,
-                                  order.side == OrderSide::kBuy,
-                                  config_.slippage_bps);
-    if (!posting.costs.usable()) {
-      if (error)
-        *error = "reconciliation cost calculation invalid";
-      return false;
-    }
-    Portfolio trial = *portfolio_;
-    if (!ApplyAccountingPosting(posting, &trial, error)) {
-      if (error)
-        *error = std::string("posting preflight failed: ") + *error;
-      return false;
-    }
-    if (!AppendAccountingPosting(journal_, posting, error))
-      return false;
-    posted_ids_.insert(posting_id);
-    if (!ApplyAccountingPosting(posting, portfolio_.get(), error)) {
-      posted_ids_.erase(posting_id);
-      return false;
-    }
-    order.posted_fill_count = index + 1;
-  }
-  if (order.filled_quantity >= order.quantity &&
-      order.state != PaperOrderState::kFilled) {
-    return Transition(
-        &order, PaperOrderState::kFilled, "all fill lots reconciled", error);
-  }
-  return true;
-}
-
-PaperOrderState ParsePaperState(const std::string& name) {
-  static const std::map<std::string, PaperOrderState> names = {
-      {"INTENT", PaperOrderState::kIntent},
-      {"RISK_APPROVED", PaperOrderState::kRiskApproved},
-      {"SUBMITTED", PaperOrderState::kSubmitted},
-      {"ACKNOWLEDGED", PaperOrderState::kAcknowledged},
-      {"WORKING", PaperOrderState::kWorking},
-      {"PARTIALLY_FILLED", PaperOrderState::kPartiallyFilled},
-      {"FILLED", PaperOrderState::kFilled},
-      {"REJECTED", PaperOrderState::kRejected},
-      {"CANCELLED", PaperOrderState::kCancelled},
-      {"EXPIRED", PaperOrderState::kExpired},
-      {"AMBIGUOUS", PaperOrderState::kAmbiguous},
-  };
-  const auto it = names.find(name);
-  return it == names.end() ? PaperOrderState::kAmbiguous : it->second;
-}
-
-bool PaperBroker::ResolveAmbiguous(const std::string& id,
-                                   PaperOrderState resolved_state,
-                                   const std::string& operator_id,
-                                   const std::string& reason,
-                                   std::string* error) {
-  auto it = orders_.find(id);
-  if (it == orders_.end()) {
-    if (error)
-      *error = "unknown order";
-    return false;
-  }
-  if (it->second.state != PaperOrderState::kAmbiguous) {
-    if (error)
-      *error = "order is not in AMBIGUOUS state";
-    return false;
-  }
-  if (resolved_state != PaperOrderState::kCancelled &&
-      resolved_state != PaperOrderState::kRejected) {
-    if (error)
-      *error = "operator resolution must cancel or reject the order";
-    return false;
-  }
-  if (operator_id.empty() || reason.empty()) {
-    if (error)
-      *error = "operator identity and reason are required";
-    return false;
-  }
-  const std::string detail = "operator=" + operator_id + " reason=" + reason;
-  return Transition(&it->second, resolved_state, detail, error);
-}
-
-bool PaperBroker::RehydrateFromJournal(std::string* error) {
-  auto fail = [this, error](const char* reason) {
-    if (error)
-      *error = reason;
-    orders_.clear();
-    posted_ids_.clear();
-    all_fill_ids_.clear();
-    return false;
-  };
-  if (journal_ == nullptr)
-    return fail("rehydration requires a journal");
-  const std::vector<Event> events = journal_->Replay(error);
-  if (error != nullptr && !error->empty())
-    return false;
-  orders_.clear();
-  posted_ids_.clear();
-  all_fill_ids_.clear();
-  for (const Event& event : events) {
-    Json payload;
-    if (!Json::Parse(event.payload, &payload, error))
-      return fail("paper journal event is not valid JSON");
-    if (event.type == EventType::kHeartbeat) {
-      const Json* action = payload.Find("action");
-      const Json* signature = payload.Find("signature");
-      if (action != nullptr && action->as_string() == "RISK_AUTH_CONSUMED") {
-        if (signature == nullptr || signature->type() != Json::Type::kString ||
-            signature->as_string().empty())
-          return fail("malformed risk authorization consumption record");
-        if (!consumed_authorizations_.insert(signature->as_string()).second)
-          return fail("duplicate risk authorization consumption record");
-      }
-      continue;
-    }
-    if (event.type == EventType::kAccounting) {
-      AccountingPosting posting;
-      if (!ParseAccountingPosting(event, &posting, error))
-        return false;
-      const auto already = posted_ids_.insert(posting.posting_id);
-      if (!already.second)
-        return fail("duplicate accounting posting identity");
-      continue;
-    }
-    if (event.type == EventType::kFill) {
-      FillRecord record;
-      if (!ParseFillRecord(payload, &record, error))
-        return false;
-      auto order = orders_.find(record.order_id);
-      if (order == orders_.end())
-        return fail("fill event references missing parent order");
-      if (all_fill_ids_.find(record.id) != all_fill_ids_.end())
-        return fail("fill identity reused across orders in journal");
-      if (!ApplyFillRecord(&order->second, record, error))
-        return fail("fill reducer rejected event");
-      all_fill_ids_.insert(record.id);
-      continue;
-    }
-    if (event.type != EventType::kPaperIntent)
-      continue;
-    PaperOrder order;
-    const Json* order_id = payload.Find("order_id");
-    const Json* symbol = payload.Find("symbol");
-    const Json* state = payload.Find("state");
-    const Json* side = payload.Find("side");
-    const Json* limit = payload.Find("limit_price_paise");
-    const Json* quantity = payload.Find("quantity");
-    if (order_id == nullptr || symbol == nullptr || state == nullptr ||
-        side == nullptr || limit == nullptr || quantity == nullptr ||
-        order_id->type() != Json::Type::kString ||
-        symbol->type() != Json::Type::kString ||
-        side->type() != Json::Type::kString ||
-        state->type() != Json::Type::kString)
-      return fail("malformed paper order transition");
-    order.id = order_id->as_string();
-    order.client_order_id = order.id;
-    order.causation_id = order.id;
-    order.correlation_id = order.id;
-    order.symbol = symbol->as_string();
-    if (side->as_string() != "BUY" && side->as_string() != "SELL")
-      return fail("unknown order side in journal");
-    order.side =
-        side->as_string() == "SELL" ? OrderSide::kSell : OrderSide::kBuy;
-    int64_t order_limit = 0;
-    int64_t order_quantity = 0;
-    if (!limit->as_integer(&order_limit) ||
-        !quantity->as_integer(&order_quantity) || order_limit <= 0 ||
-        order_quantity <= 0 || order_quantity > std::numeric_limits<int>::max())
-      return fail("invalid order limit or quantity in journal");
-    order.limit_price = Money::FromPaise(order_limit);
-    order.quantity = static_cast<int>(order_quantity);
-    if (!order.limit_price.valid())
-      return fail("invalid limit price in journal");
-    auto optional_text = [&payload](const char* key, std::string* out) {
-      const Json* value = payload.Find(key);
-      if (value == nullptr || value->type() != Json::Type::kString)
-        return false;
-      *out = value->as_string();
-      return true;
-    };
-    optional_text("instrument_key", &order.instrument_key);
-    optional_text("order_type", &order.order_type);
-    optional_text("time_in_force", &order.time_in_force);
-    if (order.order_type != "LIMIT" || order.time_in_force != "DAY")
-      return fail("unsupported order type or time-in-force in journal");
-    optional_text("risk_policy_id", &order.risk_policy_id);
-    optional_text("config_version", &order.config_version);
-    optional_text("execution_model", &order.execution_model);
-    const PaperOrderState next_state = ParsePaperState(state->as_string());
-    auto existing = orders_.find(order.id);
-    if (existing == orders_.end()) {
-      if (next_state != PaperOrderState::kIntent)
-        return fail("first order transition is not INTENT");
-      orders_.emplace(order.id, order);
-    } else {
-      PaperOrder& restored = existing->second;
-      if (restored.symbol != order.symbol || restored.side != order.side ||
-          restored.quantity != order.quantity ||
-          restored.limit_price != order.limit_price)
-        return fail("order identity mutated across transitions");
-      if (!IsValidPaperTransition(restored.state, next_state))
-        return fail("illegal paper order state transition in journal");
-      restored.state = next_state;
-      restored.risk_policy_id = order.risk_policy_id;
-      restored.instrument_key = order.instrument_key;
-      restored.order_type = order.order_type;
-      restored.time_in_force = order.time_in_force;
-      restored.config_version = order.config_version;
-      restored.execution_model = order.execution_model;
-    }
-    PaperOrder& restored = orders_[order.id];
-    const Json* fill_id = payload.Find("fill_id");
-    if (fill_id != nullptr) {
-      FillRecord record;
-      if (!ParseFillRecord(payload, &record, error))
-        return fail("malformed fill record in order transition");
-      const size_t before_fills = restored.fills.size();
-      if (!ApplyFillRecord(&restored, record, error))
-        return fail("fill reducer rejected event");
-      if (restored.fills.size() > before_fills &&
-          all_fill_ids_.find(record.id) != all_fill_ids_.end())
-        return fail("fill identity reused across orders in journal");
-      all_fill_ids_.insert(record.id);
-    }
-    const Json* recorded_filled = payload.Find("filled_quantity");
-    int64_t decoded_filled = 0;
-    if (recorded_filled == nullptr ||
-        !recorded_filled->as_integer(&decoded_filled) ||
-        decoded_filled != restored.filled_quantity)
-      return fail("recorded filled quantity differs from reconstructed fills");
-    if (!PaperStateMatchesFills(
-            restored.state, restored.filled_quantity, restored.quantity))
-      return fail("journal state is inconsistent with reconstructed fills");
-    next_id_ = std::max(next_id_, static_cast<uint64_t>(orders_.size() + 1));
-  }
-  for (auto& [id, order] : orders_) {
-    (void)id;
-    size_t posted = 0;
-    for (const auto& lot : order.fills) {
-      if (posted_ids_.find(lot.id) == posted_ids_.end())
-        break;
-      ++posted;
-    }
-    order.posted_fill_count = posted;
-    if (!order.fills.empty() && order.filled_quantity > 0) {
-      int64_t total = 0;
-      if (!money_detail::CheckedAdd(
-              0, order.cumulative_notional_paise, &total) ||
-          !order.average_fill.valid())
-        return fail("rehydrated fill arithmetic is invalid");
-      order.average_fill =
-          Money::FromPaise(order.cumulative_notional_paise /
-                           static_cast<int64_t>(order.filled_quantity));
-      if (!order.average_fill.valid())
-        return fail("rehydrated average fill is invalid");
-    }
-  }
-  return true;
-}
-
-const PaperOrder* PaperBroker::Find(const std::string& id) const {
-  const auto it = orders_.find(id);
-  return it == orders_.end() ? nullptr : &it->second;
 }
 
 // ---------------------------------------------------------------------------
@@ -2911,6 +2415,9 @@ bool AppendRiskEvent(Journal* journal,
       Json::Integer(state->current_equity.paise());
   payload["peak_equity_paise"] = Json::Integer(state->peak_equity.paise());
   payload["low_equity_paise"] = Json::Integer(state->low_equity.paise());
+  payload["realized_pnl_paise"] = Json::Integer(state->realized_pnl.paise());
+  payload["unrealized_pnl_paise"] =
+      Json::Integer(state->unrealized_pnl.paise());
   payload["halted"] = Json::Bool(state->halted);
   payload["halt_reason"] = Json::String(state->halt_reason);
   Event event;
@@ -2954,6 +2461,9 @@ bool RecoverRiskStateFromJournal(const std::string& snapshot_path,
       *error = "risk recovery requires a journal and output";
     return false;
   }
+  state->recovery_verified = false;
+  state->halted = true;
+  state->halt_reason = kRiskRecoveryRequired;
   RiskSnapshot snapshot;
   bool have_snapshot = LoadRiskSnapshot(snapshot_path, &snapshot, error);
   if (!have_snapshot) {
@@ -3008,6 +2518,21 @@ bool RecoverRiskStateFromJournal(const std::string& snapshot_path,
       return false;
     }
     const std::string name = action->as_string();
+    int64_t realized_paise = 0;
+    int64_t unrealized_paise = 0;
+    const Json* realized_value = payload.Find("realized_pnl_paise");
+    const Json* unrealized_value = payload.Find("unrealized_pnl_paise");
+    if (realized_value == nullptr || unrealized_value == nullptr ||
+        !realized_value->as_integer(&realized_paise) ||
+        !unrealized_value->as_integer(&unrealized_paise)) {
+      if (error)
+        *error =
+            "risk event lacks exact realized/unrealized P&L; accounting "
+            "rebuild required";
+      return false;
+    }
+    recovered.realized_pnl = Money::FromPaise(realized_paise);
+    recovered.unrealized_pnl = Money::FromPaise(unrealized_paise);
     auto paise = [&payload](const char* key, int64_t fallback) {
       const Json* value = payload.Find(key);
       return value == nullptr ? fallback : value->as_int(fallback);
@@ -3067,6 +2592,7 @@ bool RecoverRiskStateFromJournal(const std::string& snapshot_path,
       *error = "reconstructed risk state is inconsistent";
     return false;
   }
+  recovered.recovery_verified = true;
   *state = recovered;
   if (error)
     error->clear();
@@ -3492,8 +3018,7 @@ double Portfolio::drawdown_fraction() const {
 }
 
 // ---------------------------------------------------------------------------
-// Shared position sizing. All consumers must use this function so simulated,
-// paper and future execution environments allocate capital identically.
+// Shared position sizing for the single C++ risk and order authority.
 // ---------------------------------------------------------------------------
 SizingResult SizePosition(const Config& config,
                           const Portfolio& portfolio,
@@ -3791,18 +3316,250 @@ RuntimeResult EventRuntime::Drain(std::string* error) {
 // ---------------------------------------------------------------------------
 // Central risk engine.
 // ---------------------------------------------------------------------------
+std::shared_ptr<const ExchangeCalendar> ExchangeCalendar::Load(
+    const std::string& path,
+    const std::string& expected_sha256,
+    bool allow_synthetic,
+    std::string* error) {
+  auto fail = [error](const std::string& reason) {
+    if (error != nullptr)
+      *error = reason;
+    return std::shared_ptr<const ExchangeCalendar>();
+  };
+  if (expected_sha256.size() != 64 ||
+      !std::all_of(expected_sha256.begin(), expected_sha256.end(), [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+      }))
+    return fail("calendar digest must be canonical lowercase SHA-256");
+  const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0)
+    return fail("calendar artifact cannot be opened safely");
+  struct stat status{};
+  std::string content;
+  bool read_ok = fstat(fd, &status) == 0 && S_ISREG(status.st_mode) &&
+                 status.st_size >= 0 && status.st_size <= 16 * 1024 * 1024 &&
+                 (status.st_mode & 0022) == 0;
+  char buffer[16384];
+  while (read_ok) {
+    const ssize_t count = read(fd, buffer, sizeof(buffer));
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count < 0) {
+      read_ok = false;
+      break;
+    }
+    if (count == 0)
+      break;
+    content.append(buffer, static_cast<size_t>(count));
+  }
+  if (close(fd) != 0)
+    read_ok = false;
+  if (!read_ok || content.empty())
+    return fail("calendar artifact is not a safe bounded regular file");
+  if (Sha256Hex(content) != expected_sha256)
+    return fail("calendar artifact digest mismatch");
+  Json root;
+  std::string parse_error;
+  if (!Json::Parse(content, &root, &parse_error) ||
+      root.type() != Json::Type::kObject)
+    return fail("calendar artifact JSON is invalid");
+  const std::set<std::string> required = {"schema_version",
+                                          "calendar_id",
+                                          "exchange",
+                                          "segment",
+                                          "timezone",
+                                          "source_class",
+                                          "sessions"};
+  if (root.object().size() != required.size())
+    return fail("calendar artifact envelope has missing or unknown fields");
+  for (const std::string& key : required) {
+    if (root.Find(key) == nullptr)
+      return fail("calendar artifact envelope has missing or unknown fields");
+  }
+  auto text = [&root](const char* key) {
+    const Json* value = root.Find(key);
+    return value != nullptr && value->type() == Json::Type::kString
+               ? value->as_string()
+               : std::string();
+  };
+  const std::string schema = text("schema_version");
+  const std::string calendar_id = text("calendar_id");
+  const std::string source_class = text("source_class");
+  if (schema != "exchange-calendar-v1" || calendar_id.empty() ||
+      text("exchange") != "NSE" || text("segment") != "NSE_EQ" ||
+      text("timezone") != "Asia/Kolkata" ||
+      (source_class != "SYNTHETIC_TEST" && source_class != "EXCHANGE_CAPTURE"))
+    return fail("calendar artifact identity or timezone is unsupported");
+  const bool synthetic = source_class == "SYNTHETIC_TEST";
+  if (synthetic && !allow_synthetic)
+    return fail("synthetic calendar requires isolated test admission");
+  const Json* sessions = root.Find("sessions");
+  if (sessions->type() != Json::Type::kArray || sessions->array().empty())
+    return fail("calendar sessions are missing");
+  auto calendar = std::shared_ptr<ExchangeCalendar>(new ExchangeCalendar());
+  calendar->calendar_id_ = calendar_id;
+  calendar->source_sha256_ = expected_sha256;
+  calendar->synthetic_ = synthetic;
+  std::string previous_date;
+  int64_t previous_close = -1;
+  for (const Json& value : sessions->array()) {
+    if (value.type() != Json::Type::kObject || value.object().size() != 5)
+      return fail("calendar session schema is invalid");
+    const std::set<std::string> fields = {
+        "session_id", "market_date", "open_ms", "close_ms", "status"};
+    for (const std::string& key : fields) {
+      if (value.Find(key) == nullptr)
+        return fail("calendar session schema is invalid");
+    }
+    const Json* date = value.Find("market_date");
+    const Json* id = value.Find("session_id");
+    const Json* open = value.Find("open_ms");
+    const Json* close = value.Find("close_ms");
+    const Json* session_status = value.Find("status");
+    ExchangeSession session;
+    int64_t open_ms = 0;
+    int64_t close_ms = 0;
+    if (date->type() != Json::Type::kString ||
+        id->type() != Json::Type::kString ||
+        session_status->type() != Json::Type::kString ||
+        !open->as_integer(&open_ms) || !close->as_integer(&close_ms))
+      return fail("calendar session field types are invalid");
+    session.calendar_id = calendar_id;
+    session.market_date = date->as_string();
+    session.session_id = id->as_string();
+    session.open_ms = open_ms;
+    session.close_ms = close_ms;
+    session.status = session_status->as_string();
+    if (!IsCanonicalExchangeDate(session.market_date) ||
+        session.session_id !=
+            "NSE_EQ|" + session.market_date + "|NORMAL_OPEN" ||
+        session.status != "NORMAL_OPEN" || open_ms <= 0 ||
+        close_ms <= open_ms || session.market_date <= previous_date ||
+        open_ms <= previous_close)
+      return fail(
+          "calendar sessions are noncanonical, duplicated or overlapping");
+    previous_date = session.market_date;
+    previous_close = close_ms;
+    calendar->sessions_.push_back(std::move(session));
+  }
+  if (error != nullptr)
+    error->clear();
+  return calendar;
+}
+
+bool ExchangeCalendar::SessionAt(int64_t now_ms,
+                                 ExchangeSession* session,
+                                 std::string* error) const {
+  if (session == nullptr || now_ms <= 0) {
+    if (error != nullptr)
+      *error = "invalid session timestamp or output";
+    return false;
+  }
+  // NSE has a fixed +05:30 offset and no daylight-saving transition. The
+  // session record itself still comes exclusively from the verified artifact.
+  const time_t shifted = static_cast<time_t>((now_ms + 19800000) / 1000);
+  std::tm local{};
+  gmtime_r(&shifted, &local);
+  std::ostringstream date;
+  date << std::put_time(&local, "%Y-%m-%d");
+  const std::string market_date = date.str();
+  const auto found = std::find_if(sessions_.begin(),
+                                  sessions_.end(),
+                                  [&](const ExchangeSession& candidate) {
+                                    return candidate.market_date == market_date;
+                                  });
+  if (found == sessions_.end()) {
+    if (error != nullptr)
+      *error = "no verified session covers " + market_date;
+    return false;
+  }
+  *session = *found;
+  if (error != nullptr)
+    error->clear();
+  return true;
+}
+
+bool ExchangeCalendar::CoversMarketDate(const std::string& market_date) const {
+  return std::any_of(
+      sessions_.begin(), sessions_.end(), [&](const ExchangeSession& session) {
+        return session.market_date == market_date;
+      });
+}
+
+bool ExchangeCalendar::CoversMarketDateRange(
+    const std::string& from_date,
+    const std::string& to_date) const {
+  return !sessions_.empty() && IsCanonicalExchangeDate(from_date) &&
+         IsCanonicalExchangeDate(to_date) && from_date <= to_date &&
+         sessions_.front().market_date <= from_date &&
+         to_date <= sessions_.back().market_date;
+}
+
+std::vector<std::string> ExchangeCalendar::ExpectedMarketDates(
+    const std::string& from_date,
+    const std::string& to_date) const {
+  std::vector<std::string> expected;
+  if (!CoversMarketDateRange(from_date, to_date))
+    return expected;
+  const auto first = std::lower_bound(
+      sessions_.begin(),
+      sessions_.end(),
+      from_date,
+      [](const ExchangeSession& session, const std::string& date) {
+        return session.market_date < date;
+      });
+  for (auto session = first;
+       session != sessions_.end() && session->market_date <= to_date;
+       ++session) {
+    if (session->status == "NORMAL_OPEN")
+      expected.push_back(session->market_date);
+  }
+  return expected;
+}
+
+void RiskEngine::InitializeAuthority() {
+  exchange_calendar_ = config_.exchange_calendar;
+  if (exchange_calendar_ == nullptr &&
+      !config_.exchange_calendar_path.empty()) {
+    exchange_calendar_ =
+        ExchangeCalendar::Load(config_.exchange_calendar_path,
+                               config_.exchange_calendar_sha256,
+                               config_.allow_synthetic_exchange_calendar,
+                               &exchange_calendar_error_);
+  }
+  if (journal_ == nullptr) {
+    state_->recovery_verified = true;
+    return;
+  }
+  if (state_->recovery_verified)
+    return;
+  std::string replay_error;
+  const std::vector<Event> events = journal_->Replay(&replay_error);
+  if (replay_error.empty() && events.empty() && state_->journal_sequence == 0 &&
+      state_->date.empty()) {
+    state_->recovery_verified = true;
+    return;
+  }
+  state_->recovery_verified = false;
+  state_->halted = true;
+  state_->halt_reason = kRiskRecoveryRequired;
+}
+
 RiskEngine::RiskEngine(Config config)
     : config_(std::move(config)), state_(std::make_shared<DailyRiskState>()) {
+  InitializeAuthority();
 }
 
 RiskEngine::RiskEngine(Config config, std::shared_ptr<DailyRiskState> state)
     : config_(std::move(config)), state_(std::move(state)) {
+  InitializeAuthority();
 }
 
 RiskEngine::RiskEngine(Config config,
                        std::shared_ptr<DailyRiskState> state,
                        Journal* journal)
     : config_(std::move(config)), state_(std::move(state)), journal_(journal) {
+  InitializeAuthority();
 }
 
 RiskDecision RiskEngine::Evaluate(const Signal& signal,
@@ -3819,6 +3576,15 @@ RiskDecision RiskEngine::Evaluate(const Signal& signal,
     decision.reason = reason;
     return decision;
   };
+  if (!state_->recovery_verified ||
+      (state_->halted && state_->halt_reason == kRiskRecoveryRequired))
+    return reject(kRiskRecoveryRequired);
+  if (exchange_calendar_ == nullptr) {
+    return reject(exchange_calendar_error_.empty()
+                      ? "verified exchange calendar unavailable"
+                      : "verified exchange calendar unavailable: " +
+                            exchange_calendar_error_);
+  }
 
   if (signal.symbol.empty() || quote.symbol != signal.symbol ||
       signal.permanent_id.empty() || quote.permanent_id.empty() ||
@@ -3837,34 +3603,46 @@ RiskDecision RiskEngine::Evaluate(const Signal& signal,
   std::string source_error;
   if (!SourceAdmissible(quote, &source_error))
     return reject(source_error);
-  const std::string session = UtcSessionDate(now_ms);
+  ExchangeSession exchange_session;
+  std::string session_error;
+  if (!exchange_calendar_->SessionAt(now_ms, &exchange_session, &session_error))
+    return reject("exchange session unavailable: " + session_error);
+  const std::string& session = exchange_session.session_id;
   const Money equity = portfolio.equity();
   if (!equity.valid()) {
     state_->halted = true;
     state_->halt_reason = "invalid portfolio equity";
     return reject(state_->halt_reason);
   }
+  // Persist an exact candidate before publishing it through the shared state.
+  // A failure leaves the last durable values untouched and latches a local
+  // recovery-required poison that normal session rollover cannot clear.
+  DailyRiskState candidate = *state_;
   auto persist = [&](const char* action) {
-    if (journal_ == nullptr)
-      return true;
-    std::string risk_error;
-    if (!AppendRiskEvent(journal_, action, state_.get(), now_ms, &risk_error)) {
-      decision.reason =
-          std::string("risk event persistence failed: ") + risk_error;
-      return false;
+    if (journal_ != nullptr) {
+      std::string risk_error;
+      if (!AppendRiskEvent(journal_, action, &candidate, now_ms, &risk_error)) {
+        state_->recovery_verified = false;
+        state_->halted = true;
+        state_->halt_reason = kRiskRecoveryRequired;
+        decision.reason =
+            std::string("risk event persistence failed: ") + risk_error;
+        return false;
+      }
     }
+    *state_ = candidate;
     return true;
   };
-  if (state_->date != session) {
-    state_->date = session;
-    state_->starting_equity = equity;
-    state_->current_equity = equity;
-    state_->peak_equity = equity;
-    state_->low_equity = equity;
-    state_->realized_pnl = portfolio.ledger().realized_pnl;
-    state_->unrealized_pnl = portfolio.ledger().unrealized_pnl;
-    state_->halted = false;
-    state_->halt_reason.clear();
+  if (candidate.date != session) {
+    candidate.date = session;
+    candidate.starting_equity = equity;
+    candidate.current_equity = equity;
+    candidate.peak_equity = equity;
+    candidate.low_equity = equity;
+    candidate.realized_pnl = portfolio.ledger().realized_pnl;
+    candidate.unrealized_pnl = portfolio.ledger().unrealized_pnl;
+    candidate.halted = false;
+    candidate.halt_reason.clear();
     if (!persist("RISK_SESSION_INITIALIZED")) {
       decision.approved = false;
       decision.quantity = 0;
@@ -3872,38 +3650,46 @@ RiskDecision RiskEngine::Evaluate(const Signal& signal,
     }
   } else {
     bool changed = false;
-    if (equity != state_->current_equity) {
-      state_->current_equity = equity;
+    if (equity != candidate.current_equity) {
+      candidate.current_equity = equity;
       changed = true;
     }
-    if (equity > state_->peak_equity) {
-      state_->peak_equity = equity;
+    if (equity > candidate.peak_equity) {
+      candidate.peak_equity = equity;
       changed = true;
     }
-    if (equity < state_->low_equity) {
-      state_->low_equity = equity;
+    if (equity < candidate.low_equity) {
+      candidate.low_equity = equity;
       changed = true;
     }
-    state_->realized_pnl = portfolio.ledger().realized_pnl;
-    state_->unrealized_pnl = portfolio.ledger().unrealized_pnl;
+    if (candidate.realized_pnl != portfolio.ledger().realized_pnl) {
+      candidate.realized_pnl = portfolio.ledger().realized_pnl;
+      changed = true;
+    }
+    if (candidate.unrealized_pnl != portfolio.ledger().unrealized_pnl) {
+      candidate.unrealized_pnl = portfolio.ledger().unrealized_pnl;
+      changed = true;
+    }
     if (changed && !persist("EQUITY_MARKED")) {
       decision.approved = false;
       decision.quantity = 0;
       return decision;
     }
+    if (!changed)
+      *state_ = candidate;
   }
-  if (state_->halted)
-    return reject("daily kill switch active: " + state_->halt_reason);
+  if (candidate.halted)
+    return reject("daily kill switch active: " + candidate.halt_reason);
   int64_t start = 0;
   int64_t low = 0;
-  if (!state_->starting_equity.TryPaise(&start) ||
-      !state_->low_equity.TryPaise(&low) || start <= 0)
+  if (!candidate.starting_equity.TryPaise(&start) ||
+      !candidate.low_equity.TryPaise(&low) || start <= 0)
     return reject("invalid risk baseline");
   const double loss_fraction =
       static_cast<double>(start - low) / static_cast<double>(start);
   if (loss_fraction >= config_.max_daily_loss_fraction) {
-    state_->halted = true;
-    state_->halt_reason = "daily loss limit reached";
+    candidate.halted = true;
+    candidate.halt_reason = "daily loss limit reached";
     if (!persist("KILL_SWITCH_ACTIVATED")) {
       decision.approved = false;
       decision.quantity = 0;
@@ -3979,6 +3765,9 @@ std::string RiskAuthorization::ComputeSignature() const {
   add(listing_id_);
   add(std::to_string(static_cast<int>(market_data_source_)));
   add(std::to_string(market_data_version_));
+  add(market_data_capture_sha256_);
+  add(market_data_entitlement_ref_);
+  add(std::to_string(market_data_observed_at_ms_));
   add(symbol_);
   add(side_ == OrderSide::kBuy ? "BUY" : "SELL");
   add(std::to_string(quantity_));
@@ -3990,7 +3779,7 @@ std::string RiskAuthorization::ComputeSignature() const {
   return Sha256Hex(canonical);
 }
 
-bool RiskAuthorization::Verify(const PaperOrder& order,
+bool RiskAuthorization::Verify(const OrderIntent& order,
                                const Config& config,
                                int64_t now_ms,
                                std::string* error) const {
@@ -4040,7 +3829,10 @@ bool RiskAuthorization::VerifyMarketDataSnapshot(const Quote& quote,
       quote.canonical_instrument_id != canonical_instrument_id_ ||
       quote.venue != venue_ || quote.listing_id != listing_id_ ||
       quote.source != market_data_source_ ||
-      quote.sequence != market_data_version_)
+      quote.sequence != market_data_version_ ||
+      quote.provenance_capture_sha256 != market_data_capture_sha256_ ||
+      quote.provenance_entitlement_ref != market_data_entitlement_ref_ ||
+      quote.provenance_observed_at_ms != market_data_observed_at_ms_)
     return fail("market snapshot does not match authorized data version");
   return true;
 }
@@ -4069,7 +3861,7 @@ bool RiskAuthorization::VerifyRiskState(const DailyRiskState& state,
 RiskAuthorization RiskEngine::Authorize(const Signal& signal,
                                         const Quote& quote,
                                         const Portfolio& portfolio,
-                                        const PaperOrder& order,
+                                        const OrderIntent& order,
                                         int64_t now_ms) {
   RiskAuthorization auth;
   std::lock_guard<std::recursive_mutex> guard(*authority_lock_);
@@ -4101,6 +3893,9 @@ RiskAuthorization RiskEngine::Authorize(const Signal& signal,
   auth.listing_id_ = order.listing_id;
   auth.market_data_source_ = quote.source;
   auth.market_data_version_ = quote.sequence;
+  auth.market_data_capture_sha256_ = quote.provenance_capture_sha256;
+  auth.market_data_entitlement_ref_ = quote.provenance_entitlement_ref;
+  auth.market_data_observed_at_ms_ = quote.provenance_observed_at_ms;
   auth.symbol_ = order.symbol;
   auth.side_ = order.side;
   auth.quantity_ = order.quantity;
@@ -4266,405 +4061,6 @@ double EnsembleScore(const FeatureSet& f, double regime) {
 // ---------------------------------------------------------------------------
 // Deterministic event-driven backtester.
 // ---------------------------------------------------------------------------
-Money ConservativeStopFill(double entry_price,
-                           const Candle& candle,
-                           double stop_fraction) {
-  const double stop_price = entry_price * (1.0 - stop_fraction);
-  if (candle.low <= stop_price) {
-    return Money::FromRupees(std::min(candle.open, stop_price));
-  }
-  return Money::FromRupees(candle.open);
-}
-
-size_t NextSessionIndex(const std::vector<Candle>& series,
-                        const std::string& date) {
-  for (size_t i = 0; i < series.size(); ++i) {
-    if (series[i].date > date)
-      return i;
-  }
-  return series.size();
-}
-
-double PriorAverageVolume(const std::vector<Candle>& series,
-                          size_t index,
-                          size_t window) {
-  if (index == 0 || window == 0)
-    return 0.0;
-  const size_t start = index > window ? index - window : 0;
-  double total = 0.0;
-  for (size_t i = start; i < index; ++i)
-    total += series[i].volume;
-  return total / static_cast<double>(index - start);
-}
-
-BacktestMetrics RunBacktest(
-    const std::map<std::string, std::vector<Candle>>& history,
-    const Config& config) {
-  BacktestMetrics metrics;
-  if (config.max_open_positions != 1) {
-    metrics.warnings.push_back(
-        "multi-position backtest unsupported; configure MAX_OPEN_POSITIONS=1");
-    return metrics;
-  }
-  metrics.gross_pnl = Money::FromRupees(0.0);
-  metrics.net_pnl = Money::FromRupees(0.0);
-  metrics.max_drawdown = Money::FromRupees(0.0);
-
-  std::set<std::string> dates;
-  for (const auto& [symbol, candles] : history) {
-    (void)symbol;
-    for (const Candle& candle : candles)
-      dates.insert(candle.date);
-  }
-  if (dates.size() < 130)
-    return metrics;
-
-  auto index_it = history.find("NIFTY 50");
-  const std::vector<Candle> empty;
-  const std::vector<Candle>& index =
-      index_it == history.end() ? empty : index_it->second;
-
-  Portfolio portfolio(config.initial_capital);
-  std::vector<double> equity_curve;
-  std::string open_symbol;
-  size_t entry_index = 0;
-  int hold_sessions = 0;
-  Money entry_price = Money::FromRupees(0.0);
-  int64_t gross_wins = 0;
-  int64_t gross_losses = 0;
-  auto record_gross = [&](Money price, Money basis, int quantity) {
-    int64_t exit = 0;
-    int64_t average = 0;
-    int64_t difference = 0;
-    int64_t gross = 0;
-    int64_t wins = gross_wins;
-    int64_t losses = gross_losses;
-    if (!price.TryPaise(&exit) || !basis.TryPaise(&average) ||
-        !money_detail::CheckedSubtract(exit, average, &difference) ||
-        !money_detail::CheckedMultiply(
-            difference, static_cast<int64_t>(quantity), &gross)) {
-      metrics.halted = true;
-      metrics.warnings.push_back("gross P&L arithmetic overflow");
-      return false;
-    }
-    if (gross > 0) {
-      if (!money_detail::CheckedAdd(wins, gross, &wins)) {
-        metrics.halted = true;
-        metrics.warnings.push_back("gross win accumulation overflow");
-        return false;
-      }
-    } else if (gross < 0) {
-      if (!money_detail::CheckedAdd(losses, -gross, &losses)) {
-        metrics.halted = true;
-        metrics.warnings.push_back("gross loss accumulation overflow");
-        return false;
-      }
-    }
-    gross_wins = wins;
-    gross_losses = losses;
-    metrics.gross_pnl += Money::FromPaise(gross);
-    return metrics.gross_pnl.valid();
-  };
-
-  std::vector<std::string> ordered_dates(dates.begin(), dates.end());
-  for (size_t day = 120; day + 1 < ordered_dates.size(); ++day) {
-    const std::string& decision_date = ordered_dates[day];
-
-    if (!open_symbol.empty()) {
-      auto pos_it = history.find(open_symbol);
-      if (pos_it != history.end()) {
-        const auto& series = pos_it->second;
-        size_t current_index = series.size();
-        for (size_t i = 0; i < series.size(); ++i) {
-          if (series[i].date == decision_date) {
-            current_index = i;
-            break;
-          }
-        }
-        if (current_index < series.size()) {
-          const Candle& candle = series[current_index];
-          std::string mark_error;
-          if (!portfolio.MarkToMarket(
-                  open_symbol, Money::FromRupees(candle.close), &mark_error)) {
-            metrics.warnings.push_back("mark failed: " + mark_error);
-            metrics.halted = true;
-            break;
-          }
-          const bool stop = candle.low <= entry_price.rupees() *
-                                              (1.0 - config.stop_loss_fraction);
-          if (current_index >=
-                  entry_index + static_cast<size_t>(hold_sessions) ||
-              stop) {
-            const Money exit_price = ConservativeStopFill(
-                entry_price.rupees(), candle, config.stop_loss_fraction);
-            auto position = portfolio.positions().find(open_symbol);
-            if (position != portfolio.positions().end()) {
-              const int qty = position->second.quantity;
-              int64_t exit_notional = 0;
-              if (!money_detail::CheckedMultiply(exit_price.paise(),
-                                                 static_cast<int64_t>(qty),
-                                                 &exit_notional)) {
-                metrics.warnings.push_back("exit notional overflow");
-                metrics.halted = true;
-                break;
-              }
-              const CostBreakdown costs =
-                  EstimateCosts(Money::FromPaise(exit_notional),
-                                config.backtest_delivery,
-                                false,
-                                config.slippage_bps);
-              if (!costs.usable()) {
-                metrics.warnings.push_back("exit cost calculation invalid");
-                metrics.halted = true;
-                break;
-              }
-              const Money basis = position->second.avg_price;  // per share.
-              std::string sell_error;
-              if (!portfolio.Sell(
-                      open_symbol, qty, exit_price, costs, &sell_error)) {
-                metrics.warnings.push_back("sell failed: " + sell_error);
-                metrics.halted = true;
-                break;
-              }
-              if (!record_gross(exit_price, basis, qty)) {
-                ++metrics.trades;
-                break;
-              }
-              ++metrics.trades;
-              if (exit_price > basis)
-                ++metrics.wins;
-            }
-            open_symbol.clear();
-          }
-        }
-      }
-    }
-
-    std::vector<Candle> index_window;
-    for (const Candle& candle : index) {
-      if (candle.date <= decision_date)
-        index_window.push_back(candle);
-    }
-    const double regime = RegimeScore(index_window);
-    if (regime < -0.2 ||
-        portfolio.open_position_count() >= config.max_open_positions) {
-      metrics.max_drawdown =
-          std::max(metrics.max_drawdown, portfolio.drawdown());
-      equity_curve.push_back(portfolio.equity().rupees());
-      continue;
-    }
-
-    double best_score = 0.35;
-    std::string best_symbol;
-    for (const auto& [symbol, candles] : history) {
-      if (symbol == "NIFTY 50" || symbol == "INDIA VIX")
-        continue;
-      std::vector<Candle> window;
-      for (const Candle& candle : candles) {
-        if (candle.date <= decision_date)
-          window.push_back(candle);
-      }
-      if (window.size() < 130)
-        continue;
-      const FeatureSet features = ComputeFeatures(window);
-      if (!features.valid)
-        continue;
-      const double score = EnsembleScore(features, regime);
-      if (score > best_score) {
-        best_score = score;
-        best_symbol = symbol;
-      }
-    }
-
-    if (!best_symbol.empty()) {
-      auto series_it = history.find(best_symbol);
-      const auto& series = series_it->second;
-      const size_t execution_index = NextSessionIndex(series, decision_date);
-      if (execution_index < series.size() &&
-          series[execution_index].open > 0.0) {
-        const Candle& execution_candle = series[execution_index];
-        std::vector<Candle> window(series.begin(),
-                                   series.begin() + execution_index);
-        const FeatureSet features = ComputeFeatures(window);
-        SizingInput sizing;
-        sizing.price = Money::FromRupees(execution_candle.open);
-        sizing.volatility = features.vol20;
-        sizing.available_depth = static_cast<int64_t>(
-            PriorAverageVolume(series, execution_index, 20));
-        sizing.capacity_estimate = true;
-        sizing.stop_distance = config.stop_loss_fraction;
-        sizing.delivery = config.backtest_delivery;
-        const SizingResult sized = SizePosition(config, portfolio, sizing);
-        if (sized.quantity >= 1) {
-          const Money price = Money::FromRupees(execution_candle.open);
-          const CostBreakdown costs = EstimateCosts(sized.notional,
-                                                    config.backtest_delivery,
-                                                    true,
-                                                    config.slippage_bps);
-          if (!costs.usable()) {
-            metrics.warnings.push_back("entry cost calculation invalid");
-            metrics.halted = true;
-            break;
-          }
-          std::string error;
-          if (portfolio.Buy(
-                  best_symbol, sized.quantity, price, costs, &error)) {
-            open_symbol = best_symbol;
-            entry_index = execution_index;
-            entry_price = price;
-            hold_sessions = 3;
-          }
-        }
-      }
-    }
-
-    metrics.max_drawdown = std::max(metrics.max_drawdown, portfolio.drawdown());
-    equity_curve.push_back(portfolio.equity().rupees());
-  }
-
-  metrics.terminal_liquidation_requested = config.terminal_liquidation;
-  if (config.terminal_liquidation) {
-    std::vector<std::pair<std::string, int>> terminal_positions;
-    for (const auto& [symbol, position] : portfolio.positions())
-      terminal_positions.emplace_back(symbol, position.quantity);
-    for (const auto& [symbol, qty] : terminal_positions) {
-      auto series_it = history.find(symbol);
-      const Money price =
-          series_it == history.end() || series_it->second.empty()
-              ? Money::Invalid()
-              : Money::FromRupees(series_it->second.back().close);
-      if (!price.valid()) {
-        metrics.warnings.push_back("terminal liquidation missing price for " +
-                                   symbol);
-        metrics.terminal_liquidation_failed = true;
-        metrics.halted = true;
-        continue;
-      }
-      int64_t notional_paise = 0;
-      if (!money_detail::CheckedMultiply(
-              price.paise(), static_cast<int64_t>(qty), &notional_paise)) {
-        metrics.warnings.push_back("terminal notional overflow for " + symbol);
-        metrics.terminal_liquidation_failed = true;
-        metrics.halted = true;
-        continue;
-      }
-      const CostBreakdown costs =
-          EstimateCosts(Money::FromPaise(notional_paise),
-                        config.backtest_delivery,
-                        false,
-                        config.slippage_bps);
-      if (!costs.usable()) {
-        metrics.warnings.push_back("terminal cost estimate invalid for " +
-                                   symbol);
-        metrics.terminal_liquidation_failed = true;
-        metrics.halted = true;
-        continue;
-      }
-      const auto position_it = portfolio.positions().find(symbol);
-      if (position_it == portfolio.positions().end())
-        continue;
-      const Money basis = position_it->second.avg_price;
-      std::string terminal_error;
-      if (!portfolio.Sell(symbol, qty, price, costs, &terminal_error)) {
-        metrics.warnings.push_back("terminal liquidation failed: " +
-                                   terminal_error);
-        metrics.terminal_liquidation_failed = true;
-        metrics.halted = true;
-        continue;
-      }
-      if (!record_gross(price, basis, qty)) {
-        metrics.terminal_liquidation_failed = true;
-        break;
-      }
-      ++metrics.trades;
-      if (price > basis)
-        ++metrics.wins;
-    }
-    metrics.terminal_open_positions = portfolio.open_position_count();
-    metrics.terminal_liquidation_completed =
-        !metrics.terminal_liquidation_failed &&
-        metrics.terminal_open_positions == 0;
-    if (!metrics.terminal_liquidation_completed && !metrics.halted) {
-      metrics.warnings.push_back(
-          "terminal liquidation incomplete with residual positions");
-      metrics.halted = true;
-    }
-  } else {
-    std::vector<std::string> symbols;
-    for (const auto& [symbol, position] : portfolio.positions()) {
-      (void)position;
-      symbols.push_back(symbol);
-    }
-    for (const std::string& symbol : symbols) {
-      auto series_it = history.find(symbol);
-      const Money price =
-          series_it == history.end() || series_it->second.empty()
-              ? Money::Invalid()
-              : Money::FromRupees(series_it->second.back().close);
-      std::string error;
-      if (!price.valid() || !portfolio.MarkToMarket(symbol, price, &error)) {
-        metrics.warnings.push_back("terminal mark failed: " + symbol + " " +
-                                   error);
-        metrics.halted = true;
-      }
-    }
-    metrics.terminal_open_positions = portfolio.open_position_count();
-  }
-  // Terminal valuation is part of the equity path used for drawdown.
-  metrics.max_drawdown = std::max(metrics.max_drawdown, portfolio.drawdown());
-  equity_curve.push_back(portfolio.equity().rupees());
-
-  metrics.net_pnl = portfolio.equity() - config.initial_capital;
-  metrics.realized_pnl = portfolio.ledger().realized_pnl;
-  metrics.unrealized_pnl = portfolio.ledger().unrealized_pnl;
-  metrics.brokerage = portfolio.ledger().brokerage;
-  metrics.statutory = portfolio.ledger().statutory;
-  metrics.slippage = portfolio.ledger().slippage;
-  metrics.open_positions = portfolio.open_position_count();
-  metrics.audit = portfolio.audit();
-  metrics.final_equity = portfolio.equity().rupees();
-  if (gross_losses > 0) {
-    metrics.profit_factor =
-        static_cast<double>(gross_wins) / static_cast<double>(gross_losses);
-    metrics.profit_factor_status = "GROSS";
-  } else {
-    metrics.profit_factor = 0.0;
-    metrics.profit_factor_status = "NOT_MEANINGFUL";
-  }
-  const double gross = std::abs(metrics.gross_pnl.rupees());
-  if (gross > 0.0) {
-    metrics.cost_to_gross = std::abs(portfolio.ledger().brokerage.rupees() +
-                                     portfolio.ledger().statutory.rupees() +
-                                     portfolio.ledger().slippage.rupees()) /
-                            gross;
-    metrics.cost_to_gross_status = "MEANINGFUL";
-  } else {
-    metrics.cost_to_gross = 0.0;
-    metrics.cost_to_gross_status = "NOT_MEANINGFUL";
-  }
-  std::vector<double> returns;
-  for (size_t i = 1; i < equity_curve.size(); ++i) {
-    if (equity_curve[i - 1] > 0.0) {
-      returns.push_back(equity_curve[i] / equity_curve[i - 1] - 1.0);
-    }
-  }
-  const double mean = Mean(returns);
-  const double sigma = StdDev(returns);
-  metrics.sharpe = sigma > 0.0 ? mean / sigma * std::sqrt(252.0) : 0.0;
-  double downside = 0.0;
-  for (double value : returns) {
-    if (value < 0.0)
-      downside += value * value;
-  }
-  const double downside_sigma =
-      returns.empty()
-          ? 0.0
-          : std::sqrt(downside / static_cast<double>(returns.size()));
-  metrics.sortino =
-      downside_sigma > 0.0 ? mean / downside_sigma * std::sqrt(252.0) : 0.0;
-  return metrics;
-}
-
 std::vector<double> BootstrapSharpeCI(const std::vector<double>& returns,
                                       uint64_t seed,
                                       size_t draws) {
@@ -4697,7 +4093,9 @@ std::vector<double> BootstrapSharpeCI(const std::vector<double>& returns,
           sharpes[std::min(high, sharpes.size() - 1)]};
 }
 
-double DeflatedSharpe(double sharpe, size_t trials, size_t observations) {
+double ConservativeSharpeHaircut(double sharpe,
+                                 size_t trials,
+                                 size_t observations) {
   // ESTIMATED: transparent conservative multiple-testing haircut, not the full
   // Bailey-Lopez de Prado DSR (which needs the full trial return distribution).
   if (observations < 3)
@@ -4714,6 +4112,8 @@ double DeflatedSharpe(double sharpe, size_t trials, size_t observations) {
 // Journal.
 // ---------------------------------------------------------------------------
 uint64_t Checksum(std::string_view text) {
+  // FNV-1a detects accidental journal corruption only. It is deliberately not
+  // represented as a cryptographic authenticity or tamper-resistance control.
   uint64_t hash = 0xcbf29ce484222325ULL;
   for (unsigned char c : text) {
     hash ^= c;
@@ -4754,6 +4154,266 @@ bool ValidateEventFields(const Event& event, std::string* error) {
   return true;
 }
 
+bool DecodeJournalRecord(const std::string& line,
+                         uint64_t expected_sequence,
+                         Event* event,
+                         std::string* error) {
+  std::vector<std::string> fields;
+  std::stringstream stream(line);
+  std::string field;
+  while (std::getline(stream, field, '|'))
+    fields.push_back(field);
+  if (fields.size() != 7) {
+    if (error)
+      *error = "malformed journal line";
+    return false;
+  }
+  Event decoded;
+  int32_t type = 0;
+  int32_t schema = 0;
+  if (!ParseUnsigned64(fields[0], &decoded.sequence) ||
+      !ParseInteger32(fields[2], &type) ||
+      !ParseInteger64(fields[3], &decoded.timestamp_ms) ||
+      !ParseInteger32(fields[4], &schema)) {
+    if (error)
+      *error = "non-numeric journal field";
+    return false;
+  }
+  decoded.type = static_cast<EventType>(type);
+  decoded.schema_version = schema;
+  decoded.id = fields[1];
+  if (!HexDecode(fields[5], &decoded.payload) ||
+      HexEncode(decoded.payload) != fields[5]) {
+    if (error)
+      *error = "noncanonical journal payload hex encoding";
+    return false;
+  }
+  decoded.checksum = fields[6];
+  if (!ValidateEventFields(decoded, error))
+    return false;
+  std::ostringstream canonical;
+  canonical << decoded.sequence << '|' << decoded.id << '|'
+            << static_cast<int>(decoded.type) << '|' << decoded.timestamp_ms
+            << '|' << decoded.schema_version << '|' << decoded.payload;
+  if (ChecksumHex(canonical.str()) != decoded.checksum) {
+    if (error)
+      *error = "journal checksum mismatch at sequence " +
+               std::to_string(decoded.sequence);
+    return false;
+  }
+  if (decoded.sequence != expected_sequence) {
+    if (error)
+      *error = "journal sequence gap at " + std::to_string(decoded.sequence);
+    return false;
+  }
+  *event = decoded;
+  return true;
+}
+
+bool DecodeCommittedJournal(const std::string& content,
+                            std::vector<Event>* events,
+                            std::string* error) {
+  events->clear();
+  if (!content.empty() && content.back() != '\n') {
+    if (error)
+      *error = "incomplete trailing journal record";
+    return false;
+  }
+  std::istringstream stream(content);
+  std::string line;
+  uint64_t expected = 1;
+  while (std::getline(stream, line)) {
+    if (line.empty()) {
+      if (error)
+        *error = "blank journal record";
+      events->clear();
+      return false;
+    }
+    Event event;
+    if (!DecodeJournalRecord(line, expected, &event, error)) {
+      events->clear();
+      return false;
+    }
+    ++expected;
+    events->push_back(event);
+  }
+  if (error)
+    error->clear();
+  return true;
+}
+
+bool AllDigits(const std::string& value) {
+  return std::all_of(value.begin(), value.end(), [](unsigned char c) {
+    return c >= '0' && c <= '9';
+  });
+}
+
+bool AllHex(const std::string& value, bool lowercase_only = false) {
+  return std::all_of(value.begin(), value.end(), [&](unsigned char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+           (!lowercase_only && c >= 'A' && c <= 'F');
+  });
+}
+
+// A missing newline alone is not permission to discard arbitrary bytes. The
+// tail must still be a strict byte prefix of a possible next canonical record.
+// If all checksum bytes are present, validate the complete record instead: a
+// checksum mismatch is corruption, never a recoverable crash tail.
+bool ProvablyIncompleteJournalTail(const std::string& tail,
+                                   uint64_t expected_sequence,
+                                   std::string* error) {
+  std::vector<std::string> fields;
+  size_t begin = 0;
+  while (true) {
+    const size_t delimiter = tail.find('|', begin);
+    fields.push_back(tail.substr(begin,
+                                 delimiter == std::string::npos
+                                     ? std::string::npos
+                                     : delimiter - begin));
+    if (delimiter == std::string::npos)
+      break;
+    begin = delimiter + 1;
+    if (fields.size() > 7)
+      break;
+  }
+  auto reject = [error](const char* reason) {
+    if (error)
+      *error = reason;
+    return false;
+  };
+  if (tail.empty() || fields.size() > 7)
+    return reject("incomplete journal tail is not a valid record prefix");
+  if (fields.size() == 7 && fields[6].size() == 16) {
+    Event complete_without_newline;
+    return DecodeJournalRecord(
+        tail, expected_sequence, &complete_without_newline, error);
+  }
+  if (error)
+    error->clear();
+
+  const std::string expected = std::to_string(expected_sequence);
+  if (!AllDigits(fields[0]) || fields[0].empty() ||
+      (fields.size() == 1
+           ? expected.compare(0, fields[0].size(), fields[0]) != 0
+           : fields[0] != expected))
+    return reject("incomplete journal tail has an invalid sequence prefix");
+  for (size_t index = 1; index < fields.size(); ++index) {
+    const std::string& value = fields[index];
+    const bool terminated = index + 1 < fields.size();
+    switch (index) {
+      case 1:
+        if ((terminated && value.empty()) ||
+            value.find_first_of("\r\n") != std::string::npos)
+          return reject("incomplete journal tail has an invalid event id");
+        break;
+      case 2: {
+        if (value.empty() && !terminated)
+          break;
+        int32_t type = 0;
+        if (!AllDigits(value) || value.size() != 1 ||
+            !ParseInteger32(value, &type) || type < 0 ||
+            type > static_cast<int32_t>(EventType::kHeartbeat))
+          return reject("incomplete journal tail has an invalid event type");
+        break;
+      }
+      case 3: {
+        if (value.empty() && !terminated)
+          break;
+        int64_t timestamp = 0;
+        if (!AllDigits(value) || !ParseInteger64(value, &timestamp) ||
+            (terminated && timestamp <= 0))
+          return reject("incomplete journal tail has an invalid timestamp");
+        break;
+      }
+      case 4:
+        if (value != "1" && !(value.empty() && !terminated))
+          return reject("incomplete journal tail has an invalid schema");
+        break;
+      case 5:
+        if (!AllHex(value, true) || value.size() > 2 * kMaxEventPayloadBytes)
+          return reject("incomplete journal tail has an invalid payload");
+        break;
+      case 6:
+        if (!AllHex(value, true) || value.size() > 16)
+          return reject("incomplete journal tail has an invalid checksum");
+        break;
+      default:
+        return reject("incomplete journal tail has too many fields");
+    }
+  }
+  return true;
+}
+
+bool ReadJournalDescriptor(int fd, std::string* content, std::string* error) {
+  if (lseek(fd, 0, SEEK_SET) != 0) {
+    if (error)
+      *error = "cannot seek journal for validation";
+    return false;
+  }
+  content->clear();
+  char buffer[16384];
+  while (true) {
+    const ssize_t count = read(fd, buffer, sizeof(buffer));
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count < 0) {
+      if (error)
+        *error = "cannot read journal for validation";
+      return false;
+    }
+    if (count == 0)
+      break;
+    content->append(buffer, static_cast<size_t>(count));
+  }
+  return true;
+}
+
+bool QuarantineJournalTail(int dir_fd,
+                           const std::string& journal_name,
+                           const std::string& tail,
+                           std::string* error) {
+  static std::atomic<uint64_t> quarantine_sequence{0};
+  int fd = -1;
+  std::string name;
+  for (int attempt = 0; attempt < 128; ++attempt) {
+    name = journal_name + ".quarantine." + std::to_string(getpid()) + "." +
+           std::to_string(quarantine_sequence.fetch_add(1) + 1);
+    fd = openat(dir_fd,
+                name.c_str(),
+                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                0600);
+    if (fd >= 0 || errno != EEXIST)
+      break;
+  }
+  if (fd < 0) {
+    if (error)
+      *error = "cannot create journal tail quarantine";
+    return false;
+  }
+  size_t written = 0;
+  while (written < tail.size()) {
+    const ssize_t count =
+        write(fd, tail.data() + written, tail.size() - written);
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count <= 0) {
+      close(fd);
+      if (error)
+        *error = "journal tail quarantine write failed";
+      return false;
+    }
+    written += static_cast<size_t>(count);
+  }
+  const bool durable = fsync(fd) == 0;
+  const bool closed = close(fd) == 0;
+  if (!durable || !closed || fsync(dir_fd) != 0) {
+    if (error)
+      *error = "journal tail quarantine synchronization failed";
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 std::string EventId(uint64_t sequence, std::string_view payload) {
@@ -4764,28 +4424,57 @@ std::string EventId(uint64_t sequence, std::string_view payload) {
 }
 
 bool Journal::Open(const std::string& path, std::string* error) {
-  if (healthy_ || locked_ || lock_fd_ >= 0) {
+  if (healthy_ || locked_ || lock_fd_ >= 0 || dir_fd_ >= 0 || append_fd_ >= 0) {
     if (error)
       *error = "journal already open";
     return false;
   }
   path_ = path;
   healthy_ = false;
-  std::string directory = ".";
   const size_t slash = path_.find_last_of('/');
-  if (slash != std::string::npos) {
-    directory = path_.substr(0, slash);
+  std::string directory = slash == std::string::npos
+                              ? "."
+                              : (slash == 0 ? "/" : path_.substr(0, slash));
+  if (slash != std::string::npos)
     std::filesystem::create_directories(directory);
+  journal_name_ = slash == std::string::npos ? path_ : path_.substr(slash + 1);
+  if (journal_name_.empty() || journal_name_ == "." || journal_name_ == "..") {
+    if (error)
+      *error = "journal filename is invalid";
+    return false;
   }
-  lock_fd_ =
-      open((path_ + ".lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-  if (lock_fd_ < 0 || flock(lock_fd_, LOCK_EX | LOCK_NB) != 0) {
+  dir_fd_ =
+      open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  struct stat directory_status{};
+  if (dir_fd_ < 0 || fstat(dir_fd_, &directory_status) != 0 ||
+      !S_ISDIR(directory_status.st_mode) ||
+      directory_status.st_uid != getuid() ||
+      (directory_status.st_mode & 0022) != 0) {
+    if (dir_fd_ >= 0)
+      close(dir_fd_);
+    dir_fd_ = -1;
+    if (error)
+      *error =
+          "journal directory is not a trusted caller-owned state directory";
+    return false;
+  }
+  lock_fd_ = openat(dir_fd_,
+                    (journal_name_ + ".lock").c_str(),
+                    O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
+                    0600);
+  struct stat lock_status{};
+  if (lock_fd_ < 0 || fstat(lock_fd_, &lock_status) != 0 ||
+      !S_ISREG(lock_status.st_mode) || lock_status.st_uid != getuid() ||
+      lock_status.st_nlink != 1 || fchmod(lock_fd_, 0600) != 0 ||
+      flock(lock_fd_, LOCK_EX | LOCK_NB) != 0) {
     if (lock_fd_ >= 0)
       close(lock_fd_);
     lock_fd_ = -1;
+    close(dir_fd_);
+    dir_fd_ = -1;
     locked_ = false;
     if (error)
-      *error = "journal writer lock unavailable";
+      *error = "journal writer lock unavailable or unsafe";
     return false;
   }
   locked_ = true;
@@ -4797,68 +4486,95 @@ bool Journal::Open(const std::string& path, std::string* error) {
     locked_ = false;
     writer_thread_ = std::thread::id();
     healthy_ = false;
+    if (dir_fd_ >= 0)
+      close(dir_fd_);
+    dir_fd_ = -1;
   };
   // Create the journal file explicitly. A file created later by Append would
   // only be file-synced, leaving its directory entry undurable on first
   // creation. Establish the entry before the journal is declared healthy.
-  const bool existed = std::filesystem::exists(path_);
-  const int file_fd = open(path_.c_str(),
-                           (existed ? O_WRONLY : O_WRONLY | O_CREAT | O_EXCL) |
-                               O_CLOEXEC | O_NOFOLLOW,
-                           0600);
+  struct stat path_status{};
+  const bool existed =
+      fstatat(
+          dir_fd_, journal_name_.c_str(), &path_status, AT_SYMLINK_NOFOLLOW) ==
+      0;
+  if (!existed && errno != ENOENT) {
+    release();
+    if (error)
+      *error = "cannot inspect journal file safely";
+    return false;
+  }
+  const int file_fd = openat(dir_fd_,
+                             journal_name_.c_str(),
+                             (existed ? O_RDWR : O_RDWR | O_CREAT | O_EXCL) |
+                                 O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
+                             0600);
   if (file_fd < 0) {
     release();
     if (error)
       *error = "cannot open journal file";
     return false;
   }
-  int file_error = 0;
-  struct stat status{};
-  if (fstat(file_fd, &status) != 0 ||
-      (((status.st_mode & 0777) != 0600) && fchmod(file_fd, 0600) != 0))
-    file_error = errno;
-  if (file_error == 0 && fsync(file_fd) != 0)
-    file_error = errno;
-  if (close(file_fd) != 0 && file_error == 0)
-    file_error = errno;
-  if (file_error != 0) {
+  auto reject = [&](const std::string& reason) {
+    close(file_fd);
     release();
     if (error)
-      *error = "journal file initialization failed";
+      *error = reason;
     return false;
+  };
+  int file_error = 0;
+  struct stat status{};
+  if (fstat(file_fd, &status) != 0 || !S_ISREG(status.st_mode) ||
+      status.st_uid != getuid() || status.st_nlink != 1 ||
+      (((status.st_mode & 0777) != 0600) && fchmod(file_fd, 0600) != 0))
+    file_error = errno == 0 ? EINVAL : errno;
+  if (file_error == 0 && fsync(file_fd) != 0)
+    file_error = errno;
+  if (file_error != 0)
+    return reject("journal file initialization failed");
+  journal_device_ = status.st_dev;
+  journal_inode_ = status.st_ino;
+  if (!existed && fsync(dir_fd_) != 0)
+    return reject("journal directory synchronization failed");
+
+  std::string content;
+  if (!ReadJournalDescriptor(file_fd, &content, error)) {
+    const std::string reason =
+        error == nullptr ? "journal read failed" : *error;
+    return reject(reason);
   }
-  if (!existed) {
-    const int dir_fd =
-        open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (dir_fd < 0 || fsync(dir_fd) != 0) {
-      if (dir_fd >= 0)
-        close(dir_fd);
-      release();
-      if (error)
-        *error = "journal directory synchronization failed";
-      return false;
+  std::vector<Event> existing;
+  std::string validation_error;
+  size_t committed_size = content.size();
+  if (!content.empty() && content.back() != '\n') {
+    const size_t last_newline = content.rfind('\n');
+    committed_size = last_newline == std::string::npos ? 0 : last_newline + 1;
+    const std::string tail = content.substr(committed_size);
+    const std::string prefix = content.substr(0, committed_size);
+    if (!DecodeCommittedJournal(prefix, &existing, &validation_error)) {
+      return reject("journal validation failed: " + validation_error);
     }
-    close(dir_fd);
-  }
-  if (std::filesystem::exists(path_)) {
-    std::string replay_error;
-    const std::vector<Event> existing = Replay(&replay_error);
-    if (!replay_error.empty()) {
-      if (error)
-        *error = "journal validation failed: " + replay_error;
-      flock(lock_fd_, LOCK_UN);
-      close(lock_fd_);
-      lock_fd_ = -1;
-      locked_ = false;
-      writer_thread_ = std::thread::id();
-      return false;
+    const uint64_t expected =
+        existing.empty() ? 1 : existing.back().sequence + 1;
+    if (!ProvablyIncompleteJournalTail(tail, expected, &validation_error)) {
+      return reject("journal validation failed: " + validation_error);
     }
-    size_ = existing.size();
-    next_sequence_ = existing.empty() ? 1 : existing.back().sequence + 1;
-  } else {
-    size_ = 0;
-    next_sequence_ = 1;
+    if (!QuarantineJournalTail(
+            dir_fd_, journal_name_, tail, &validation_error)) {
+      return reject("journal tail recovery failed: " + validation_error);
+    }
+    if (ftruncate(file_fd, static_cast<off_t>(committed_size)) != 0 ||
+        fsync(file_fd) != 0 || fsync(dir_fd_) != 0) {
+      return reject("journal tail truncation or synchronization failed");
+    }
+  } else if (!DecodeCommittedJournal(content, &existing, &validation_error)) {
+    return reject("journal validation failed: " + validation_error);
   }
+  if (fcntl(file_fd, F_SETFL, O_APPEND | O_NONBLOCK) != 0)
+    return reject("journal append descriptor initialization failed");
+  append_fd_ = file_fd;
+  size_ = existing.size();
+  next_sequence_ = existing.empty() ? 1 : existing.back().sequence + 1;
   healthy_ = true;
   if (error)
     error->clear();
@@ -4866,6 +4582,14 @@ bool Journal::Open(const std::string& path, std::string* error) {
 }
 
 void Journal::Close() {
+  if (append_fd_ >= 0) {
+    close(append_fd_);
+    append_fd_ = -1;
+  }
+  if (dir_fd_ >= 0) {
+    close(dir_fd_);
+    dir_fd_ = -1;
+  }
   if (lock_fd_ >= 0) {
     flock(lock_fd_, LOCK_UN);
     close(lock_fd_);
@@ -4874,17 +4598,16 @@ void Journal::Close() {
   locked_ = false;
   healthy_ = false;
   writer_thread_ = std::thread::id();
+  journal_device_ = 0;
+  journal_inode_ = 0;
 }
 
 Journal::~Journal() {
-  if (lock_fd_ >= 0) {
-    flock(lock_fd_, LOCK_UN);
-    close(lock_fd_);
-  }
+  Close();
 }
 
 bool Journal::Append(Event* event, std::string* error) {
-  if (!healthy_ || !locked_ || lock_fd_ < 0) {
+  if (!healthy_ || !locked_ || lock_fd_ < 0 || dir_fd_ < 0 || append_fd_ < 0) {
     if (error)
       *error = "journal unhealthy or writer lock not held";
     return false;
@@ -4899,6 +4622,17 @@ bool Journal::Append(Event* event, std::string* error) {
       *error = "journal event is null";
     return false;
   }
+#ifndef QUANT_LEGACY_MIGRATION_TEST
+  if (event->type != EventType::kQuote && event->type != EventType::kCandle &&
+      event->type != EventType::kSignal &&
+      event->type != EventType::kHeartbeat) {
+    if (error)
+      *error =
+          "financial/order writes require the C++ PostgreSQL execution "
+          "authority";
+    return false;
+  }
+#endif
   if (path_.empty()) {
     if (error)
       *error = "journal not opened";
@@ -4935,13 +4669,24 @@ bool Journal::Append(Event* event, std::string* error) {
       std::to_string(candidate.timestamp_ms) + '|' +
       std::to_string(candidate.schema_version) + '|' +
       HexEncode(candidate.payload) + '|' + candidate.checksum + '\n';
-  const int fd =
-      open(path_.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-  if (fd < 0) {
+  struct stat append_status{};
+  struct stat path_status{};
+  if (fstat(append_fd_, &append_status) != 0 ||
+      !S_ISREG(append_status.st_mode) || append_status.st_nlink != 1 ||
+      append_status.st_dev != journal_device_ ||
+      append_status.st_ino != journal_inode_ ||
+      fstatat(
+          dir_fd_, journal_name_.c_str(), &path_status, AT_SYMLINK_NOFOLLOW) !=
+          0 ||
+      path_status.st_dev != journal_device_ ||
+      path_status.st_ino != journal_inode_ ||
+      (append_status.st_mode & 0777) != 0600) {
+    healthy_ = false;
     if (error)
-      *error = "cannot open journal for append";
+      *error = "journal append file identity or permissions changed";
     return false;
   }
+  const int fd = append_fd_;
   size_t written = 0;
   while (written < record.size()) {
     const ssize_t count =
@@ -4949,7 +4694,6 @@ bool Journal::Append(Event* event, std::string* error) {
     if (count < 0 && errno == EINTR)
       continue;
     if (count <= 0) {
-      close(fd);
       healthy_ = false;
       if (error)
         *error = "journal write failed";
@@ -4958,13 +4702,11 @@ bool Journal::Append(Event* event, std::string* error) {
     written += static_cast<size_t>(count);
   }
   if (fchmod(fd, 0600) != 0 || fsync(fd) != 0) {
-    close(fd);
     healthy_ = false;
     if (error)
       *error = "journal synchronization failed";
     return false;
   }
-  close(fd);
   *event = candidate;
   next_sequence_ = candidate.sequence + 1;
   ++size_;
@@ -4975,87 +4717,38 @@ bool Journal::Append(Event* event, std::string* error) {
 
 std::vector<Event> Journal::Replay(std::string* error) const {
   std::vector<Event> events;
-  std::ifstream input(path_, std::ios::binary);
-  if (!input.is_open()) {
-    if (std::filesystem::exists(path_)) {
-      if (error)
-        *error = "cannot open journal for replay";
-    } else if (error) {
+  int fd = -1;
+  if (dir_fd_ >= 0) {
+    fd = openat(dir_fd_,
+                journal_name_.c_str(),
+                O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  } else if (!path_.empty()) {
+    fd = open(path_.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  }
+  if (fd < 0) {
+    if (errno != ENOENT && error != nullptr)
+      *error = "cannot open journal for replay";
+    else if (error != nullptr)
       error->clear();
-    }
     return events;
   }
-  const std::string content((std::istreambuf_iterator<char>(input)),
-                            std::istreambuf_iterator<char>());
-  if (!content.empty() && content.back() != '\n') {
-    if (error)
-      *error = "incomplete trailing journal record";
-    return {};
+  struct stat status{};
+  bool valid = fstat(fd, &status) == 0 && S_ISREG(status.st_mode);
+  if (valid && dir_fd_ >= 0) {
+    valid = status.st_dev == journal_device_ && status.st_ino == journal_inode_;
   }
-  std::vector<std::string> lines;
-  std::string line;
-  std::istringstream stream(content);
-  while (std::getline(stream, line)) {
-    if (line.empty()) {
-      if (error)
-        *error = "blank journal record";
-      return {};
-    }
-    lines.push_back(line);
+  std::string content;
+  if (valid)
+    valid = ReadJournalDescriptor(fd, &content, error);
+  if (close(fd) != 0)
+    valid = false;
+  if (!valid) {
+    if (error != nullptr && error->empty())
+      *error = "journal replay file identity or read failed";
+    events.clear();
+    return events;
   }
-  uint64_t expected = 1;
-  for (const std::string& record : lines) {
-    line = record;
-    if (line.empty())
-      continue;
-    std::vector<std::string> fields;
-    std::stringstream ss(line);
-    std::string field;
-    while (std::getline(ss, field, '|'))
-      fields.push_back(field);
-    if (fields.size() != 7) {
-      if (error)
-        *error = "malformed journal line";
-      return {};
-    }
-    Event event;
-    int32_t type = 0;
-    int32_t schema = 0;
-    if (!ParseUnsigned64(fields[0], &event.sequence) ||
-        !ParseInteger32(fields[2], &type) ||
-        !ParseInteger64(fields[3], &event.timestamp_ms) ||
-        !ParseInteger32(fields[4], &schema)) {
-      if (error)
-        *error = "non-numeric journal field";
-      return {};
-    }
-    event.type = static_cast<EventType>(type);
-    event.schema_version = schema;
-    event.id = fields[1];
-    event.payload = HexDecode(fields[5]);
-    event.checksum = fields[6];
-    if (!ValidateEventFields(event, error))
-      return {};
-    std::ostringstream canonical;
-    canonical << event.sequence << '|' << event.id << '|'
-              << static_cast<int>(event.type) << '|' << event.timestamp_ms
-              << '|' << event.schema_version << '|' << event.payload;
-    if (ChecksumHex(canonical.str()) != event.checksum) {
-      if (error)
-        *error = "journal checksum mismatch at sequence " +
-                 std::to_string(event.sequence);
-      return {};
-    }
-    if (event.sequence != expected) {
-      if (error)
-        *error = "journal sequence gap at " + std::to_string(event.sequence);
-      return {};
-    }
-    ++expected;
-    events.push_back(event);
-  }
-  if (error)
-    error->clear();
+  DecodeCommittedJournal(content, &events, error);
   return events;
 }
 
@@ -5131,6 +4824,8 @@ class JsonParser {
       if (c == '"')
         return true;
       if (c != '\\') {
+        if (static_cast<unsigned char>(c) < 0x20)
+          return false;
         out->push_back(c);
         continue;
       }
@@ -5183,26 +4878,47 @@ class JsonParser {
 
   bool Number(Json* out) {
     const size_t start = pos_;
-    if (pos_ < text_.size() && (text_[pos_] == '-' || text_[pos_] == '+'))
+    if (pos_ < text_.size() && text_[pos_] == '-')
       ++pos_;
-    bool digits = false;
-    while (pos_ < text_.size() &&
-           ((text_[pos_] >= '0' && text_[pos_] <= '9') || text_[pos_] == '.' ||
-            text_[pos_] == 'e' || text_[pos_] == 'E' || text_[pos_] == '-' ||
-            text_[pos_] == '+')) {
-      if (text_[pos_] >= '0' && text_[pos_] <= '9')
-        digits = true;
-      ++pos_;
-    }
-    if (!digits)
+    if (pos_ >= text_.size())
       return false;
+    if (text_[pos_] == '0') {
+      ++pos_;
+      if (pos_ < text_.size() && text_[pos_] >= '0' && text_[pos_] <= '9')
+        return false;
+    } else if (text_[pos_] >= '1' && text_[pos_] <= '9') {
+      while (pos_ < text_.size() && text_[pos_] >= '0' && text_[pos_] <= '9')
+        ++pos_;
+    } else {
+      return false;
+    }
+
+    bool fractional = false;
+    if (pos_ < text_.size() && text_[pos_] == '.') {
+      fractional = true;
+      ++pos_;
+      const size_t fraction_start = pos_;
+      while (pos_ < text_.size() && text_[pos_] >= '0' && text_[pos_] <= '9')
+        ++pos_;
+      if (pos_ == fraction_start)
+        return false;
+    }
+    if (pos_ < text_.size() && (text_[pos_] == 'e' || text_[pos_] == 'E')) {
+      fractional = true;
+      ++pos_;
+      if (pos_ < text_.size() && (text_[pos_] == '+' || text_[pos_] == '-'))
+        ++pos_;
+      const size_t exponent_start = pos_;
+      while (pos_ < text_.size() && text_[pos_] >= '0' && text_[pos_] <= '9')
+        ++pos_;
+      if (pos_ == exponent_start)
+        return false;
+    }
+
     const std::string token(text_.substr(start, pos_ - start));
-    const bool integral = token.find_first_of(".eE") == std::string::npos;
-    if (integral) {
+    if (!fractional) {
       const char* begin = token.data();
       const char* end = begin + token.size();
-      if (token.front() == '+')
-        ++begin;
       if (token.front() == '-') {
         int64_t signed_value = 0;
         const auto parsed = std::from_chars(begin, end, signed_value, 10);
@@ -5468,20 +5184,25 @@ HttpResponse HttpClient::Get(
   for (const auto& [name, value] : headers) {
     header_list = curl_slist_append(header_list, (name + ": " + value).c_str());
   }
+  CurlResponseSink sink{&response.body};
   const auto started = std::chrono::steady_clock::now();
   curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
   curl_easy_setopt(curl, CURLOPT_HTTPHEADER, header_list);
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, CurlWrite);
-  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response.body);
+  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
   curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_seconds_);
   curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-  curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+  curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+  curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 0L);
   curl_easy_setopt(curl, CURLOPT_USERAGENT, "quant/0.1 research");
   const CURLcode code = curl_easy_perform(curl);
   response.elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - started)
                             .count();
-  if (code != CURLE_OK) {
+  if (sink.exceeded) {
+    response.body.clear();
+    response.error = "HTTP response exceeds 8388608-byte limit";
+  } else if (code != CURLE_OK) {
     response.error = curl_easy_strerror(code);  // Never contains header values.
   } else {
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response.status);
@@ -5505,22 +5226,27 @@ HttpResponse HttpClient::Post(
   for (const auto& [name, value] : headers) {
     header_list = curl_slist_append(header_list, (name + ": " + value).c_str());
   }
+  CurlResponseSink sink{&response.body};
   const auto started = std::chrono::steady_clock::now();
   curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
   curl_easy_setopt(curl, CURLOPT_HTTPHEADER, header_list);
   curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
   curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, CurlWrite);
-  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response.body);
+  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
   curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_seconds_);
   curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-  curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+  curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+  curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 0L);
   curl_easy_setopt(curl, CURLOPT_USERAGENT, "quant/0.1 research");
   const CURLcode code = curl_easy_perform(curl);
   response.elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - started)
                             .count();
-  if (code != CURLE_OK) {
+  if (sink.exceeded) {
+    response.body.clear();
+    response.error = "HTTP response exceeds 8388608-byte limit";
+  } else if (code != CURLE_OK) {
     response.error = curl_easy_strerror(code);
   } else {
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response.status);
@@ -5533,6 +5259,11 @@ HttpResponse HttpClient::Post(
 std::vector<uint8_t> Gunzip(const std::vector<uint8_t>& input,
                             std::string* error) {
   std::vector<uint8_t> output;
+  if (input.size() > kMaxHttpResponseBytes) {
+    if (error)
+      *error = "gzip input exceeds 8388608-byte limit";
+    return {};
+  }
   z_stream stream{};
   if (inflateInit2(&stream, 15 + 32) != Z_OK) {
     if (error)
@@ -5543,11 +5274,16 @@ std::vector<uint8_t> Gunzip(const std::vector<uint8_t>& input,
   stream.avail_in = static_cast<uInt>(input.size());
   std::array<uint8_t, 32768> buffer{};
   int status = Z_OK;
+  bool exceeded = false;
   while (status == Z_OK) {
     stream.next_out = buffer.data();
     stream.avail_out = static_cast<uInt>(buffer.size());
     status = inflate(&stream, Z_NO_FLUSH);
     const size_t produced = buffer.size() - stream.avail_out;
+    if (produced > kMaxDecompressedBytes - output.size()) {
+      exceeded = true;
+      break;
+    }
     output.insert(output.end(), buffer.begin(), buffer.begin() + produced);
     if (status == Z_STREAM_END)
       break;
@@ -5555,8 +5291,14 @@ std::vector<uint8_t> Gunzip(const std::vector<uint8_t>& input,
       break;
   }
   inflateEnd(&stream);
-  if (status != Z_STREAM_END && error) {
-    *error = "gzip decompression failed";
+  if (exceeded) {
+    if (error)
+      *error = "gzip decompressed data exceeds 67108864-byte limit";
+    return {};
+  }
+  if (status != Z_STREAM_END) {
+    if (error)
+      *error = "gzip decompression failed";
     return {};
   }
   if (error)

@@ -12,7 +12,7 @@ from test_loader_support import load_test_module
 ROOT = Path(__file__).resolve().parent.parent
 taxonomy = load_test_module(
     "quant_instrument_taxonomy_test",
-    ROOT / "python" / "instrument_taxonomy.py",
+    ROOT / "python" / "src" / "nirnay" / "identity" / "taxonomy.py",
 )
 IC = taxonomy.InstrumentClass
 FD = taxonomy.FieldDisposition
@@ -315,9 +315,35 @@ def test_module_declares_full_universe_scope_and_no_trade():
     assert "no trade" in doc
 
 
+def test_cpp_taxonomy_alignment_conformance_matrix():
+    """R9-014/R9-023: C++ carries every taxonomy class and disposition."""
+    header = (ROOT / "include" / "quant.hpp").read_text(encoding="utf-8")
+    engine = (ROOT / "src" / "engine.cpp").read_text(encoding="utf-8")
+    aligned_cpp = {
+        "CASH_EQUITY": "kCashEquity",
+        "ETF": "kEtf",
+        "INDEX": "kIndex",
+        "EQUITY_FUTURE": "kEquityFuture",
+        "EQUITY_OPTION": "kEquityOption",
+        "CURRENCY_FUTURE": "kCurrencyFuture",
+        "CURRENCY_OPTION": "kCurrencyOption",
+        "COMMODITY_FUTURE": "kCommodityFuture",
+        "COMMODITY_OPTION": "kCommodityOption",
+        "OTHER_APPROVED": "kOtherApproved",
+    }
+    assert set(aligned_cpp) == {item.value for item in IC}
+    for canonical, cpp_name in aligned_cpp.items():
+        assert cpp_name in header, canonical
+        assert f'"{canonical}"' in engine, canonical
+    for disposition in FD:
+        assert f'"{disposition.value}"' in engine
+    # Legacy coarse classes remain migration-only, with no taxonomy name.
+    assert "kEquity" in header and "kDerivative" in header
+
+
 def test_module_contains_no_security_symbol_constants():
     """No selected-security symbol appears anywhere in the taxonomy module."""
-    source = (ROOT / "python" / "instrument_taxonomy.py").read_text(
+    source = (ROOT / "python" / "src" / "nirnay" / "identity" / "taxonomy.py").read_text(
         encoding="utf-8"
     )
     selected = re.compile(r"\b(?:SBIN|INFY|RELIANCE|TCS|HDFCBANK)\b")

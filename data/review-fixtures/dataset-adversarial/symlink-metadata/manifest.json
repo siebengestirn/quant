@@ -1,0 +1,41 @@
+{
+  "contract_digest": "8786d7dbe47c37624a24abd609ccbb18f61d1aaecb7975575c39f6be8c0aca7e",
+  "contract_sha256": "db41be4c803153ca32ba1210ef6e3adff9e728a523f182591e13f829e1d2b5de",
+  "digest_algorithm": "sha256",
+  "expectations": {
+    "calendar_id": "NSE_CASH_DAILY_OBSERVED",
+    "csv_schema": "v2",
+    "first_date": "2026-01-01",
+    "generated_at_ms": 1769000000000,
+    "instrument_ids": {
+      "AAA": "ID-AAA"
+    },
+    "last_date": "2026-01-02",
+    "min_rows": 1,
+    "provenance": "REVIEW_FIXTURE",
+    "schema_version": 2,
+    "sessions": [
+      "2026-01-01",
+      "2026-01-02"
+    ],
+    "snapshot_id": "SNAP-ADVERSARIAL",
+    "storage_keys": {
+      "AAA": "sda1eaef565ece06433d2ce121b863bb"
+    },
+    "symbols": [
+      "AAA"
+    ]
+  },
+  "files": {
+    "AAA": {
+      "digest": "e120d62b55f29993df8f99e560e64890ac0af39437f5b0272a0cb01385758738",
+      "first_date": "2026-01-01",
+      "instrument_id": "ID-AAA",
+      "last_date": "2026-01-02",
+      "raw_digest": "",
+      "rows": 2,
+      "storage_key": "sda1eaef565ece06433d2ce121b863bb"
+    }
+  },
+  "schema_version": 2
+}

@@ -1,0 +1,31 @@
+{
+  "expected": "ACCEPT_EVENT_MEMBERSHIP",
+  "fixture_id": "accept-ndc-source-event-unicode-escapes",
+  "market_data": false,
+  "outer_record": {
+    "envelope_schema_version": "envelope-1",
+    "event_type": "TEST_ONLY_MARKET_EVENT",
+    "ordering": {
+      "kind": "sequenced",
+      "sequence_domain_id": "TEST_ONLY_SOURCE",
+      "sequence_epoch": "TEST_ONLY_SESSION",
+      "sequence_number": "103"
+    },
+    "payload": {
+      "fields": [
+        {
+          "field_name": "source_event_envelope_json",
+          "kind": "string",
+          "value": "{\"canonical_sequence\":103,\"capture_sequence\":104,\"connection_epoch\":1,\"continuity_state\":\"CONTINUOUS\",\"decoder_version\":\"TEST_ONLY decoder \\\"quoted\\\"\",\"envelope_digest\":\"a7afd86ae176ce4bea1a3b2f61a04d92c3b29405a5d4b56df0aea7df7f5eb657\",\"provider_sequence\":null,\"quality_state\":\"DECODED\",\"raw_frame_digest\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"receive_monotonic_ns\":103000,\"receive_utc_ns\":1000000103,\"reference_data_revision\":\"TEST_ONLY_reference\\\\v1\",\"rights_evidence_ref\":\"TEST_ONLY not a grant\\nsecond line\",\"schema_version\":1,\"session_ref\":\"TEST_ONLY_SESSION\",\"source_id\":\"TEST_ONLY_SOURCE\",\"source_product_ref\":\"TEST_ONLY product caf\u00e9\",\"source_timestamp_ns\":null}"
+        },
+        {
+          "field_name": "test_only_value",
+          "kind": "string",
+          "value": "synthetic only"
+        }
+      ]
+    }
+  },
+  "rights_grant": false,
+  "synthetic_conformance_material": true
+}

@@ -8,28 +8,22 @@ remain PENDING. The documented GET query contract and the
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import stat
-import sys
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 
+import nirnay.providers.fyers.history as fyers
+from nirnay.data import verified_calendar as vc
+
 ROOT = Path(__file__).resolve().parent.parent
-SPEC = importlib.util.spec_from_file_location(
-    "quant_fyers_history", ROOT / "python" / "fyers_history.py"
-)
-assert SPEC is not None and SPEC.loader is not None
-fyers = importlib.util.module_from_spec(SPEC)
-sys.modules["quant_fyers_history"] = fyers
-SPEC.loader.exec_module(fyers)
 # Same module identity as the adapter's sibling import, so calendar objects
 # built here pass the adapter's isinstance checks.
-vc = importlib.import_module("verified_calendar")
 
 CANONICAL_ID = "INE002A01018"
 SYMBOL = "NSE:SBIN-EQ"
@@ -241,7 +235,15 @@ def test_module_declares_offline_scope_and_no_trading() -> None:
 
 def test_no_network_primitives_or_feed_or_trading_interfaces() -> None:
     """Import cannot open a socket, use the feed endpoint or place orders."""
-    source = (ROOT / "python" / "fyers_history.py").read_text(encoding="utf-8")
+    source = (
+        ROOT
+        / "python"
+        / "src"
+        / "nirnay"
+        / "providers"
+        / "fyers"
+        / "history.py"
+    ).read_text(encoding="utf-8")
     for forbidden in (
         "import socket",
         "urlopen",
@@ -347,7 +349,15 @@ def test_bearer_and_json_body_contract_is_gone() -> None:
     assert "Content-Type" not in client.headers[0]
     assert not hasattr(fyers.FetchConfig(), "auth_scheme")
     assert not hasattr(fyers.FetchConfig(), "auth_header_name")
-    source = (ROOT / "python" / "fyers_history.py").read_text(encoding="utf-8")
+    source = (
+        ROOT
+        / "python"
+        / "src"
+        / "nirnay"
+        / "providers"
+        / "fyers"
+        / "history.py"
+    ).read_text(encoding="utf-8")
     assert "Bearer" not in source
     assert "body_b64" not in source
     assert "json.dumps(payload" not in source
@@ -1430,7 +1440,11 @@ def test_replay_binds_verified_calendar_and_rejects_replacement(
     assert block["sessions"] == list(calendar.sessions)
     assert block["expected_sessions"] == ["2024-01-02", "2024-01-03"]
 
-    replayed = fyers.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+    unanchored = fyers.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+    assert unanchored.status == "PARSED_NOT_RECONCILED"
+    replayed = fyers.replay_daily(
+        raw_dir, canonical_id=CANONICAL_ID, expected_sessions=calendar
+    )
     assert replayed == fetched
     assert replayed.status == "COMPLETE"
 
@@ -1457,7 +1471,7 @@ def test_replay_binds_verified_calendar_and_rejects_replacement(
     )
     assert partial.status == "PARTIAL"
     replayed_partial = fyers.replay_daily(
-        partial_dir, canonical_id=CANONICAL_ID
+        partial_dir, canonical_id=CANONICAL_ID, expected_sessions=calendar
     )
     assert replayed_partial == partial
     assert replayed_partial.status == "PARTIAL"
@@ -1477,3 +1491,267 @@ def test_forged_calendar_never_completes(tmp_path: Path) -> None:
         pass  # Fail-closed configuration rejection is also an acceptable gate.
     else:
         assert outcome.status != "COMPLETE"
+
+
+def test_authorization_uses_headers_not_url_for_requests_and_httpx() -> None:
+    secret = "app-id:secret-that-must-not-leak"
+    url = (
+        "https://api-t1.fyers.in/data/history?symbol=NSE%3ASBIN-EQ&resolution=D"
+    )
+    calls = {}
+
+    def requests_shaped_get(url, params=None, headers=None, timeout=0):
+        calls["params"] = params
+        calls["headers"] = headers
+        return fyers.HttpResponse(200, b"{}", {})
+
+    fyers._call_get(requests_shaped_get, url, {"Authorization": secret}, 1.0)
+    assert calls["params"] is None
+    assert calls["headers"] == {"Authorization": secret}
+
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        fyers._call_get(client.get, url, {"Authorization": secret}, 1.0)
+    assert len(seen) == 1
+    assert seen[0].headers["Authorization"] == secret
+    assert seen[0].url.params["symbol"] == "NSE:SBIN-EQ"
+    assert seen[0].url.params["resolution"] == "D"
+    assert secret not in str(seen[0].url)
+
+
+def _raw_manifest(raw_dir: Path) -> tuple[Path, dict[str, object]]:
+    """Read the one replay manifest produced by a fixture."""
+    path = next(raw_dir.glob("*.manifest.json"))
+    return path, json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write_raw_manifest(path: Path, manifest: dict[str, object]) -> None:
+    """Persist one adversarial replay manifest mutation."""
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def _verified_raw_fixture(
+    tmp_path: Path,
+) -> tuple[object, Path, Path, dict[str, object]]:
+    """Create COMPLETE raw evidence tied to a synthetic on-disk calendar."""
+    calendar = _verified_calendar(tmp_path / "stored")
+    raw_dir = tmp_path / "raw"
+    config = fyers.FetchConfig(raw_dir=raw_dir, expected_sessions=calendar)
+    rows = [_row(), _row(epoch=_epoch("2024-01-03"))]
+    fetched = _fetch(
+        client=FakeClient([_success(rows)]), config=config, end="2024-01-03"
+    )
+    assert fetched.status == "COMPLETE"
+    manifest_path, manifest = _raw_manifest(raw_dir)
+    assert manifest["version"] == fyers.MANIFEST_VERSION == 2
+    return calendar, raw_dir, manifest_path, manifest
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("sessions", ["2024-01-02"]),
+        ("source_artifact_digest", "0" * 64),
+        ("capture_manifest_digest", "0" * 64),
+    ],
+)
+def test_replay_rejects_edited_verified_calendar_metadata(
+    tmp_path: Path, field: str, value: object
+) -> None:
+    """Replay fields cannot manufacture a different verified calendar."""
+    _calendar, raw_dir, path, manifest = _verified_raw_fixture(tmp_path)
+    manifest["calendar"][field] = value
+    _write_raw_manifest(path, manifest)
+    with pytest.raises(fyers.ReplayError, match="calendar"):
+        fyers.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+
+
+def test_replay_reverifies_original_calendar_artifact(tmp_path: Path) -> None:
+    """Changing the original artifact after fetch fails verification closed."""
+    calendar, raw_dir, _path, manifest = _verified_raw_fixture(tmp_path)
+    block = manifest["calendar"]
+    artifact = Path(block["source_artifact_root"]) / "sessions.json"
+    artifact.write_bytes(b'["2024-01-02"]')
+    for supplied in (None, calendar):
+        with pytest.raises(
+            fyers.ReplayError, match="calendar verification failed"
+        ):
+            fyers.replay_daily(
+                raw_dir,
+                canonical_id=CANONICAL_ID,
+                expected_sessions=supplied,
+            )
+
+
+def test_replay_reverifies_original_calendar_manifest(tmp_path: Path) -> None:
+    """Changed source sessions cannot be hidden by unchanged replay metadata."""
+    _calendar, raw_dir, _path, manifest = _verified_raw_fixture(tmp_path)
+    block = manifest["calendar"]
+    source = Path(block["source_manifest_path"])
+    original = json.loads(source.read_text(encoding="utf-8"))
+    original["sessions"] = ["2024-01-02"]
+    source.write_text(json.dumps(original), encoding="utf-8")
+    with pytest.raises(fyers.ReplayError, match="calendar verification failed"):
+        fyers.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+
+
+def test_replay_calendar_origin_substitution_cannot_self_authorize(
+    tmp_path: Path,
+) -> None:
+    """A valid replacement origin still needs independent caller authority."""
+    original, raw_dir, path, manifest = _verified_raw_fixture(tmp_path)
+    replacement = _verified_calendar(
+        tmp_path / "replacement", ("2024-01-02",)
+    )
+    manifest["calendar"] = fyers._calendar_block(
+        replacement, ("2024-01-02",)
+    )
+    _write_raw_manifest(path, manifest)
+
+    replayed = fyers.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+    assert replayed.status == "PARSED_NOT_RECONCILED"
+    with pytest.raises(fyers.ReplayError, match="calendar mismatch"):
+        fyers.replay_daily(
+            raw_dir, canonical_id=CANONICAL_ID, expected_sessions=original
+        )
+
+
+@pytest.mark.parametrize(
+    "location", ["manifest", "calendar", "batch", "request"]
+)
+def test_replay_rejects_unknown_manifest_members(
+    tmp_path: Path, location: str
+) -> None:
+    """Every versioned replay object rejects unrecognized fields."""
+    raw_dir = tmp_path / "raw"
+    _fetch(config=fyers.FetchConfig(raw_dir=raw_dir))
+    path, manifest = _raw_manifest(raw_dir)
+    targets = {
+        "manifest": manifest,
+        "calendar": manifest["calendar"],
+        "batch": manifest["batches"][0],
+        "request": manifest["batches"][0]["request"],
+    }
+    targets[location]["unexpected"] = True
+    _write_raw_manifest(path, manifest)
+    with pytest.raises(fyers.ReplayError, match="members mismatch"):
+        fyers.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+
+
+@pytest.mark.parametrize(
+    ("location", "field"),
+    [
+        ("manifest", "provider_instrument_id"),
+        ("calendar", "capture_manifest_digest"),
+        ("batch", "start"),
+        ("request", "url"),
+    ],
+)
+def test_replay_rejects_missing_required_manifest_members(
+    tmp_path: Path, location: str, field: str
+) -> None:
+    """Required v2 evidence cannot be omitted without an explicit error."""
+    raw_dir = tmp_path / "raw"
+    _fetch(config=fyers.FetchConfig(raw_dir=raw_dir))
+    path, manifest = _raw_manifest(raw_dir)
+    targets = {
+        "manifest": manifest,
+        "calendar": manifest["calendar"],
+        "batch": manifest["batches"][0],
+        "request": manifest["batches"][0]["request"],
+    }
+    targets[location].pop(field)
+    _write_raw_manifest(path, manifest)
+    with pytest.raises(fyers.ReplayError):
+        fyers.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+
+
+@pytest.mark.parametrize(
+    ("location", "field", "value"),
+    [
+        ("manifest", "provider_instrument_id", "NSE:OTHER-EQ"),
+        ("request", "url", "https://api-t1.fyers.in/data/history?symbol=evil"),
+        ("manifest", fyers.REDIRECT_POLICY_KEY, False),
+    ],
+)
+def test_replay_binds_provider_key_url_and_redirect_policy(
+    tmp_path: Path, location: str, field: str, value: object
+) -> None:
+    """Provider identity and every recorded request must agree exactly."""
+    raw_dir = tmp_path / "raw"
+    _fetch(config=fyers.FetchConfig(raw_dir=raw_dir))
+    path, manifest = _raw_manifest(raw_dir)
+    target = (
+        manifest
+        if location == "manifest"
+        else manifest["batches"][0]["request"]
+    )
+    target[field] = value
+    _write_raw_manifest(path, manifest)
+    with pytest.raises(fyers.ReplayError):
+        fyers.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+
+
+@pytest.mark.parametrize("mutation", ["window", "order", "count"])
+def test_replay_requires_canonical_batch_schedule(
+    tmp_path: Path, mutation: str
+) -> None:
+    """Batch windows, ordering and count are recomputed, not trusted."""
+    raw_dir = tmp_path / "raw"
+    days = ["2024-01-01", "2024-01-03", "2024-01-05"]
+    client = FakeClient([_success([_row(epoch=_epoch(day))]) for day in days])
+    fetched = _fetch(
+        client=client,
+        config=fyers.FetchConfig(raw_dir=raw_dir, max_days_per_request=2),
+        start="2024-01-01",
+        end="2024-01-05",
+    )
+    assert fyers.replay_daily(raw_dir, canonical_id=CANONICAL_ID) == fetched
+    path, manifest = _raw_manifest(raw_dir)
+    if mutation == "window":
+        manifest["batches"][0]["start"] = "2024-01-02"
+    elif mutation == "order":
+        manifest["batches"][0], manifest["batches"][1] = (
+            manifest["batches"][1],
+            manifest["batches"][0],
+        )
+    else:
+        manifest["batches"].pop()
+    _write_raw_manifest(path, manifest)
+    with pytest.raises(fyers.ReplayError, match="batch schedule mismatch"):
+        fyers.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+
+
+def test_legacy_fyers_manifest_requires_independent_calendar_authority(
+    tmp_path: Path,
+) -> None:
+    """V1 cannot self-verify, but an exact independent calendar is accepted."""
+    calendar, raw_dir, path, manifest = _verified_raw_fixture(tmp_path)
+    manifest["version"] = fyers.LEGACY_MANIFEST_VERSION
+    for name in (
+        "source_manifest_path",
+        "source_artifact_root",
+        "source_trust_root",
+    ):
+        manifest["calendar"].pop(name)
+    _write_raw_manifest(path, manifest)
+    plain = fyers.replay_daily(raw_dir, canonical_id=CANONICAL_ID)
+    assert plain.status == "PARSED_NOT_RECONCILED"
+    bound = fyers.replay_daily(
+        raw_dir, canonical_id=CANONICAL_ID, expected_sessions=calendar
+    )
+    assert bound.status == "COMPLETE"
+
+    # Downgrading the manifest version cannot bypass artifact verification.
+    origin = vc.calendar_origin(calendar)
+    assert origin is not None
+    (origin[1] / "sessions.json").write_bytes(b'["2024-01-02"]')
+    with pytest.raises(fyers.ReplayError, match="calendar verification failed"):
+        fyers.replay_daily(
+            raw_dir, canonical_id=CANONICAL_ID, expected_sessions=calendar
+        )

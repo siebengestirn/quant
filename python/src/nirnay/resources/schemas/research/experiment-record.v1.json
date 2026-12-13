@@ -1,0 +1,113 @@
+{
+  "$id": "https://nirnay.dev/schemas/research/experiment-record.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Frozen contract (P0-07). One reproducible research trial. Failed and rejected experiments are recorded permanently; the factory must never delete losing trials and report only winners.",
+  "properties": {
+    "code_commit_sha": {
+      "description": "code commit sha (frozen v1 semantics)",
+      "pattern": "^[0-9a-f]{40}$",
+      "type": "string"
+    },
+    "config": {
+      "description": "Complete parameterization; sufficient to reproduce exactly.",
+      "type": "object"
+    },
+    "dataset_point_in_time": {
+      "description": "True only if every feature used only data available at decision time.",
+      "type": "boolean"
+    },
+    "dataset_ref": {
+      "description": "dataset ref (frozen v1 semantics)",
+      "minLength": 1,
+      "type": "string"
+    },
+    "experiment_id": {
+      "description": "experiment id (frozen v1 semantics)",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$",
+      "type": "string"
+    },
+    "hypothesis_family": {
+      "description": "hypothesis family (frozen v1 semantics)",
+      "enum": [
+        "momentum",
+        "mean_reversion",
+        "statistical_arbitrage",
+        "factor",
+        "microstructure",
+        "volatility",
+        "event_driven",
+        "options",
+        "portfolio"
+      ],
+      "type": "string"
+    },
+    "ran_at_utc": {
+      "description": "ran at utc (frozen v1 semantics)",
+      "format": "date-time",
+      "type": "string"
+    },
+    "result": {
+      "description": "result (frozen v1 semantics)",
+      "properties": {
+        "costs_paid_paise": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_drawdown": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "notes": {
+          "type": "string"
+        },
+        "sharpe_in_sample": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sharpe_out_sample": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "failed",
+            "rejected_by_validation"
+          ],
+          "type": "string"
+        },
+        "turnover": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "experiment_id",
+    "hypothesis_family",
+    "dataset_ref",
+    "dataset_point_in_time",
+    "config",
+    "result",
+    "ran_at_utc"
+  ],
+  "title": "Experiment Record v1",
+  "type": "object"
+}

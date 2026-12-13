@@ -1,0 +1,158 @@
+{
+  "schema": "cumulative-exposure-test-vector-v1",
+  "status": "TEST_ONLY",
+  "snapshot": {
+    "account_id": "test-account",
+    "available_cash_paise": 50000,
+    "broker": "upstox",
+    "captured_at_utc_ns": 1750000000000000000,
+    "complete_order_census": true,
+    "complete_position_census": true,
+    "currency": "INR",
+    "expires_at_utc_ns": 1750000010000000000,
+    "legal_entity": "test-legal-entity",
+    "positions": [
+      {
+        "canonical_instrument_id": "NSE-CASH-A",
+        "mark_observed_at_utc_ns": 1749999999999999900,
+        "mark_price_paise": 1000,
+        "quantity": 10,
+        "strategy_artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "canonical_instrument_id": "NSE-CASH-B",
+        "mark_observed_at_utc_ns": 1749999999999999900,
+        "mark_price_paise": 2000,
+        "quantity": 5,
+        "strategy_artifact_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "reconciled_at_utc_ns": 1749999999999999999,
+    "snapshot_version": "account-snapshot-test-v1",
+    "source_evidence_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "working_orders": [
+      {
+        "canonical_instrument_id": "NSE-CASH-A",
+        "max_notional_paise": 5000,
+        "order_id": "working-1",
+        "remaining_quantity": 1,
+        "side": "BUY",
+        "status": "WORKING",
+        "strategy_artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "canonical_instrument_id": "NSE-CASH-B",
+        "max_notional_paise": 3000,
+        "order_id": "working-2",
+        "remaining_quantity": 1,
+        "side": "BUY",
+        "status": "UNKNOWN",
+        "strategy_artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "canonical_instrument_id": "NSE-CASH-A",
+        "max_notional_paise": 2000,
+        "order_id": "working-3",
+        "remaining_quantity": 2,
+        "side": "SELL",
+        "status": "UNKNOWN",
+        "strategy_artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ]
+  },
+  "policy": {
+    "max_gross_notional_paise": 40000,
+    "max_instrument_notional_paise": 25000,
+    "max_mark_age_ns": 1000,
+    "max_order_notional_paise": 10000,
+    "max_strategy_notional_paise": 30000,
+    "min_free_cash_paise": 1000,
+    "policy_version": "exposure-policy-test-v1"
+  },
+  "proposal": {
+    "canonical_instrument_id": "NSE-CASH-A",
+    "client_order_id": "exposure-test-1",
+    "contract_revision": "v1",
+    "created_at_utc_ns": 1749999999999999999,
+    "currency": "INR",
+    "expires_at_utc_ns": 1750000001000000000,
+    "instrument_registry_revision": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "instrument_resolution_proof_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "instrument_resolution_proof": {
+      "canonical_instrument_id": "NSE-CASH-A",
+      "exchange": "NSE",
+      "identity_contract_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+      "identity_definition_digest": "2222222222222222222222222222222222222222222222222222222222222222",
+      "identity_resolution_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "instrument_class": "CASH_EQUITY",
+      "known_at_utc_ns": 1749999999999999999,
+      "listing_id": "NSE-CASH-A-LISTING",
+      "listing_observation_digest": "3333333333333333333333333333333333333333333333333333333333333333",
+      "market_date": "2026-06-01",
+      "provider": "upstox",
+      "provider_instrument_id": "TEST_KEY",
+      "provider_mapping_observation_digest": "4444444444444444444444444444444444444444444444444444444444444444",
+      "registry_revision_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "resolution_status": "RESOLVED",
+      "segment": "NSE_EQ"
+    },
+    "provider_instrument_id": "TEST_KEY",
+    "market_date": "2026-06-01",
+    "limit_price_paise": 1500,
+    "listing_id": "NSE-CASH-A-LISTING",
+    "max_notional_paise": 4000,
+    "order_type": "LIMIT",
+    "product": "D",
+    "proposal_id": "exposure-test-proposal",
+    "quantity": 2,
+    "side": "BUY",
+    "strategy_artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "time_in_force": "DAY"
+  },
+  "permission": {
+    "legal_entity": "test-legal-entity",
+    "account_id": "test-account",
+    "broker": "upstox",
+    "venue": "NSE",
+    "segment": "NSE_EQ",
+    "product": "D",
+    "algorithm_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "data_rights_id": "test-data-rights",
+    "approval_id": "test-approval",
+    "approval_bundle_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "trusted_root_revision": "5",
+    "status": "LIVE_AUTHORISED",
+    "approvers": [
+      "test-approver-1",
+      "test-approver-2"
+    ],
+    "instrument_scope": [
+      "NSE-CASH-A",
+      "NSE-CASH-B"
+    ],
+    "order_types": [
+      "LIMIT"
+    ],
+    "time_in_force": [
+      "DAY"
+    ],
+    "max_notional_paise": 10000,
+    "valid_from_utc_ns": 1749999999999999000,
+    "expires_at_utc_ns": 1750000010000000000,
+    "fencing_epoch": 7
+  },
+  "expected": {
+    "account_snapshot_sha256": "fc359f239e5ef6770da5954efbdaeea3f218319a404ce11c2c5847105614ee8a",
+    "policy_sha256": "1c7d18543925f3fe35e57c5d6bffc89086a7ccc966eab2702346be32b084ba19",
+    "current_gross_notional_paise": 20000,
+    "free_cash_after_paise": 38000,
+    "free_cash_before_paise": 42000,
+    "post_gross_notional_paise": 32000,
+    "post_instrument_notional_paise": 19000,
+    "post_strategy_notional_paise": 22000,
+    "reservation_cash_paise": 4000,
+    "reservation_sell_quantity": 0,
+    "working_buy_notional_paise": 8000,
+    "decision_sha256": "04e17b5925dfa0ce04d060b245f5d8e3070aeff95f8cbba9683ff068a2cb8468"
+  }
+}

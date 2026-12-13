@@ -1,0 +1,434 @@
+{
+  "$defs": {
+    "level": {
+      "additionalProperties": false,
+      "properties": {
+        "order_count": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "price": {
+          "type": "string"
+        },
+        "quantity": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "price",
+        "quantity"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://nirnay.dev/schemas/research/simulation-event.v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "origin_class": {
+            "const": "exchange_event"
+          }
+        },
+        "required": [
+          "origin_class"
+        ]
+      },
+      "then": {
+        "required": [
+          "certification_ref"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "TradePrint"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "price",
+          "quantity"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "BookSnapshot"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "bids",
+          "asks",
+          "depth_granularity"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "BookDelta"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "side",
+          "updates",
+          "depth_granularity"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "ExecutionReport"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "client_order_id",
+          "report_type"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "ExecutionReport"
+          },
+          "report_type": {
+            "const": "fill"
+          }
+        },
+        "required": [
+          "event_type",
+          "report_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "quantity",
+          "price",
+          "liquidity"
+        ]
+      }
+    }
+  ],
+  "description": "Frozen typed simulation event with fail-closed lineage and origin class",
+  "properties": {
+    "aggressor_side": {
+      "enum": [
+        "buy",
+        "sell",
+        null
+      ],
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "asks": {
+      "items": {
+        "$ref": "#/$defs/level"
+      },
+      "type": "array"
+    },
+    "available_time_ns": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "bids": {
+      "items": {
+        "$ref": "#/$defs/level"
+      },
+      "type": "array"
+    },
+    "certification_ref": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "client_order_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "config_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "config_key": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "depth_granularity": {
+      "enum": [
+        "mbp",
+        "mbo"
+      ],
+      "type": "string"
+    },
+    "derived_from": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "effective_ns": {
+      "minimum": 1,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "effective_until_ns": {
+      "minimum": 1,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "event_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "event_type": {
+      "enum": [
+        "TradePrint",
+        "BookSnapshot",
+        "BookDelta",
+        "AuctionPhase",
+        "MarketStatus",
+        "InstrumentChange",
+        "OrderAdd",
+        "OrderModify",
+        "OrderCancel",
+        "ExecutionReport",
+        "ConfigChange"
+      ],
+      "type": "string"
+    },
+    "exchange_sequence": {
+      "minimum": 1,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "fees": {
+      "type": "string"
+    },
+    "field": {
+      "enum": [
+        "tick_size",
+        "lot_size",
+        "symbol",
+        "expiry"
+      ],
+      "type": "string"
+    },
+    "impact_cost": {
+      "type": "string"
+    },
+    "instrument_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "limit_price": {
+      "type": "string"
+    },
+    "lineage": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "liquidity": {
+      "enum": [
+        "maker",
+        "taker",
+        null
+      ],
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "logical_time_ns": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "new_limit_price": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "new_quantity": {
+      "minimum": 1,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "new_value": {
+      "type": "string"
+    },
+    "old_value": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "origin_class": {
+      "enum": [
+        "exchange_event",
+        "sdk_callback",
+        "raw_wire_frame",
+        "local_receive",
+        "reconstructed",
+        "simulated",
+        "synthetic"
+      ],
+      "type": "string"
+    },
+    "phase": {
+      "enum": [
+        "pre_open",
+        "uncross",
+        "close"
+      ],
+      "type": "string"
+    },
+    "price": {
+      "type": "string"
+    },
+    "quantity": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "report_type": {
+      "enum": [
+        "ack",
+        "new",
+        "reject",
+        "fill",
+        "cancel_ack",
+        "expire",
+        "charge",
+        "latency_sample"
+      ],
+      "type": "string"
+    },
+    "sampled_ns": {
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "side": {
+      "enum": [
+        "bid",
+        "ask",
+        "buy",
+        "sell"
+      ],
+      "type": "string"
+    },
+    "source_frame_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "source_sequence": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "spread_cost": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "halt",
+        "circuit",
+        "resume",
+        "open"
+      ],
+      "type": "string"
+    },
+    "time_in_force_ns": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "updates": {
+      "items": {
+        "$ref": "#/$defs/level"
+      },
+      "type": "array"
+    },
+    "venue": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "venue_order_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "event_type",
+    "event_id",
+    "source_frame_sha256",
+    "instrument_id",
+    "venue",
+    "logical_time_ns",
+    "available_time_ns",
+    "origin_class",
+    "derived_from",
+    "source_sequence",
+    "schema_version"
+  ],
+  "title": "Nirnay simulation event v1",
+  "type": "object"
+}

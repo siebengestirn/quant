@@ -1,0 +1,282 @@
+{
+  "products": [
+    {
+      "depth_levels": 5,
+      "depth_model": "mbp",
+      "entitlement": {
+        "reference": "owner-reported:upstox-analytics-read-only",
+        "verified": false
+      },
+      "incremental_updates": "delta",
+      "instrument_scope": "entitlement-approved NSE cash watchlist",
+      "limits": {
+        "connections": 1,
+        "max_symbols": 300,
+        "requests_per_second": null
+      },
+      "order_level_identity": false,
+      "product": "full",
+      "protocol": {
+        "name": "upstox-market-data-feed-v3-protobuf",
+        "schema_digest": "3e1c939dce2c83a3fef91405c5ca268dfa089aae973319f56685f12a5afcf612"
+      },
+      "provider": "upstox",
+      "recovery": [
+        "reconnect",
+        "fresh_snapshot"
+      ],
+      "rights": {
+        "backup": {
+          "document_reference": "owner-reported:upstox-analytics-read-only",
+          "review_date": "2026-11-20",
+          "scope": "entitlement-approved NSE cash watchlist",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "capture": {
+          "document_reference": "owner-reported:upstox-analytics-read-only",
+          "review_date": "2026-11-20",
+          "scope": "entitlement-approved NSE cash watchlist",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "external_redistribution": {
+          "document_reference": "owner-reported:upstox-analytics-read-only",
+          "review_date": "2026-11-20",
+          "scope": "entitlement-approved NSE cash watchlist",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "internal_analytics": {
+          "document_reference": "owner-reported:upstox-analytics-read-only",
+          "review_date": "2026-11-20",
+          "scope": "entitlement-approved NSE cash watchlist",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "replay": {
+          "document_reference": "owner-reported:upstox-analytics-read-only",
+          "review_date": "2026-11-20",
+          "scope": "entitlement-approved NSE cash watchlist",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "retention": {
+          "document_reference": "owner-reported:upstox-analytics-read-only",
+          "review_date": "2026-11-20",
+          "scope": "entitlement-approved NSE cash watchlist",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "retention_period": {
+          "basis": "none",
+          "document_reference": "unspecified:pending_written_retention_policy",
+          "duration_days": null,
+          "review_date": "2026-11-20"
+        },
+        "store": {
+          "document_reference": "owner-reported:upstox-analytics-read-only",
+          "review_date": "2026-11-20",
+          "scope": "entitlement-approved NSE cash watchlist",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        }
+      },
+      "segment": "Cash",
+      "snapshot": true,
+      "source_sequence": "unavailable",
+      "trade_prints": true,
+      "venue": "NSE"
+    },
+    {
+      "depth_levels": 5,
+      "depth_model": "mbp",
+      "entitlement": {
+        "reference": "owner-reported:fyers-data-socket",
+        "verified": false
+      },
+      "incremental_updates": "delta",
+      "instrument_scope": "entitlement-approved NSE cash watchlist",
+      "limits": {
+        "connections": 1,
+        "max_symbols": 300,
+        "requests_per_second": null
+      },
+      "order_level_identity": false,
+      "product": "data_socket",
+      "protocol": {
+        "name": "fyers-python-sdk-callback-json",
+        "schema_digest": null,
+        "schema_reference": "apps/fyers-recorder/src/fyers_recorder/recorder.py"
+      },
+      "provider": "fyers",
+      "recovery": [
+        "reconnect",
+        "fresh_snapshot"
+      ],
+      "rights": {
+        "backup": {
+          "document_reference": "owner-reported:fyers-data-socket",
+          "review_date": "2026-11-20",
+          "scope": "entitlement-approved NSE cash watchlist",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "capture": {
+          "document_reference": "owner-reported:fyers-data-socket",
+          "review_date": "2026-11-20",
+          "scope": "entitlement-approved NSE cash watchlist",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "external_redistribution": {
+          "document_reference": "owner-reported:fyers-data-socket",
+          "review_date": "2026-11-20",
+          "scope": "entitlement-approved NSE cash watchlist",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "internal_analytics": {
+          "document_reference": "owner-reported:fyers-data-socket",
+          "review_date": "2026-11-20",
+          "scope": "entitlement-approved NSE cash watchlist",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "replay": {
+          "document_reference": "owner-reported:fyers-data-socket",
+          "review_date": "2026-11-20",
+          "scope": "entitlement-approved NSE cash watchlist",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "retention": {
+          "document_reference": "owner-reported:fyers-data-socket",
+          "review_date": "2026-11-20",
+          "scope": "entitlement-approved NSE cash watchlist",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "retention_period": {
+          "basis": "none",
+          "document_reference": "unspecified:pending_written_retention_policy",
+          "duration_days": null,
+          "review_date": "2026-11-20"
+        },
+        "store": {
+          "document_reference": "owner-reported:fyers-data-socket",
+          "review_date": "2026-11-20",
+          "scope": "entitlement-approved NSE cash watchlist",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        }
+      },
+      "segment": "Cash",
+      "snapshot": true,
+      "source_sequence": "unavailable",
+      "trade_prints": true,
+      "venue": "NSE"
+    },
+    {
+      "depth_levels": 5,
+      "depth_model": "mbp",
+      "entitlement": {
+        "reference": "owner-reported:kite-connect-personal-plan",
+        "verified": false
+      },
+      "incremental_updates": "snapshot_only",
+      "instrument_scope": "account-linked instruments",
+      "limits": {
+        "connections": 1,
+        "max_symbols": 200,
+        "requests_per_second": 3
+      },
+      "order_level_identity": false,
+      "product": "quote",
+      "protocol": {
+        "name": "kite-connect-v3-rest-quote",
+        "schema_digest": null,
+        "schema_reference": "engineering/brokers/zerodha-adapter-spec.md"
+      },
+      "provider": "zerodha_kite",
+      "recovery": [],
+      "rights": {
+        "backup": {
+          "document_reference": "owner-reported:kite-connect-personal-plan",
+          "review_date": "2026-11-20",
+          "scope": "account-linked instruments",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "capture": {
+          "document_reference": "owner-reported:kite-connect-personal-plan",
+          "review_date": "2026-11-20",
+          "scope": "account-linked instruments",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "external_redistribution": {
+          "document_reference": "owner-reported:kite-connect-personal-plan",
+          "review_date": "2026-11-20",
+          "scope": "account-linked instruments",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "internal_analytics": {
+          "document_reference": "owner-reported:kite-connect-personal-plan",
+          "review_date": "2026-11-20",
+          "scope": "account-linked instruments",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "replay": {
+          "document_reference": "owner-reported:kite-connect-personal-plan",
+          "review_date": "2026-11-20",
+          "scope": "account-linked instruments",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "retention": {
+          "document_reference": "owner-reported:kite-connect-personal-plan",
+          "review_date": "2026-11-20",
+          "scope": "account-linked instruments",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        },
+        "retention_period": {
+          "basis": "none",
+          "document_reference": "unspecified:pending_written_retention_policy",
+          "duration_days": null,
+          "review_date": "2026-11-20"
+        },
+        "store": {
+          "document_reference": "owner-reported:kite-connect-personal-plan",
+          "review_date": "2026-11-20",
+          "scope": "account-linked instruments",
+          "source": "owner_reported",
+          "state": "UNKNOWN"
+        }
+      },
+      "segment": "Cash",
+      "snapshot": true,
+      "source_sequence": "unavailable",
+      "trade_prints": false,
+      "venue": "NSE"
+    }
+  ],
+  "registry_id": "nse-cash-source-products-2026-11-20",
+  "rights_review": {
+    "required_evidence": [
+      "personal_capture",
+      "local_retention",
+      "historical_replay",
+      "backup_retention",
+      "internal_analytics",
+      "external_redistribution",
+      "retention_period"
+    ],
+    "review_date": "2026-11-20",
+    "status": "pending_written_evidence"
+  },
+  "schema_version": 1
+}

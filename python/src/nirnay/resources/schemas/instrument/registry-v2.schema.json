@@ -1,0 +1,230 @@
+{
+  "$defs": {
+    "calendarDateOrNull": {
+      "oneOf": [
+        {
+          "format": "date",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "registryRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "family_id": {
+          "$ref": "#/$defs/token"
+        },
+        "ingested_at_utc_ns": {
+          "maximum": 9223372036854775807,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "observed_at_utc_ns": {
+          "maximum": 9223372036854775807,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "payload": {
+          "type": "object"
+        },
+        "payload_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "record_id": {
+          "$ref": "#/$defs/token"
+        },
+        "record_kind": {
+          "enum": [
+            "INSTRUMENT_DEFINITION",
+            "LISTING",
+            "PROVIDER_MAPPING",
+            "REFERENCE_ASSET"
+          ],
+          "type": "string"
+        },
+        "registry_version": {
+          "const": "instrument-registry-v2",
+          "type": "string"
+        },
+        "source_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "supersedes": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/token"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tombstone": {
+          "type": "boolean"
+        },
+        "valid_from": {
+          "$ref": "#/$defs/calendarDateOrNull"
+        },
+        "valid_to": {
+          "$ref": "#/$defs/calendarDateOrNull"
+        }
+      },
+      "required": [
+        "record_kind",
+        "record_id",
+        "family_id",
+        "registry_version",
+        "payload",
+        "payload_digest",
+        "valid_from",
+        "valid_to",
+        "observed_at_utc_ns",
+        "ingested_at_utc_ns",
+        "source_digest",
+        "supersedes",
+        "tombstone"
+      ],
+      "type": "object"
+    },
+    "resolutionProof": {
+      "additionalProperties": false,
+      "properties": {
+        "canonical_instrument_id": {
+          "pattern": "^(NSE-CASH-[0-9a-f]{32}|NIRNAY-[A-Z0-9_]+-[0-9a-f]{32})$",
+          "type": "string"
+        },
+        "exchange": {
+          "$ref": "#/$defs/token"
+        },
+        "identity_contract_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "identity_definition_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "identity_resolution_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "instrument_class": {
+          "type": "string"
+        },
+        "known_at_utc_ns": {
+          "maximum": 9223372036854775807,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "listing_id": {
+          "$ref": "#/$defs/token"
+        },
+        "listing_observation_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "market_date": {
+          "format": "date",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        "provider": {
+          "$ref": "#/$defs/token"
+        },
+        "provider_instrument_id": {
+          "$ref": "#/$defs/token"
+        },
+        "provider_mapping_observation_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "registry_revision_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "resolution_status": {
+          "const": "RESOLVED",
+          "type": "string"
+        },
+        "segment": {
+          "$ref": "#/$defs/token"
+        }
+      },
+      "required": [
+        "resolution_status",
+        "canonical_instrument_id",
+        "exchange",
+        "segment",
+        "instrument_class",
+        "identity_contract_digest",
+        "identity_definition_digest",
+        "listing_id",
+        "listing_observation_digest",
+        "provider",
+        "provider_instrument_id",
+        "provider_mapping_observation_digest",
+        "registry_revision_digest",
+        "identity_resolution_digest",
+        "market_date",
+        "known_at_utc_ns"
+      ],
+      "type": "object"
+    },
+    "sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "token": {
+      "pattern": "^[!-~]+$",
+      "type": "string"
+    }
+  },
+  "$id": "urn:nirnay:instrument-registry:2",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "identity_contract_digest": {
+      "$ref": "#/$defs/sha256"
+    },
+    "records": {
+      "items": {
+        "$ref": "#/$defs/registryRecord"
+      },
+      "type": "array"
+    },
+    "registry_revision_digest": {
+      "$ref": "#/$defs/sha256"
+    },
+    "registry_version": {
+      "const": "instrument-registry-v2",
+      "type": "string"
+    },
+    "resolver_algorithm_version": {
+      "const": "instrument-resolver-v1",
+      "type": "string"
+    }
+  },
+  "required": [
+    "registry_version",
+    "identity_contract_digest",
+    "resolver_algorithm_version",
+    "registry_revision_digest",
+    "records"
+  ],
+  "title": "Nirnay immutable instrument registry revision v2",
+  "type": "object",
+  "x-lifecycle": {
+    "cache_key_fields": [
+      "identity_contract_digest",
+      "registry_revision_digest",
+      "provider",
+      "provider_instrument_id",
+      "market_date",
+      "known_at_utc_ns"
+    ],
+    "duplicate_rule": "identical record IDs with identical envelopes are idempotent retries; conflicting duplicates affect only their resolution",
+    "interval": "half-open [valid_from, valid_to); valid_to may be null for open-ended validity",
+    "reader_isolation": "v1 accepts only instrument-registry-v1; v2 accepts v1 only through an explicit migration adapter",
+    "revision_rule": "records are ordered by record_kind, family_id, record_id; registry_revision_digest is computed over the complete manifest without that digest field",
+    "supersession_rule": "select visible heads before validity and ambiguity checks; cycles, multiple visible heads, missing parents and invalid visible heads reject only the affected resolution; tombstones withdraw records",
+    "version_correction_rule": "immutable component corrections create a new CID and a supersession link; effective-field corrections retain the CID and replace only identityDefinitionDigest"
+  }
+}

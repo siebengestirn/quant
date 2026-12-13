@@ -1,4 +1,4 @@
-# QUANT authoritative configuration. Credentials are NEVER stored here.
+# NIRNAY authoritative configuration. Credentials are NEVER stored here.
 # Change risk limits only through an explicitly versioned, reviewed revision.
 
 [mode]
@@ -31,6 +31,9 @@ SHORTLIST_SIZE = 8
 STALE_QUOTE_SECONDS = 300
 HTTP_TIMEOUT_SECONDS = 30
 KEYCHAIN_PREFIX = "NIRNAY_"
+# Explicit entitlement reference for market-data provenance (R9-017). Empty
+# means UNBOUND: fetched quotes stay inadmissible. Never put a credential here.
+MARKET_DATA_ENTITLEMENT_REF = ""
 
 [execution]
 MAX_SPREAD_BPS = 35
@@ -49,7 +52,7 @@ INDEX_SYMBOLS = ["NIFTY 50", "NIFTY BANK", "INDIA VIX"]
 
 [kdbx]
 # Local, loopback-only KDB-X analytics server. No broker or risk authority.
-ENABLED = true
+ENABLED = false
 HOST = "127.0.0.1"
 PORT = 5001
 TIMEOUT_MS = 2000

@@ -7,22 +7,15 @@ fixture. No official NSE calendar value is asserted and no network is used.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+from nirnay.data import verified_calendar as vc
+
 ROOT = Path(__file__).resolve().parent.parent
-SPEC = importlib.util.spec_from_file_location(
-    "quant_verified_calendar", ROOT / "python" / "verified_calendar.py"
-)
-assert SPEC is not None and SPEC.loader is not None
-vc = importlib.util.module_from_spec(SPEC)
-sys.modules["quant_verified_calendar"] = vc
-SPEC.loader.exec_module(vc)
 
 SYNTHETIC_SESSIONS: tuple[str, ...] = (
     "2024-01-02",
@@ -122,6 +115,21 @@ def test_well_formed_manifest_and_artifact_are_accepted(
     )
     assert vc.is_verified_calendar(calendar)
     assert vc.calendar_disposition(calendar) == "VERIFIED"
+
+
+def test_verifier_records_original_artifact_origin_for_replay(
+    tmp_path: Path,
+) -> None:
+    """Replay provenance points to real files, not serialized authority."""
+    manifest_path, artifact_root = _write_fixture(tmp_path)
+    calendar = vc.verify_session_calendar(
+        manifest_path, artifact_root, trust_root=manifest_path.parent
+    )
+    assert vc.calendar_origin(calendar) == (
+        manifest_path.resolve(),
+        artifact_root.resolve(),
+        manifest_path.parent.resolve(),
+    )
 
 
 def test_jsonl_artifact_with_market_date_objects_is_accepted(

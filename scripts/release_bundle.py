@@ -1607,7 +1607,7 @@ def render_manifest(
             "",
             "Research INCONCLUSIVE/negative; holdout SEALED_NOT_EVALUATED; "
             "provider streaming, contract-note reconciliation, corporate "
-            "actions and operational paper trading NOT IMPLEMENTED; "
+            "external order routing NOT QUALIFIED; "
             + q_persistence_limit(scope, native)
             + "; power-loss durability NOT PROVEN; intraday/HFT "
             "UNSUPPORTED; multi-asset venue conformance NOT ESTABLISHED; "

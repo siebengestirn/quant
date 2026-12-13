@@ -1,0 +1,141 @@
+{
+  "$id": "https://nirnay.dev/schemas/research/strategy-artifact.v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Frozen contract (P0-07). Output of the Alpha Factory: a validated candidate with its economic hypothesis and full experiment lineage. Never an automatic live-trading authorization.",
+  "properties": {
+    "candidate_id": {
+      "description": "candidate id (frozen v1 semantics)",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$",
+      "type": "string"
+    },
+    "entry_rule": {
+      "description": "Deterministic rule in the restricted strategy DSL.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "exit_rule": {
+      "description": "exit rule (frozen v1 semantics)",
+      "minLength": 1,
+      "type": "string"
+    },
+    "experiment_ids": {
+      "description": "Reproducible experiment records, including failed trials.",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "hypothesis": {
+      "description": "Economic rationale for why a return should exist.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "rebalance_frequency": {
+      "description": "rebalance frequency (frozen v1 semantics)",
+      "enum": [
+        "intraday",
+        "daily",
+        "weekly",
+        "monthly"
+      ],
+      "type": "string"
+    },
+    "return_source": {
+      "description": "return source (frozen v1 semantics)",
+      "enum": [
+        "momentum",
+        "mean_reversion",
+        "carry",
+        "microstructure",
+        "volatility_risk_premium",
+        "event_response",
+        "other"
+      ],
+      "type": "string"
+    },
+    "status": {
+      "description": "status (frozen v1 semantics)",
+      "enum": [
+        "candidate",
+        "validated",
+        "approved_for_paper",
+        "rejected",
+        "retired"
+      ],
+      "type": "string"
+    },
+    "universe": {
+      "description": "universe (frozen v1 semantics)",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "validation": {
+      "additionalProperties": false,
+      "description": "validation (frozen v1 semantics)",
+      "properties": {
+        "capacity_estimate_notional_paise": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cost_model": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "deflated_sharpe": {
+          "type": "number"
+        },
+        "holdout_locked": {
+          "type": "boolean"
+        },
+        "multiple_testing_correction": {
+          "enum": [
+            "benjamini_hochberg",
+            "bonferroni",
+            "white_reality_check"
+          ],
+          "type": "string"
+        },
+        "probability_of_backtest_overfit": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "walk_forward_windows": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "walk_forward_windows",
+        "holdout_locked",
+        "multiple_testing_correction",
+        "deflated_sharpe",
+        "cost_model"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "candidate_id",
+    "hypothesis",
+    "return_source",
+    "universe",
+    "entry_rule",
+    "exit_rule",
+    "experiment_ids",
+    "validation",
+    "status"
+  ],
+  "title": "Strategy Candidate Artifact v1",
+  "type": "object"
+}

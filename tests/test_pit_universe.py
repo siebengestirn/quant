@@ -7,29 +7,19 @@ values explicitly labelled SYNTHETIC.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
 
-ROOT = Path(__file__).resolve().parent.parent
-SPEC = importlib.util.spec_from_file_location(
-    "exchange_calendar", ROOT / "python" / "exchange_calendar.py"
-)
-assert SPEC is not None and SPEC.loader is not None
-cal = importlib.util.module_from_spec(SPEC)
-sys.modules["exchange_calendar"] = cal
-SPEC.loader.exec_module(cal)
+import pytest
 
-PIT_SPEC = importlib.util.spec_from_file_location(
-    "quant_pit_universe", ROOT / "python" / "pit_universe.py"
-)
-assert PIT_SPEC is not None and PIT_SPEC.loader is not None
-pit = importlib.util.module_from_spec(PIT_SPEC)
-sys.modules["quant_pit_universe"] = pit
-PIT_SPEC.loader.exec_module(pit)
+from nirnay.data import exchange_calendar as cal
+from nirnay.data import pit_universe as pit
+
+ROOT = Path(__file__).resolve().parent.parent
 
 SOURCE = "SYNTHETIC-PIT-FIXTURE-NOT-NSE"
 CAPTURED = "2024-01-01T00:00:00Z"
@@ -659,28 +649,50 @@ def test_unknown_alias_fails_closed() -> None:
     assert result.symbol_resolution[0].reasons == (pit.UNRESOLVED_SYMBOL,)
 
 
-def test_default_resolver_calls_w1_contract_lazily() -> None:
-    """Without injection, the W1 resolver gets both requested dates."""
+def test_dataset_event_identity_must_match_resolved_listing() -> None:
+    """Embedded and resolved canonical identities cannot disagree."""
+    from nirnay.research.point_in_time import _validate_event_identity
+
+    listing = SimpleNamespace(instrument_id=CID_A)
+    base = {
+        "provider": "upstox",
+        "provider_instrument_id": "SYNTHETIC-PROVIDER-KEY",
+    }
+    _validate_event_identity(
+        SimpleNamespace(**base, instrument_id=None), listing
+    )
+    _validate_event_identity(
+        SimpleNamespace(**base, instrument_id=CID_A), listing
+    )
+    with pytest.raises(ValueError, match="conflicts with point-in-time"):
+        _validate_event_identity(
+            SimpleNamespace(**base, instrument_id=CID_B), listing
+        )
+
+
+def test_default_resolver_uses_service_owned_registry_lazily() -> None:
+    """Without injection, the offline service gets both requested dates."""
     calls: list[tuple[str, str, str]] = []
 
-    class FakeMaster:
-        """Stand-in for the W1 resolver module during this test only."""
+    class FakeService:
+        """Stand-in for the service during this test only."""
 
-        @staticmethod
         def resolve(
-            identifier: str, *, market_date: str, observed_at: str
+            self, identifier: str, *, market_date: str, observed_at: str
         ) -> str:
             """Record the requested coordinates and return a synthetic ID."""
             calls.append((identifier, market_date, observed_at))
             return CID_A
 
-        @staticmethod
-        def requests() -> tuple[tuple[str, str, str], ...]:
-            """Return coordinates seen by this stand-in module."""
-            return tuple(calls)
+    class FakeRegistryService:
+        """Expose the service constructor used by the lazy default."""
 
-    previous = sys.modules.get("instrument_master")
-    sys.modules["instrument_master"] = FakeMaster
+        InstrumentRegistryService = FakeService
+
+    module_name = "nirnay.identity.registry_service"
+    previous = sys.modules.get(module_name)
+    sys.modules[module_name] = FakeRegistryService
+    pit._default_registry_service.cache_clear()
     try:
         result = pit.point_in_time_universe(
             DATE,
@@ -692,10 +704,11 @@ def test_default_resolver_calls_w1_contract_lazily() -> None:
             segment=SEGMENT,
         )
     finally:
+        pit._default_registry_service.cache_clear()
         if previous is None:
-            del sys.modules["instrument_master"]
+            del sys.modules[module_name]
         else:
-            sys.modules["instrument_master"] = previous
+            sys.modules[module_name] = previous
     assert calls == [(ALIAS_A, DATE, AS_OF)]
     assert result.eligible[0].symbols == (ALIAS_A,)
 

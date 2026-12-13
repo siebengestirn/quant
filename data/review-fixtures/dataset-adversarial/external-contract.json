@@ -1,0 +1,24 @@
+{
+  "calendar_id": "NSE_CASH_DAILY_OBSERVED",
+  "csv_schema": "v2",
+  "first_date": "2026-01-01",
+  "generated_at_ms": 1769000000000,
+  "instrument_ids": {
+    "AAA": "ID-AAA"
+  },
+  "last_date": "2026-01-02",
+  "min_rows": 1,
+  "provenance": "REVIEW_FIXTURE",
+  "schema_version": 2,
+  "sessions": [
+    "2026-01-01",
+    "2026-01-02"
+  ],
+  "snapshot_id": "SNAP-ADVERSARIAL",
+  "storage_keys": {
+    "AAA": "sda1eaef565ece06433d2ce121b863bb"
+  },
+  "symbols": [
+    "AAA"
+  ]
+}

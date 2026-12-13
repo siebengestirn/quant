@@ -1,0 +1,31 @@
+{
+  "expected": "REJECT_ORDER_BINDING",
+  "fixture_id": "reject-ndc-order-sequence-domain",
+  "market_data": false,
+  "outer_record": {
+    "envelope_schema_version": "envelope-1",
+    "event_type": "TEST_ONLY_MARKET_EVENT",
+    "ordering": {
+      "kind": "sequenced",
+      "sequence_domain_id": "OTHER_TEST_SOURCE",
+      "sequence_epoch": "TEST_ONLY_SESSION",
+      "sequence_number": "101"
+    },
+    "payload": {
+      "fields": [
+        {
+          "field_name": "source_event_envelope_json",
+          "kind": "string",
+          "value": "{\"canonical_sequence\":101,\"capture_sequence\":101,\"connection_epoch\":1,\"continuity_state\":\"CONTINUOUS\",\"decoder_version\":\"TEST_ONLY_DECODER\",\"envelope_digest\":\"355fe8330c0cbdad1243aec3421c1e13998b5cdc49d29044bc7da5ae716cac2f\",\"provider_sequence\":null,\"quality_state\":\"DECODED\",\"raw_frame_digest\":\"7e7904baf93cc1d3e234f4649fbfda50a924a71c4e4fca39db065be4cdc5ca2b\",\"receive_monotonic_ns\":1000101,\"receive_utc_ns\":1764000000000000101,\"reference_data_revision\":\"TEST_ONLY_NO_REFERENCE_APPROVAL\",\"rights_evidence_ref\":\"TEST_ONLY_NOT_A_RIGHTS_GRANT\",\"schema_version\":1,\"session_ref\":\"TEST_ONLY_SESSION\",\"source_id\":\"TEST_ONLY_SOURCE\",\"source_product_ref\":\"TEST_ONLY_PRODUCT_NOT_ENTITLEMENT\",\"source_timestamp_ns\":null}"
+        },
+        {
+          "field_name": "test_only_value",
+          "kind": "string",
+          "value": "NOT_MARKET_DATA"
+        }
+      ]
+    }
+  },
+  "rights_grant": false,
+  "synthetic_conformance_material": true
+}

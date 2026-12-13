@@ -26,8 +26,16 @@ ROOT = Path(__file__).resolve().parent.parent
 QUANT = Path(
     __import__("os").environ.get("QUANT_BIN", str(ROOT / "build" / "quant"))
 )
-RESEARCH = ROOT / "python" / "research.py"
-PYKX_PYTHON = ROOT / "data" / "venv" / "bin" / "python"
+RESEARCH = ROOT / "python" / "src" / "nirnay" / "research" / "legacy.py"
+PYKX_PYTHON = Path(
+    os.environ.get("PYKX_PYTHON", str(ROOT / "data" / "venv" / "bin" / "python"))
+)
+KDBX_SAFETY_TEST = Path(
+    os.environ.get(
+        "QUANT_KDBX_SAFETY_TEST_BIN",
+        str(ROOT / "build" / "quant_kdbx_safety_tests"),
+    )
+)
 CANONICAL_ID = "NSE-CASH-14cfc95d85251914eae612536c350312"
 SCHEMA_TABLES = (
     "quotes",
@@ -76,6 +84,9 @@ def test_cpp_ipc_payloads_match_schema_v2() -> None:
 
 def run(args: list[str], timeout: int = 90) -> tuple[int, str]:
     """Enforce the QUANT style contract."""
+    args = list(args)
+    if len(args) > 2 and args[1] == "-c":
+        args[2] = "import os\n" + args[2]
     completed = subprocess.run(
         args,
         cwd=ROOT,
@@ -148,6 +159,11 @@ def isolated_q():
         tempfile.mkdtemp(prefix="quant-q-test-", dir=ROOT / "data")
     )
     instance_id = "pytest-" + uuid.uuid4().hex
+    password = uuid.uuid4().hex + uuid.uuid4().hex
+    auth_file = directory / "ipc.auth"
+    auth_file.write_text(f"quant:{password}\n", encoding="utf-8")
+    auth_file.chmod(0o600)
+    os.environ["Q_TEST_PASSWORD"] = password
     log = open(directory / "q.log", "wb")
     process = subprocess.Popen(
         [
@@ -155,6 +171,10 @@ def isolated_q():
             str(ROOT / "q" / "quant.q"),
             "-p",
             f"127.0.0.1:{port}",
+            "-U",
+            str(auth_file),
+            "-hdbRoot",
+            str(directory),
             "-instanceId",
             instance_id,
             "-quantBin",
@@ -170,7 +190,7 @@ def isolated_q():
 
     probe = """
 import pykx as kx
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     value = q(".quant.instanceId").py()
     print(value.decode() if isinstance(value, bytes) else value)
 """.replace("PORT", str(port))
@@ -203,6 +223,21 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
             process.kill()
             process.wait(timeout=10)
     shutil.rmtree(directory, ignore_errors=True)
+    os.environ.pop("Q_TEST_PASSWORD", None)
+
+
+def test_q_uses_explicit_quant_binary(isolated_q):
+    """q must retain the selected digest helper after startup."""
+    script = """
+import pykx as kx
+
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
+    value = q(".quant.commandPath[]").py()
+    print(value.decode() if isinstance(value, bytes) else value)
+""".replace("PORT", str(isolated_q.port))
+    code, out = run([str(PYKX_PYTHON), "-c", script])
+    assert code == 0, out
+    assert Path(out.strip().splitlines()[-1]) == QUANT
 
 
 def test_cpp_verify_uses_isolated_instance():
@@ -223,7 +258,7 @@ import json
 import pykx as kx
 
 def ingest(seq, seq_id, price):
-    with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+    with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
         q(".quant.ingest", [seq, kx.SymbolAtom(seq_id),
                             kx.SymbolAtom("TEST"),
                             kx.SymbolAtom("NSE-CASH-TEST"),
@@ -232,19 +267,30 @@ def ingest(seq, seq_id, price):
                             946684800000000000, 123, price, price - 0.05,
                             price + 0.05, 1000.0, kx.SymbolAtom("ok")])
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
 ingest(1, "e1", 100.0)
+ingest(3, "e3", 102.0)
 ingest(2, "e2", 101.0)
-ingest(1, "e1b", 99.0)
-ingest(2, "e2", 101.0)
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+ingest(3, "e3", 102.0)
+def jsonable(value):
+    # Explicit PyKX->JSON boundary q character data arrives as bytes;
+    # decode strictly instead of masking with default=str.
+    if isinstance(value, bytes):
+        return value.decode("utf-8")
+    if isinstance(value, dict):
+        return {jsonable(k): jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [jsonable(v) for v in value]
+    return value
+
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     identity = q(".quant.instanceJson[]").py()
     if isinstance(identity, bytes):
         identity = identity.decode()
     print(json.dumps({"instance": identity,
-                      "state": q(".quant.state[]").py(),
-                      "counts": q(".quant.counts[]").py()}))
+                      "state": jsonable(q(".quant.state[]").py()),
+                      "counts": jsonable(q(".quant.counts[]").py())}))
 """.replace("PORT", str(isolated_q.port))
     code, out = run([str(PYKX_PYTHON), "-c", script])
     assert code == 0, out
@@ -265,10 +311,10 @@ import pykx as kx
 
 
 def sym(value):
-    return kx.q("`" + value)
+    return kx.SymbolAtom(value)
 
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
     q(".quant.ingest", [1, sym("e1"), sym("AAA"), sym("NSE-CASH-AAA"),
                          sym("UPSTOX"), 1, 1, 1, 123, 100.0, 99.9, 100.1,
@@ -277,12 +323,10 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
                             101.0, 99.0, 100.0, 1000.0])
     values = {
         "schemaVersion": int(q(".quant.state[]").py()["schemaVersion"]),
-        "quoteCols": [str(c) for c in q("`columns quotes").py()],
-        "barCols": [str(c) for c in q("`columns bars").py()],
-        "quoteId": str(q(
-            "string first exec canonicalInstrumentId from quotes").py()),
-        "barId": str(q(
-            "string first exec canonicalInstrumentId from bars").py()),
+        "quoteCols": json.loads(q(".quant.quoteColumnsJson[]").py()),
+        "barCols": json.loads(q(".quant.barColumnsJson[]").py()),
+        "quoteId": json.loads(q(".quant.firstQuoteCanonicalIdJson[]").py()),
+        "barId": json.loads(q(".quant.firstBarCanonicalIdJson[]").py()),
     }
     print(json.dumps(values))
 """.replace("PORT", str(isolated_q.port))
@@ -302,7 +346,7 @@ def test_q_feature_math_matches_fixture(isolated_q):
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
     for i in range(21):
         q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("NSE-CASH-FIX"),
@@ -326,7 +370,7 @@ def test_q_daily_vwap_proxy_uses_typical_price(isolated_q):
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
     for i in range(21):
         close = 100.0 + i
@@ -345,7 +389,7 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     for i in range(1, 21):
         close = 100.0 + i
         size = 1000.0 + 10.0 * i
-        typical = (close + (close - 3.0) + close) / 3.0
+        typical = ((close + 6.0) + (close - 3.0) + close) / 3.0
         weighted += typical * size
         volume += size
     expected = 120.0 / (weighted / volume) - 1.0
@@ -354,13 +398,7 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
 
 def test_python_and_q_vwap_proxy_agree(isolated_q):
     """Enforce the QUANT style contract."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "research", ROOT / "python" / "research.py"
-    )
-    research = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(research)
+    from nirnay.research import legacy as research
     rows = []
     for i in range(21):
         close = 100.0 + i
@@ -380,7 +418,7 @@ def test_python_and_q_vwap_proxy_agree(isolated_q):
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
     for i in range(21):
         close = 100.0 + i
@@ -406,7 +444,7 @@ import pykx as kx
 def call(q, fn, *args):
     return q(fn, list(args)) if args else q(fn)
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
     for i in range(21):
         q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("NSE-CASH-FIX"),
@@ -450,22 +488,79 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     assert data["recovered"] == "recovered"
 
 
-def test_production_service_unchanged():
-    """Enforce the QUANT style contract."""
+def test_client_tests_reject_non_isolated_service_before_reset(isolated_q):
+    """Public test methods fail before mutating a production-mode q."""
     if not q_runtime_available():
         pytest.skip("KDB-X q runtime not available")
-    code, before = run([str(QUANT), "db", "status"], timeout=30)
-    if code != 0 or "connected=false" in before:
-        pytest.skip("no production q instance to compare")
-    counts_before = next(
-        (line for line in before.splitlines() if "connected=true" in line), ""
+    seed = """
+import pykx as kx
+
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
+    q(".quant.reset[]")
+    q(".quant.ingestBar", [9845, kx.SymbolAtom("NSE-CASH-GUARD"),
+                            kx.SymbolAtom("GUARD"),
+                            100.0, 101.0, 99.0, 100.0, 1000.0])
+""".replace("PORT", str(isolated_q.port))
+    code, out = run([str(PYKX_PYTHON), "-c", seed])
+    assert code == 0, out
+    probe = """
+import json
+import pykx as kx
+
+def jsonable(value):
+    # Explicit PyKX->JSON boundary Decode q bytes strictly.
+    if isinstance(value, bytes):
+        return value.decode("utf-8")
+    if isinstance(value, dict):
+        return {jsonable(k): jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [jsonable(v) for v in value]
+    return value
+
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
+    print(json.dumps({"counts": jsonable(q(".quant.counts[]").py()),
+                      "state": jsonable(q(".quant.state[]").py()),
+                      "testMode": bool(q(".quant.testMode").py())}))
+""".replace("PORT", str(isolated_q.port))
+    code, out = run([str(PYKX_PYTHON), "-c", probe])
+    assert code == 0, out
+    before = json.loads(out.strip().splitlines()[-1])
+    assert before["counts"]["bars"] == 1
+    assert before["testMode"] is False
+
+    rejected = run(
+        [str(KDBX_SAFETY_TEST), str(isolated_q.port), str(isolated_q.directory / "ipc.auth")],
+        timeout=30,
     )
-    assert run([str(QUANT), "db", "verify"], timeout=90)[0] == 0
-    assert run([str(QUANT), "db", "benchmark"], timeout=180)[0] == 0
-    code, after = run([str(QUANT), "db", "status"], timeout=30)
-    counts_after = next(
-        (line for line in after.splitlines() if "connected=true" in line), ""
-    )
+    assert rejected[0] == 0, rejected[1]
+    assert "rejected_before_reset" in rejected[1]
+
+    code, out = run([str(PYKX_PYTHON), "-c", probe])
+    assert code == 0, out
+    assert json.loads(out.strip().splitlines()[-1]) == before
+
+
+def test_production_service_unchanged(isolated_q):
+    """Isolated verification must not mutate a running production-mode q."""
+    if not q_runtime_available():
+        pytest.skip("KDB-X q runtime not available")
+    script = """
+import json
+import pykx as kx
+
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
+    print(json.dumps(q(".quant.counts[]").py()))
+""".replace("PORT", str(isolated_q.port))
+    code, out = run([str(PYKX_PYTHON), "-c", script])
+    assert code == 0, out
+    counts_before = json.loads(out.strip().splitlines()[-1])
+    verified = run([str(QUANT), "db", "verify"], timeout=90)
+    assert verified[0] == 0, verified[1]
+    benchmarked = run([str(QUANT), "db", "benchmark"], timeout=180)
+    assert benchmarked[0] == 0, benchmarked[1]
+    code, out = run([str(PYKX_PYTHON), "-c", script])
+    assert code == 0, out
+    counts_after = json.loads(out.strip().splitlines()[-1])
     assert counts_before == counts_after
 
 
@@ -487,6 +582,11 @@ def start_private_q(
     qhome = os.environ.get("QHOME", "")
     qbin = Path(qhome) / "bin" / "q"
     port = free_port()
+    password = uuid.uuid4().hex + uuid.uuid4().hex
+    auth_file = directory / (instance_id + ".auth")
+    auth_file.write_text(f"quant:{password}\n", encoding="utf-8")
+    auth_file.chmod(0o600)
+    os.environ["Q_TEST_PASSWORD"] = password
     log = open(directory / (instance_id + ".log"), "wb")
     process = subprocess.Popen(
         [
@@ -494,6 +594,10 @@ def start_private_q(
             str(ROOT / "q" / "quant.q"),
             "-p",
             f"127.0.0.1:{port}",
+            "-U",
+            str(auth_file),
+            "-hdbRoot",
+            str(directory),
             "-instanceId",
             instance_id,
             "-quantBin",
@@ -512,7 +616,7 @@ def wait_for_q(port: int, process: subprocess.Popen) -> None:
     """Enforce the QUANT style contract."""
     probe = """
 import pykx as kx
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     print(q(".quant.instanceId").py())
 """.replace("PORT", str(port))
     deadline = time.time() + 90
@@ -546,6 +650,7 @@ def test_new_process_checkpoint_recovery():
         )
     if not QUANT.exists() or not PYKX_PYTHON.exists():
         pytest.skip("build or PyKX interpreter unavailable")
+    original_password = os.environ.get("Q_TEST_PASSWORD")
     directory = Path(
         tempfile.mkdtemp(prefix="quant-restart-", dir=ROOT / "data")
     )
@@ -558,7 +663,7 @@ def test_new_process_checkpoint_recovery():
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     assert q(".quant.instanceId").py().decode() == INSTANCE
     q(".quant.reset[]")
     for i in range(21):
@@ -587,7 +692,7 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     assert q(".quant.instanceId").py().decode() == INSTANCE
     status = q(".quant.recover", str(HDB)).py()
     if isinstance(status, bytes):
@@ -614,6 +719,10 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     finally:
         stop_private_q(restarted)
         shutil.rmtree(directory, ignore_errors=True)
+        if original_password is None:
+            os.environ.pop("Q_TEST_PASSWORD", None)
+        else:
+            os.environ["Q_TEST_PASSWORD"] = original_password
 
 
 def test_interrupted_checkpoint_is_rejected(isolated_q):
@@ -624,7 +733,7 @@ def test_interrupted_checkpoint_is_rejected(isolated_q):
     script = """
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.persist", str(HDB))
 """.replace("PORT", str(isolated_q.port)).replace("HDB", json.dumps(str(hdb)))
     code, out = run([str(PYKX_PYTHON), "-c", script])
@@ -637,7 +746,7 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     status = q(".quant.recover", str(HDB)).py()
     if isinstance(status, bytes):
         status = status.decode()
@@ -658,7 +767,7 @@ def test_same_row_count_corruption_is_rejected(isolated_q):
     script = """
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
     q(".quant.ingestBar", [9845, kx.SymbolAtom("NSE-CASH-COR"),
                             kx.SymbolAtom("COR"),
@@ -678,7 +787,7 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     status = q(".quant.recover", str(HDB)).py()
     if isinstance(status, bytes):
         status = status.decode()
@@ -703,7 +812,7 @@ def test_generation_directory_cannot_be_reused(isolated_q):
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     status = q(".quant.persist", str(HDB)).py()
     if isinstance(status, bytes):
         status = status.decode()
@@ -725,7 +834,7 @@ def test_ordinary_historical_load_verifies_manifest(isolated_q):
     script = """
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.persist", str(HDB))
 """.replace("PORT", str(isolated_q.port))
     script = script.replace("HDB", json.dumps(str(hdb)))
@@ -737,7 +846,7 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     status = q(".quant.historicalJson", str(HDB)).py()
     if isinstance(status, bytes):
         status = status.decode()
@@ -760,7 +869,7 @@ def test_generation_survives_reset_and_advances(isolated_q):
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.persist", str(HDB))
     q(".quant.reset[]")
     q(".quant.persist", str(HDB))
@@ -784,7 +893,7 @@ def test_orphan_staging_generation_is_removed(isolated_q):
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     removed = q(".quant.recoverOrphans", str(HDB)).py()
     print(json.dumps({"removed": int(removed)}))
 """.replace("PORT", str(isolated_q.port))
@@ -806,7 +915,7 @@ def test_writer_lock_blocks_concurrent_persist(isolated_q):
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     status = q(".quant.persist", str(HDB)).py()
     if isinstance(status, bytes):
         status = status.decode()
@@ -823,7 +932,7 @@ def test_safe_path_grammar(isolated_q):
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     values = {
         "valid": bool(q(".quant.safePath", "/tmp/quant-safe").py()),
         "space": bool(q(".quant.safePath", "/tmp/quant safe").py()),
@@ -854,16 +963,12 @@ def test_stale_writer_lock_recovery(isolated_q):
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     owner = LOCK + "/owner"
-    local = '.[set; (hsym `$"' + owner + '"; `pid`host`token`createdMs!(999999;"' + HOST + '";"";2026.01.01D00:00:00.000000000)); {::}]'
-    q(local)
+    q(".quant.testSetOwner", owner, {"pid": 999999, "host": HOST, "token": "", "createdMs": "2026.01.01D00:00:00.000000000"})
     recovered = q('.quant.staleLockRecovery["' + HDB + '"]').py()
-    import os
-    os.makedirs(LOCK + "/.writer.lock", exist_ok=True) if False else None
-    q('.quant.checkedSystem[("mkdir ",.quant.quotePath["' + LOCK + '"])]')
-    foreign = '.[set; (hsym `$"' + owner + '"; `pid`host`token`createdMs!(999999;"other-host";"";2026.01.01D00:00:00.000000000)); {::}]'
-    q(foreign)
+    q('.quant.testMakeLock["' + HDB + '"]')
+    q(".quant.testSetOwner", owner, {"pid": 999999, "host": "other-host", "token": "", "createdMs": "2026.01.01D00:00:00.000000000"})
     rejected = q('.quant.staleLockRecovery["' + HDB + '"]').py()
     print(json.dumps({"recovered": str(recovered).lower(),
                       "foreign": str(rejected).lower()}))
@@ -886,7 +991,7 @@ def test_sha256_digest_is_canonical(isolated_q):
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     digest = q('.quant.fileDigest["' + PATH + '"]').py()
     print(json.dumps({"digest": digest.decode() if isinstance(digest, bytes) else digest}))
 """.replace("PORT", str(isolated_q.port))
@@ -907,7 +1012,7 @@ def test_orphan_lock_is_explicit(isolated_q):
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     state = q('.quant.lockState["' + HDB + '"]').py()
     acquired = q('.quant.writerAcquire["' + HDB + '"]').py()
     print(json.dumps({
@@ -929,7 +1034,7 @@ def test_orphan_cleanup_rejects_unsafe_names(isolated_q):
 import json
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     values = {
         "valid": bool(q('.quant.stagingNameValid["gen-1.staging"]').py()),
         "meta": bool(q('.quant.stagingNameValid["bad;rm -rf /"]').py()),
@@ -953,24 +1058,30 @@ import pykx as kx
 
 
 def sym(value):
-    return kx.q("`" + value)
+    return kx.SymbolAtom(value)
 
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     base = [1, sym("e1"), sym("AAA"), sym("NSE-CASH-AAA"), sym("UPSTOX"),
             1, 1, 1, 1, 100.0, 99.9, 100.1, 1000.0, sym("ok")]
     q(".quant.reset[]")
     first = q(".quant.ingest", base).py()
+    first_count = q(".quant.counts[]").py()["quotes"]
     retry = q(".quant.ingest", base).py()
+    retry_count = q(".quant.counts[]").py()["quotes"]
     changed = list(base)
     changed[1] = sym("e2")
     changed[9] = 200.0
     conflict = q(".quant.ingest", changed).py()
+    conflict_count = q(".quant.counts[]").py()["quotes"]
+    state = q(".quant.state[]").py()
     values = {
         "first": first.decode() if isinstance(first, bytes) else first,
         "retry": retry.decode() if isinstance(retry, bytes) else retry,
         "conflict": (conflict.decode() if isinstance(conflict, bytes)
                      else conflict),
+        "counts": [first_count, retry_count, conflict_count],
+        "duplicates": state["duplicates"],
     }
     print(json.dumps(values))
 """.replace("PORT", str(isolated_q.port))
@@ -980,6 +1091,8 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     assert result["first"] == "ok"
     assert result["retry"] == "duplicate_identical"
     assert result["conflict"] == "sequence_conflict"
+    assert result["counts"] == [1, 1, 1]
+    assert result["duplicates"] == 1
 
 
 def test_executable_allowlist_and_secure_temp(isolated_q):
@@ -988,13 +1101,12 @@ import json
 import os
 import pykx as kx
 
-with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     values = {
         "absolute": bool(q('.quant.safeExecutable["/usr/bin/q"]').py()),
         "spaces": bool(q('.quant.safeExecutable["/tmp/my q"]').py()),
         "traversal": bool(q('.quant.safeExecutable["/tmp/../q"]').py()),
     }
-    tmp = str(q('first @[system;(".quant temp placeholder");{enlist ""}]'))
     print(json.dumps(values))
 """.replace("PORT", str(isolated_q.port))
     code, out = run([str(PYKX_PYTHON), "-c", script])
@@ -1018,3 +1130,95 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT) as q:
     mode = path.stat().st_mode & 0o777
     assert mode == 0o600
     path.unlink()
+
+
+def test_ipc_rejects_invalid_credentials_and_raw_evaluation(isolated_q):
+    script = """
+import json
+import pykx as kx
+
+result = {}
+try:
+    with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password="definitely-wrong") as q:
+        q(".quant.instanceJson")
+except Exception as exc:
+    result["invalid_credentials_rejected"] = type(exc).__name__
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
+    for expression in ('1+1', 'system "pwd"', '.quant.recoverOrphanLock["/tmp"]'):
+        try:
+            q(expression)
+        except Exception as exc:
+            result[expression] = type(exc).__name__
+print(json.dumps(result))
+""".replace("PORT", str(isolated_q.port))
+    code, out = run([str(PYKX_PYTHON), "-c", script])
+    assert code == 0, out
+    result = json.loads(out.strip().splitlines()[-1])
+    assert result["invalid_credentials_rejected"]
+    assert len(result) == 4
+
+
+def test_two_live_writers_are_fenced(isolated_q):
+    qhome = os.environ.get("QHOME", "")
+    qbin = Path(qhome) / "bin" / "q"
+    original_password = os.environ["Q_TEST_PASSWORD"]
+    port = free_port()
+    password = uuid.uuid4().hex + uuid.uuid4().hex
+    auth_file = isolated_q.directory / "writer-b.auth"
+    auth_file.write_text(f"quant:{password}\n", encoding="utf-8")
+    auth_file.chmod(0o600)
+    os.environ["Q_TEST_PASSWORD"] = password
+    hdb = isolated_q.directory / "hdb-live-writer"
+    hdb.mkdir()
+    log = open(isolated_q.directory / "writer-b.log", "wb")
+    process = subprocess.Popen(
+        [
+            str(qbin),
+            str(ROOT / "q" / "quant.q"),
+            "-p",
+            f"127.0.0.1:{port}",
+            "-U",
+            str(auth_file),
+            "-hdbRoot",
+            str(isolated_q.directory),
+            "-instanceId",
+            "pytest-writer-b-" + uuid.uuid4().hex,
+            "-quantBin",
+            str(QUANT),
+        ],
+        cwd=ROOT,
+        stdin=subprocess.DEVNULL,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+    )
+    log.close()
+    try:
+        wait_for_q(port, process)
+        acquired = """
+import pykx as kx
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=ORIGINAL) as q:
+    assert q(".quant.writerAcquire", str(HDB)).py()
+""".replace("PORT", str(isolated_q.port)).replace("HDB", json.dumps(str(hdb))).replace("ORIGINAL", json.dumps(original_password))
+        code, out = run([str(PYKX_PYTHON), "-c", acquired])
+        assert code == 0, out
+        contended = """
+import pykx as kx
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
+    print(q(".quant.persist", str(HDB)).py())
+""".replace("PORT", str(port)).replace("HDB", json.dumps(str(hdb)))
+        code, out = run([str(PYKX_PYTHON), "-c", contended])
+        assert code == 0, out
+        assert out.strip().splitlines()[-1].strip('"') == "writer_busy"
+        released = """
+import pykx as kx
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=ORIGINAL) as q:
+    q(".quant.writerRelease", str(HDB))
+""".replace("PORT", str(isolated_q.port)).replace("HDB", json.dumps(str(hdb))).replace("ORIGINAL", json.dumps(original_password))
+        code, out = run([str(PYKX_PYTHON), "-c", released])
+        assert code == 0, out
+        code, out = run([str(PYKX_PYTHON), "-c", contended])
+        assert code == 0, out
+        assert out.strip().splitlines()[-1].strip('"') == "persisted"
+    finally:
+        stop_private_q(process)
+        os.environ["Q_TEST_PASSWORD"] = original_password

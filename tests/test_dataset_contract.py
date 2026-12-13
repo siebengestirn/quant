@@ -9,21 +9,14 @@ satisfy these tests.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
+from nirnay.data import dataset_contract as contract
+
 ROOT = Path(__file__).resolve().parent.parent
-SPEC = importlib.util.spec_from_file_location(
-    "quant_dataset_contract", ROOT / "python" / "dataset_contract.py"
-)
-assert SPEC is not None and SPEC.loader is not None
-contract = importlib.util.module_from_spec(SPEC)
-sys.modules["quant_dataset_contract"] = contract
-SPEC.loader.exec_module(contract)
 
 TOOL = Path(
     os.environ.get("QUANT_CONTRACT_BIN", str(ROOT / "build" / "quant_contract"))
