@@ -4316,6 +4316,52 @@ void TestWallClockJournalReplay() {
   legacy_reopened.Close();
 }
 
+void TestUniverseSourceEvidence() {
+  const std::string directory = TempPath("universe_source_evidence");
+  std::filesystem::remove_all(directory);
+  const std::vector<uint8_t> source = {0x1f, 0x8b, 0x08, 0x00, 0x01, 0x02};
+  const std::string compressed(source.begin(), source.end());
+  std::string error;
+  const UniverseSourceCapture capture =
+      PreserveUniverseSourceCapture(directory, compressed, &error);
+  Check(capture.sha256 == Sha256Hex(compressed) && error.empty(),
+        "compressed universe capture is bound to its exact bytes");
+  Check(capture.path.find(capture.sha256) != std::string::npos &&
+            std::filesystem::is_regular_file(capture.path),
+        "raw universe capture uses a content-addressed regular file");
+  std::ifstream input(capture.path, std::ios::binary);
+  const std::string persisted((std::istreambuf_iterator<char>(input)),
+                              std::istreambuf_iterator<char>());
+  Check(persisted == compressed,
+        "compressed provider bytes round-trip without decompression");
+
+  const std::vector<uint8_t> changed_source = {0x1f, 0x8b, 0x08, 0x00, 0x03};
+  const std::string changed(changed_source.begin(), changed_source.end());
+  const UniverseSourceCapture changed_capture =
+      PreserveUniverseSourceCapture(directory, changed, &error);
+  Check(changed_capture.sha256 != capture.sha256 &&
+            changed_capture.path != capture.path &&
+            std::filesystem::is_regular_file(capture.path),
+        "changed provider bytes create a distinct immutable capture path");
+  const UniverseSourceCapture rejected =
+      PreserveUniverseSourceCapture(directory, "", &error);
+  Check(rejected.sha256.empty() && rejected.path.empty() && !error.empty(),
+        "empty raw capture is rejected explicitly");
+
+  UniverseCensus evidence;
+  evidence.raw_capture_sha256 = capture.sha256;
+  evidence.raw_capture_path = capture.path;
+  evidence.disposition_sha256 = UniverseDispositionDigest(evidence);
+  const std::string provenance = HistorySourceProvenance(&evidence);
+  Check(provenance.find("raw_capture_sha256=" + capture.sha256) !=
+                std::string::npos &&
+            provenance.find("disposition_sha256=" +
+                            evidence.disposition_sha256) != std::string::npos,
+        "history provenance binds raw capture and disposition digests");
+  Check(HistorySourceProvenance(nullptr) == "UPSTOX_BOD_DAILY",
+        "history without raw evidence keeps the unadorned source label");
+}
+
 void TestRawUniverseCensus() {
   std::vector<Json> raw;
   auto add = [&raw](const std::string& segment,
@@ -4365,6 +4411,33 @@ void TestRawUniverseCensus() {
                 census.records_quarantined + census.records_unmapped ==
             census.records_received,
         "raw dispositions sum to records_received");
+  Check(census.disposition_ledger_required &&
+            census.dispositions.size() == census.records_received &&
+            census.ledger_reconciles() &&
+            census.disposition_sha256 == UniverseDispositionDigest(census),
+        "per-record disposition ledger reconciles in both directions");
+  bool rows_valid = true;
+  for (size_t index = 0; index < census.dispositions.size(); ++index) {
+    const UniverseDisposition& row = census.dispositions[index];
+    rows_valid = rows_valid && row.index == index &&
+                 row.record_sha256.size() == 64 && !row.reason.empty();
+  }
+  Check(rows_valid && UniverseDispositionLedgerJson(census).array().size() ==
+                          census.records_received,
+        "each provider entry has an indexed reason and canonical digest");
+  UniverseCensus misclassified = census;
+  misclassified.dispositions.front().disposition = "UNMAPPED";
+  Check(!misclassified.reconciles(),
+        "ledger misclassification cannot reconcile with census totals");
+  UniverseCensus truncated = census;
+  truncated.dispositions.pop_back();
+  truncated.disposition_sha256 = UniverseDispositionDigest(truncated);
+  Check(!truncated.reconciles(),
+        "a missing disposition record fails even with a recomputed digest");
+  UniverseCensus reordered = census;
+  std::swap(reordered.dispositions[0], reordered.dispositions[1]);
+  Check(!reordered.reconciles(),
+        "provider disposition order is part of the evidence contract");
 }
 
 void TestFullUniverseHistory() {
@@ -5936,6 +6009,7 @@ int main() {
   TestWallClockJournalReplay();
   TestMarketDataSourceAdmissibility();
   TestCanonicalIdentityContract();
+  TestUniverseSourceEvidence();
   TestRawUniverseCensus();
   TestFullUniverseHistory();
   TestInstrumentIdentityGoldenContracts();

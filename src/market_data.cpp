@@ -215,7 +215,8 @@ std::vector<Instrument> ParseInstruments(const Json& root) {
 bool DownloadGzipJson(const HttpClient& http,
                       const std::string& url,
                       Json* out,
-                      std::string* error) {
+                      std::string* error,
+                      std::string* compressed_bytes = nullptr) {
   const HttpResponse response = http.Get(url, {});
   if (!response.error.empty()) {
     if (error)
@@ -227,6 +228,8 @@ bool DownloadGzipJson(const HttpClient& http,
       *error = "HTTP status " + std::to_string(response.status);
     return false;
   }
+  if (compressed_bytes != nullptr)
+    *compressed_bytes = response.body;
   const std::vector<uint8_t> bytes(response.body.begin(), response.body.end());
   const std::vector<uint8_t> decoded = Gunzip(bytes, error);
   if (decoded.empty())
@@ -1138,12 +1141,25 @@ UniverseResult MarketDataService::SyncUniverse() const {
   UniverseResult result;
   const HttpClient http(config_.http_timeout_seconds);
   Json instruments_json;
-  if (!DownloadGzipJson(http,
-                        std::string(kAssetsBase) + "/NSE.json.gz",
-                        &instruments_json,
-                        &result.error)) {
-    return result;
+  std::string compressed_bod;
+  const bool downloaded =
+      DownloadGzipJson(http,
+                       std::string(kAssetsBase) + "/NSE.json.gz",
+                       &instruments_json,
+                       &result.error,
+                       &compressed_bod);
+  UniverseSourceCapture capture;
+  if (!compressed_bod.empty()) {
+    const std::filesystem::path raw_directory =
+        std::filesystem::path(config_.universe_path).parent_path() /
+        "universe-raw";
+    capture = PreserveUniverseSourceCapture(
+        raw_directory.string(), compressed_bod, &result.error);
+    if (capture.sha256.empty())
+      return result;
   }
+  if (!downloaded)
+    return result;
   Json suspended_json;
   std::string suspended_error;
   bool status_data_available = true;
@@ -1162,6 +1178,8 @@ UniverseResult MarketDataService::SyncUniverse() const {
   std::set<std::string> suspended_keys;
   CollectSuspendedKeys(suspended_json, &suspended_keys);
   result.census = BuildRawUniverseCensus(instruments_json, suspended_keys);
+  result.census.raw_capture_sha256 = capture.sha256;
+  result.census.raw_capture_path = capture.path;
   result.suspended = ParseInstruments(suspended_json);
   result.instruments = ApplyEligibility(std::move(result.instruments),
                                         result.suspended,
@@ -1490,17 +1508,140 @@ const Json* RawString(const Json& item, const char* field) {
 
 }  // namespace
 
+bool UniverseCensus::ledger_reconciles() const {
+  if (dispositions.size() != records_received ||
+      disposition_sha256 != UniverseDispositionDigest(*this))
+    return false;
+  size_t supported = 0;
+  size_t unmapped = 0;
+  size_t ambiguous = 0;
+  size_t invalid = 0;
+  size_t out_of_scope = 0;
+  size_t quarantined = 0;
+  for (size_t index = 0; index < dispositions.size(); ++index) {
+    const UniverseDisposition& row = dispositions[index];
+    if (row.index != index || row.record_sha256.size() != 64 ||
+        !std::all_of(row.record_sha256.begin(),
+                     row.record_sha256.end(),
+                     [](unsigned char c) { return std::isxdigit(c) != 0; }))
+      return false;
+    if (row.disposition == "SUPPORTED")
+      ++supported;
+    else if (row.disposition == "UNMAPPED")
+      ++unmapped;
+    else if (row.disposition == "AMBIGUOUS")
+      ++ambiguous;
+    else if (row.disposition == "INVALID")
+      ++invalid;
+    else if (row.disposition == "OUT_OF_SCOPE")
+      ++out_of_scope;
+    else if (row.disposition == "QUARANTINED")
+      ++quarantined;
+    else
+      return false;
+  }
+  return supported == records_supported && unmapped == records_unmapped &&
+         ambiguous == records_ambiguous && invalid == records_invalid &&
+         out_of_scope == records_out_of_scope &&
+         quarantined == records_quarantined;
+}
+
+Json UniverseDispositionLedgerJson(const UniverseCensus& census) {
+  std::vector<Json> rows;
+  rows.reserve(census.dispositions.size());
+  for (const UniverseDisposition& disposition : census.dispositions) {
+    Json::Object row;
+    row["index"] = Json::UInteger(disposition.index);
+    row["provider_key"] = Json::String(disposition.provider_key);
+    row["trading_symbol"] = Json::String(disposition.trading_symbol);
+    row["disposition"] = Json::String(disposition.disposition);
+    row["reason"] = Json::String(disposition.reason);
+    row["record_sha256"] = Json::String(disposition.record_sha256);
+    rows.emplace_back(Json::ObjectValue(std::move(row)));
+  }
+  return Json::Array(std::move(rows));
+}
+
+std::string UniverseDispositionDigest(const UniverseCensus& census) {
+  return Sha256Hex(UniverseDispositionLedgerJson(census).Dump());
+}
+
+std::string HistorySourceProvenance(const UniverseCensus* raw_census) {
+  std::string provenance = "UPSTOX_BOD_DAILY";
+  if (raw_census == nullptr)
+    return provenance;
+  if (!raw_census->raw_capture_sha256.empty())
+    provenance += ";raw_capture_sha256=" + raw_census->raw_capture_sha256;
+  if (!raw_census->disposition_sha256.empty())
+    provenance += ";disposition_sha256=" + raw_census->disposition_sha256;
+  return provenance;
+}
+
+UniverseSourceCapture PreserveUniverseSourceCapture(
+    const std::string& directory,
+    const std::string& compressed_bytes,
+    std::string* error) {
+  UniverseSourceCapture capture;
+  if (directory.empty() || compressed_bytes.empty()) {
+    if (error != nullptr)
+      *error = "raw universe capture requires a directory and compressed bytes";
+    return capture;
+  }
+  std::error_code filesystem_error;
+  std::filesystem::create_directories(directory, filesystem_error);
+  if (filesystem_error) {
+    if (error != nullptr)
+      *error = "raw universe capture directory cannot be created";
+    return capture;
+  }
+  capture.sha256 = Sha256Hex(compressed_bytes);
+  capture.path =
+      (std::filesystem::path(directory) /
+       ("NSE-" + capture.sha256 + ".json.gz"))
+          .string();
+  if (!PublishHistoryFile(capture.path, compressed_bytes, error)) {
+    capture.sha256.clear();
+    capture.path.clear();
+    return capture;
+  }
+  if (error != nullptr)
+    error->clear();
+  return capture;
+}
+
 UniverseCensus BuildRawUniverseCensus(
     const Json& raw_records, const std::set<std::string>& suspended_keys) {
   UniverseCensus census;
-  if (raw_records.type() != Json::Type::kArray)
+  census.disposition_ledger_required = true;
+  if (raw_records.type() != Json::Type::kArray) {
+    census.disposition_sha256 = UniverseDispositionDigest(census);
     return census;
+  }
+  auto append = [&](size_t index,
+                    const Json& item,
+                    const std::string& disposition,
+                    const std::string& reason) {
+    UniverseDisposition row;
+    row.index = index;
+    if (item.type() == Json::Type::kObject) {
+      const Json* key = RawString(item, "instrument_key");
+      const Json* symbol = RawString(item, "trading_symbol");
+      row.provider_key = key == nullptr ? "" : key->as_string();
+      row.trading_symbol = symbol == nullptr ? "" : symbol->as_string();
+    }
+    row.disposition = disposition;
+    row.reason = reason;
+    row.record_sha256 = Sha256Hex(item.Dump());
+    census.dispositions.push_back(std::move(row));
+  };
   std::set<std::string> symbols;
   std::set<std::string> keys;
-  for (const Json& item : raw_records.array()) {
+  for (size_t index = 0; index < raw_records.array().size(); ++index) {
+    const Json& item = raw_records.array()[index];
     ++census.records_received;
     if (item.type() != Json::Type::kObject) {
       ++census.records_unmapped;
+      append(index, item, "UNMAPPED", "raw record is not an object");
       continue;
     }
     const Json* segment = RawString(item, "segment");
@@ -1510,6 +1651,7 @@ UniverseCensus BuildRawUniverseCensus(
     if (segment == nullptr || instrument_type == nullptr || symbol == nullptr ||
         key == nullptr) {
       ++census.records_unmapped;
+      append(index, item, "UNMAPPED", "required provider identity is missing");
       continue;
     }
     ++census.records_parsed;
@@ -1518,6 +1660,7 @@ UniverseCensus BuildRawUniverseCensus(
     if (segment->as_string() != "NSE_EQ" ||
         instrument_type->as_string() != "EQ") {
       ++census.records_out_of_scope;
+      append(index, item, "OUT_OF_SCOPE", "not NSE cash equity");
       continue;
     }
     const Json* security_type = item.Find("security_type");
@@ -1526,11 +1669,13 @@ UniverseCensus BuildRawUniverseCensus(
     if (security != "NORMAL" ||
         symbol->as_string().find('&') != std::string::npos) {
       ++census.records_out_of_scope;
+      append(index, item, "OUT_OF_SCOPE", "non-normal security or symbol");
       continue;
     }
     if (!symbols.insert(symbol->as_string()).second ||
         !keys.insert(key->as_string()).second) {
       ++census.records_ambiguous;
+      append(index, item, "AMBIGUOUS", "duplicate symbol or provider key");
       continue;
     }
     double tick_size = 0.0;
@@ -1538,15 +1683,19 @@ UniverseCensus BuildRawUniverseCensus(
     if (tick == nullptr || !StrictNumber(*tick, &tick_size) ||
         !std::isfinite(tick_size) || tick_size <= 0.0) {
       ++census.records_invalid;
+      append(index, item, "INVALID", "invalid tick size");
       continue;
     }
     if (suspended_keys.count(key->as_string()) > 0 ||
         suspended_keys.count(symbol->as_string()) > 0) {
       ++census.records_quarantined;
+      append(index, item, "QUARANTINED", "suspended provider record");
       continue;
     }
     ++census.records_supported;
+    append(index, item, "SUPPORTED", "eligible cash-equity history target");
   }
+  census.disposition_sha256 = UniverseDispositionDigest(census);
   return census;
 }
 
@@ -2017,7 +2166,7 @@ HistorySyncResult MarketDataService::SyncHistory(
       std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::system_clock::now().time_since_epoch())
           .count();
-  contract.provenance = "UPSTOX_BOD_DAILY";
+  contract.provenance = HistorySourceProvenance(raw_census);
   contract.csv_schema = "v3";
   contract.min_rows = 1;
 
@@ -2041,6 +2190,12 @@ HistorySyncResult MarketDataService::SyncHistory(
     report["records_quarantined"] =
         Json::UInteger(sync.census.records_quarantined);
     report["reconciles"] = Json::Bool(sync.census.reconciles());
+    report["disposition_sha256"] =
+        Json::String(sync.census.disposition_sha256);
+    report["raw_capture_sha256"] =
+        Json::String(sync.census.raw_capture_sha256);
+    report["raw_capture_path"] = Json::String(sync.census.raw_capture_path);
+    report["dispositions"] = UniverseDispositionLedgerJson(sync.census);
     std::filesystem::create_directories(config_.report_dir);
     std::string census_error;
     return PublishHistoryFile(config_.report_dir + "/universe-census.json",

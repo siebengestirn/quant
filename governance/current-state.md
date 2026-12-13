@@ -46,7 +46,10 @@ These are working-tree records, not an exact-commit release attestation. The
 fresh local verification performed for the G0 correction is separately scoped
 below; production and independent acceptance remain absent.
 
-- Native C++ checks under ASan/UBSan: **14,811 passed, 0 failures**.
+- Native C++ checks under ASan/UBSan: **14,823 passed, 0 failures**.
+- Raw universe evidence checks cover exact compressed-byte round trips,
+  content-addressed capture paths, per-record disposition reconciliation, and
+  misclassification, truncation, and reordering rejection.
 - ExecutionGateway interlock checks passed on Release, ASan/UBSan, and the
   q-enabled build: missing, denied, throwing, and root-disabled policies cause
   zero store transitions and zero transport calls.
@@ -63,6 +66,10 @@ below; production and independent acceptance remain absent.
   deselected, and 2 subtests passed**. Every local runner group passed,
   including all 30 isolated
   native-q integration tests and the migrated canonical package suites.
+- HISTORICAL local verification: exact clean commit
+  `fba10d35c1527923e4833db9329b7c3da8afdfc8` also passed that full suite.
+  Logs are under `logs/tests/exact-head-fba10d3/`; no release
+  bundle or independent acceptance follows from this local result.
 - Scoped governance closures: **58 scoped closures**;
   `production_qualified=false`.
   These are scoped local engineering records, not independent acceptance.

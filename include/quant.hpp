@@ -1387,6 +1387,15 @@ struct FeedStatus {
 // parsed and unmapped; parsed splits into the remaining disposition buckets.
 // The census is built from the raw provider array, before any filtering, so a
 // record can never disappear without an explicit disposition.
+struct UniverseDisposition {
+  size_t index = 0;
+  std::string provider_key;
+  std::string trading_symbol;
+  std::string disposition;
+  std::string reason;
+  std::string record_sha256;
+};
+
 struct UniverseCensus {
   size_t records_received = 0;
   size_t records_parsed = 0;
@@ -1396,17 +1405,37 @@ struct UniverseCensus {
   size_t records_invalid = 0;
   size_t records_out_of_scope = 0;
   size_t records_quarantined = 0;
+  std::vector<UniverseDisposition> dispositions;
+  bool disposition_ledger_required = false;
+  std::string disposition_sha256;
+  std::string raw_capture_sha256;
+  std::string raw_capture_path;
+  bool ledger_reconciles() const;
   bool reconciles() const {
-    return records_received == records_parsed + records_unmapped &&
-           records_parsed == records_supported + records_ambiguous +
-                                 records_invalid + records_out_of_scope +
-                                 records_quarantined;
+    const bool aggregate =
+        records_received == records_parsed + records_unmapped &&
+        records_parsed == records_supported + records_ambiguous +
+                             records_invalid + records_out_of_scope +
+                             records_quarantined;
+    return aggregate &&
+           (!disposition_ledger_required || ledger_reconciles());
   }
 };
 UniverseCensus BuildUniverseCensus(const std::vector<Instrument>& instruments);
 // Classifies the exact raw BOD array. Suspended provider keys are quarantined.
 UniverseCensus BuildRawUniverseCensus(
     const Json& raw_records, const std::set<std::string>& suspended_keys = {});
+Json UniverseDispositionLedgerJson(const UniverseCensus& census);
+std::string UniverseDispositionDigest(const UniverseCensus& census);
+std::string HistorySourceProvenance(const UniverseCensus* raw_census);
+struct UniverseSourceCapture {
+  std::string sha256;
+  std::string path;
+};
+UniverseSourceCapture PreserveUniverseSourceCapture(
+    const std::string& directory,
+    const std::string& compressed_bytes,
+    std::string* error);
 
 struct UniverseResult {
   std::vector<Instrument> instruments;
