@@ -1,0 +1,53 @@
+{
+  "entries": [
+    {
+      "capture_timestamp_utc": "2026-11-27T13:14:56Z",
+      "data_classification": "OFFICIAL_PUBLIC_REFERENCE_SNAPSHOT",
+      "decoded_bytes": 42459869,
+      "decoded_sha256": "be7cb8f4474d272262b58314c464c8558a3540a15c7957021bfb4e03ac5a14fd",
+      "entitlement_ref": "",
+      "entry_id": "fac8c785f34571842b95329028ee7637a36f7c1da0b3edda975e30b657c35c8b",
+      "fetcher_commit": "UNKNOWN",
+      "licensing_and_retention_status": "UNKNOWN",
+      "market_date": "2026-11-26",
+      "original_bytes": 2169882,
+      "parent_artifact_digests": [],
+      "provider_or_exchange": "upstox",
+      "raw_sha256": "d94d4da2057050e0df87f3cb1d42a6124532c6d611f8f053ae2dbbaa11916a58",
+      "reconciliation_report_digest": "UNKNOWN",
+      "reconciliation_status": "NOT_RUN",
+      "revision": 1,
+      "schema_version": "instrument-master-v1",
+      "source_reference": "NSE.json.gz",
+      "source_url": "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz",
+      "supersedes": null,
+      "validation_status": "UNVERIFIED"
+    },
+    {
+      "capture_timestamp_utc": "2026-11-27T13:14:57Z",
+      "data_classification": "OFFICIAL_PUBLIC_REFERENCE_SNAPSHOT",
+      "decoded_bytes": 11287451,
+      "decoded_sha256": "51c244e2292e35160d8efeda13a4acd3388660e6e13b3b83ded5809aeba9e21f",
+      "entitlement_ref": "",
+      "entry_id": "eafaa86f24022a39286ba47827f23d1632fec8ab4bf43571afb4deaab0b32ffd",
+      "fetcher_commit": "UNKNOWN",
+      "licensing_and_retention_status": "UNKNOWN",
+      "market_date": "2026-11-26",
+      "original_bytes": 11287451,
+      "parent_artifact_digests": [],
+      "provider_or_exchange": "fyers",
+      "raw_sha256": "51c244e2292e35160d8efeda13a4acd3388660e6e13b3b83ded5809aeba9e21f",
+      "reconciliation_report_digest": "UNKNOWN",
+      "reconciliation_status": "NOT_RUN",
+      "revision": 1,
+      "schema_version": "instrument-master-v1",
+      "source_reference": "NSE_CM_sym_master.json",
+      "source_url": "https://public.fyers.in/sym_details/NSE_CM_sym_master.json",
+      "supersedes": null,
+      "validation_status": "UNVERIFIED"
+    }
+  ],
+  "generated_by": "scripts/generate_provider_evidence_register.py",
+  "register_digest": "1483087060885bd33fb222a22b6cd09321d2402390af4bf2c4d6beb6e2f4d3ff",
+  "schema_version": 1
+}

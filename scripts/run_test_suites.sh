@@ -36,6 +36,7 @@ run_pytest providers-and-identity \
   tests/test_fyers_socket.py \
   tests/test_instrument_master.py \
   tests/test_dataset_identity.py \
+  tests/test_provider_evidence_register.py \
   tests/test_instrument_identity.py \
   tests/test_instrument_registry_service.py \
   tests/test_instrument_taxonomy.py \
