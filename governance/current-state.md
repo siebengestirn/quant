@@ -349,7 +349,7 @@ real money disabled. Milestone status against that contract:
 | NP-08 independent G3/G8 | External; NOT ACCEPTED |
 | NP-09 G9 authorization | External; BLOCKED |
 | NP-10 G12 live-money authorization | External; NOT AUTHORIZED |
-| NP-11 TradingView visualization | Design adopted (downstream display only, Nirnay datafeed); implementation pending NP-02 |
+| NP-11 TradingView visualization | Dependency-free UDF datafeed implemented locally over canonical daily bars (config/search/resolve/history/time, D/W/M); downstream display only, no TradingView ingestion |
 
 Every PR must name its NP milestone and the capability it completes;
 infrastructure polishing without a product or safety reason is deferred.
