@@ -70,6 +70,7 @@ from nirnay.research.experiments.walk_forward import (
     search_space_for_declaration,
     validate_split_geometry,
 )
+from nirnay.research.experiments.xs_search import run_registered_xs_search
 
 __all__ = [
     "CLAIM_BOUNDARY",
@@ -110,6 +111,7 @@ __all__ = [
     "recompute_report_hash",
     "register",
     "resolve_calendar",
+    "run_registered_xs_search",
     "search_space_for_declaration",
     "validate_acceptance_criteria",
     "validate_bar_cadence",
