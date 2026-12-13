@@ -20,6 +20,15 @@ from nirnay.research.strategies.factor import (
 )
 from nirnay.research.strategies.mean_reversion import mean_reversion_signal
 from nirnay.research.strategies.momentum import momentum_signal
+from nirnay.research.strategies.registry import (
+    STRATEGY_SPECS,
+    StrategySpec,
+    get_strategy_spec,
+    strategy_digest_for,
+    strategy_specs_as_dicts,
+    validate_strategy_params,
+    validate_strategy_specs,
+)
 from nirnay.research.strategies.statistical_arbitrage import (
     PairIntent,
     pair_intents,
@@ -152,14 +161,21 @@ def signals_for_family(
 
 
 __all__ = [
+    "STRATEGY_SPECS",
     "DeterministicEmaCross",
     "PairIntent",
+    "StrategySpec",
     "assert_factor_budget",
     "factor_weights",
     "mean_reversion_signal",
     "momentum_signal",
     "pair_intents",
     "pair_signals",
+    "get_strategy_spec",
     "signals_for_family",
     "spread_series",
+    "strategy_digest_for",
+    "strategy_specs_as_dicts",
+    "validate_strategy_params",
+    "validate_strategy_specs",
 ]
