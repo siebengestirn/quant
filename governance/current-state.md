@@ -106,7 +106,11 @@ below; production and independent acceptance remain absent.
 - Scoped governance closures: **58 scoped closures**;
   `production_qualified=false`.
   These are scoped local engineering records, not independent acceptance.
-- No current ThreadSanitizer or hosted native-q result is claimed. All 30 local
+- ThreadSanitizer local lane (`-DQUANT_THREAD_SANITIZER=ON`, KDB-X off):
+  all 14 runnable CTest targets pass with zero ThreadSanitizer warnings
+  (destructive PostgreSQL lane skipped; no disposable database authorized).
+  Logs are under `logs/tests/tsan-lane/`. No hosted ThreadSanitizer result
+  is claimed. All 30 local
   isolated native-q tests passed; hosted qualification remains gated. No current
   remote CI run or clean exact-commit release bundle binds this working tree.
 
@@ -236,7 +240,7 @@ working tree or a current release.
 7. Migration/runtime role separation, verified TLS, backup/restore, and failover
    drills. Concurrent constructor and populated previous-release qualification
    are not a substitute for deployment acceptance.
-8. Exact-current full CI, a ThreadSanitizer lane if required, hosted native-q
-   qualification, and independent technical/security acceptance.
+8. Exact-current full CI, hosted ThreadSanitizer/native-q qualification,
+   and independent technical/security acceptance.
 9. Written Upstox-primary and Zerodha-backup broker/account/compliance approval,
    plus a separate real-money release decision.

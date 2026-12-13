@@ -285,6 +285,11 @@ set_tests_properties(quant_identity_cli_rejects_missing_fields PROPERTIES
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
 option(QUANT_SANITIZERS "Build with ASan/UBSan" OFF)
+option(QUANT_THREAD_SANITIZER "Build with TSan (thread race detection)" OFF)
+if(QUANT_SANITIZERS AND QUANT_THREAD_SANITIZER)
+  message(FATAL_ERROR
+    "QUANT_SANITIZERS (ASan/UBSan) and QUANT_THREAD_SANITIZER are mutually exclusive")
+endif()
 if(QUANT_SANITIZERS)
   foreach(target quant_core quant_core_legacy quant quant_tests quant_contract
                  quant_kdbx_safety_tests quant_concurrency_tests quant_execution_tests
@@ -295,6 +300,18 @@ if(QUANT_SANITIZERS)
     target_compile_options(${target} PRIVATE
       -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+  endforeach()
+endif()
+if(QUANT_THREAD_SANITIZER)
+  foreach(target quant_core quant_core_legacy quant quant_tests quant_contract
+                 quant_kdbx_safety_tests quant_concurrency_tests quant_execution_tests
+                 quant_signed_artifact_tests quant_trust_root_tests
+                 quant_authenticated_registry_tests quant_route_authority_tests
+                 quant_exposure_tests quant_admission_tests quant_accounting_tests
+                 quant_financial_lifecycle_tests)
+    target_compile_options(${target} PRIVATE
+      -fsanitize=thread -fno-omit-frame-pointer)
+    target_link_options(${target} PRIVATE -fsanitize=thread)
   endforeach()
 endif()
 

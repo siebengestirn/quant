@@ -25,7 +25,7 @@
     "execution_integration": {
       "asan_ubsan": 334,
       "release": 334,
-      "thread_sanitizer": "NOT_RUN"
+      "thread_sanitizer": "PASS_LOCAL_TSAN_LANE"
     },
     "financial_lifecycle": {
       "accounting_checks": 129,
@@ -91,7 +91,7 @@
       ],
       "postgresql_checks": 21,
       "status": "IMPLEMENTED IN EXECUTION PATH / NOT LIVE QUALIFIED",
-      "thread_sanitizer": "NOT_RUN"
+      "thread_sanitizer": "PASS_LOCAL_TSAN_LANE"
     },
     "signed_artifact_contract": {
       "cose_sign1": true,
