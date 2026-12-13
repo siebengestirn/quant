@@ -112,6 +112,8 @@ void PrintHelp() {
       << "  market report     next-session research report from real data\n"
       << "  research verify   statistical verification and multiple testing\n"
       << "  replay            verify journal integrity and replay events\n"
+      << "  project           project committed events to analytics; "
+         "no orders\n"
       << "  portfolio         event-sourced ledger state\n"
       << "  execution status  verify execution-store health; never sends "
          "orders\n"
@@ -1169,6 +1171,30 @@ int CommandReplay(App& app) {
   return 0;
 }
 
+int CommandProject(App& app) {
+  if (!app.config.kdbx.enabled) {
+    std::cout << "BLOCKED: analytics projection is disabled\n";
+    return 2;
+  }
+  KdbxClient client(app.config.kdbx);
+  KdbxMarketDataPublisher publisher(client);
+  MarketDataPipeline pipeline(&app.journal);
+  const KdbxCheckpoint checkpoint;
+  std::string error;
+  const PipelineResult result =
+      pipeline.Publish(checkpoint, &publisher, &error);
+  if (result.status != PipelineStatus::kComplete) {
+    std::cout << "PROJECTION FAILED: " << result.detail << "\n";
+    if (!error.empty() && error != result.detail)
+      std::cout << "detail=" << error << "\n";
+    return 2;
+  }
+  std::cout << "projection=COMPLETE published=" << result.published
+            << " skipped=" << result.skipped
+            << " recovery_checkpoint=NOT_WRITTEN\n";
+  return 0;
+}
+
 int CommandReport(App& app) {
   const std::string path =
       app.config.report_dir + "/daily-" + NowUtc().substr(0, 10) + ".md";
@@ -1353,6 +1379,8 @@ int RunCli(int argc, char** argv) {
     return CommandVerify(app);
   if (command == "replay")
     return CommandReplay(app);
+  if (command == "project")
+    return CommandProject(app);
   if (command == "report")
     return CommandReport(app);
   if (command == "execution" && argc >= 3 && std::string(argv[2]) == "status")

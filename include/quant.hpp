@@ -1650,6 +1650,23 @@ class KdbxClient {
   std::unique_ptr<Impl> impl_;
 };
 
+class KdbxMarketDataPublisher final : public MarketDataPublisher {
+ public:
+  explicit KdbxMarketDataPublisher(KdbxClient& client) : client_(client) {
+  }
+  bool PublishQuote(const Quote& quote,
+                    uint64_t sequence,
+                    const std::string& event_id,
+                    std::string* error) override;
+  bool PublishBar(const Candle& candle,
+                  const std::string& symbol,
+                  const std::string& canonical_instrument_id,
+                  std::string* error) override;
+
+ private:
+  KdbxClient& client_;
+};
+
 // ---------------------------------------------------------------------------
 // Zerodha execution adapter. Read-only operations are supported; all order
 // submission paths are hard-locked and never reach the network.

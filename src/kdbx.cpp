@@ -471,6 +471,21 @@ bool KdbxClient::IngestBar(const Candle& candle,
 #endif
 }
 
+bool KdbxMarketDataPublisher::PublishQuote(const Quote& quote,
+                                           uint64_t sequence,
+                                           const std::string& event_id,
+                                           std::string* error) {
+  return client_.IngestQuote(quote, sequence, event_id, error);
+}
+
+bool KdbxMarketDataPublisher::PublishBar(
+    const Candle& candle,
+    const std::string& symbol,
+    const std::string& canonical_instrument_id,
+    std::string* error) {
+  return client_.IngestBar(candle, symbol, canonical_instrument_id, error);
+}
+
 bool KdbxClient::QueryJson(const std::string& function,
                            std::string* out,
                            std::string* error) {
@@ -552,7 +567,8 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
   };
   // q rejects non-positive sequences. Exercise out-of-order with a positive
   // sequence below the established watermark (2), then replay the duplicate.
-  if (!IngestQuote(make_quote(2, 101.0), 2, "evt-2", error) ||
+  KdbxMarketDataPublisher publisher(*this);
+  if (!publisher.PublishQuote(make_quote(2, 101.0), 2, "evt-2", error) ||
       last_write_status() != KdbxWriteStatus::kApplied)
     return false;
   if (!IngestQuote(make_quote(1, 100.0), 1, "evt-1", error) ||
@@ -598,7 +614,7 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
   bar.low = 99.5;
   bar.close = 100.5;
   bar.volume = 1000000.0;
-  if (!IngestBar(bar, "SELFTEST", "NSE-CASH-SELFTEST", error))
+  if (!publisher.PublishBar(bar, "SELFTEST", "NSE-CASH-SELFTEST", error))
     return false;
   std::string features;
   if (!QueryJson(".quant.featuresJson", &features, error))

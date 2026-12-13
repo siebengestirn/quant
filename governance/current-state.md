@@ -46,7 +46,10 @@ These are working-tree records, not an exact-commit release attestation. The
 fresh local verification performed for the G0 correction is separately scoped
 below; production and independent acceptance remain absent.
 
-- Native C++ checks under ASan/UBSan: **14,823 passed, 0 failures**.
+- Native C++ checks under ASan/UBSan: **14,824 passed, 0 failures**.
+- The analytics-only KDB-X publisher adapter passes isolated quote/bar
+  self-tests and pre-connection source rejection. Explicit replay projection
+  writes no recovery checkpoint and creates no execution authority.
 - Raw universe evidence checks cover exact compressed-byte round trips,
   content-addressed capture paths, per-record disposition reconciliation, and
   misclassification, truncation, and reordering rejection.

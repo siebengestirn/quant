@@ -4003,6 +4003,12 @@ void TestKdbxGate() {
             source_error.find("canonical") != std::string::npos &&
             !client.connected(),
         "kdbx rejects missing canonical id before connecting to q");
+  KdbxMarketDataPublisher publisher(client);
+  source_error.clear();
+  Check(!publisher.PublishQuote(synthetic, 6, "publisher", &source_error) &&
+            source_error.find("synthetic") != std::string::npos &&
+            !client.connected(),
+        "analytics publisher preserves the pre-connection source boundary");
 }
 
 #ifdef QUANT_HAS_KDBX
