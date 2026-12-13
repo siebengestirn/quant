@@ -60,7 +60,7 @@ def test_feature_digest_binds_spec_and_declared_config():
     )
     assert spec_digest(tampered) != spec_digest(get_feature_spec("technical.v1"))
     with pytest.raises(ValueError, match="keys must be strings"):
-        feature_digest_for("technical.v1", {1: "x"})  # type: ignore[dict-item]
+        feature_digest_for("technical.v1", {1: "x"})
 
 
 def test_registry_validation_rejects_duplicates_and_claims():
