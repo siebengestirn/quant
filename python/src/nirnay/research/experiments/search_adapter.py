@@ -28,6 +28,7 @@ from nirnay.research.experiments.schema import (
     HoldoutReuseError,
     Receipt,
     content_hash,
+    diagnostic_acceptance_metrics,
     evaluate_acceptance_criteria,
     make_attempt,
     validate_acceptance_criteria,
@@ -147,12 +148,17 @@ def build_terminal_record(registered: dict[str, Any], report: dict[str, Any]) ->
     if report.get("candidate_family_size") != len(attempts):
         raise ExperimentError("report trial count differs from persisted attempts")
     criteria = _acceptance_criteria(registered)
+    cscv_pbo, dsr_probability = diagnostic_acceptance_metrics(
+        report.get("multiple_testing_diagnostics")
+    )
     evaluation = evaluate_acceptance_criteria(
         criteria,
         holdout_net_mean=report.get("untouched_holdout_net_mean"),
         holdout_sharpe=report.get("untouched_holdout_sharpe"),
         holdout_p_value=report.get("untouched_holdout_p_value_approx"),
         validation_holm_p=report.get("selected_validation_holm_p"),
+        cscv_pbo=cscv_pbo,
+        deflated_sharpe_probability=dsr_probability,
     )
     status = "completed" if evaluation["passed"] else "rejected"
     validation = {
