@@ -1,4 +1,5 @@
-#pragma once
+#ifndef NIRNAY_QUANT_CONCURRENCY_SPSC_RING_BUFFER_HPP_
+#define NIRNAY_QUANT_CONCURRENCY_SPSC_RING_BUFFER_HPP_
 
 #include <array>
 #include <atomic>
@@ -80,3 +81,5 @@ class SpscRingBuffer final {
 };
 
 }  // namespace quant::concurrency
+
+#endif  // NIRNAY_QUANT_CONCURRENCY_SPSC_RING_BUFFER_HPP_

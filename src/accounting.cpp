@@ -302,7 +302,8 @@ quant::Json::Object BrokerFillJson(const BrokerFill& fill) {
   return {
       {"account_id", quant::Json::String(fill.account_id)},
       {"broker", quant::Json::String(fill.broker)},
-      {"canonical_instrument_id", quant::Json::String(fill.canonical_instrument_id)},
+      {"canonical_instrument_id",
+       quant::Json::String(fill.canonical_instrument_id)},
       {"execution_id", quant::Json::String(fill.execution_id)},
       {"fees_paise", quant::Json::Integer(fill.fees_paise)},
       {"legal_entity", quant::Json::String(fill.legal_entity)},
@@ -319,30 +320,43 @@ quant::Json::Object BrokerFillJson(const BrokerFill& fill) {
 bool ParseBrokerFill(const quant::Json& document,
                      BrokerFill* out,
                      std::string* error) {
-  if (out == nullptr) return Reject(error, "broker fill output is required");
+  if (out == nullptr)
+    return Reject(error, "broker fill output is required");
   try {
-    static const std::set<std::string> keys = {
-        "account_id", "broker", "canonical_instrument_id", "execution_id",
-        "fees_paise", "legal_entity", "occurred_at_utc_ns", "price_paise",
-        "proposal_id", "quantity", "raw_evidence_sha256", "recorded_at_utc_ns",
-        "side"};
+    static const std::set<std::string> keys = {"account_id",
+                                               "broker",
+                                               "canonical_instrument_id",
+                                               "execution_id",
+                                               "fees_paise",
+                                               "legal_entity",
+                                               "occurred_at_utc_ns",
+                                               "price_paise",
+                                               "proposal_id",
+                                               "quantity",
+                                               "raw_evidence_sha256",
+                                               "recorded_at_utc_ns",
+                                               "side"};
     if (document.type() != quant::Json::Type::kObject ||
         document.object().size() != keys.size())
       return Reject(error, "broker fill JSON is incomplete or has extras");
     const auto& object = document.object();
     for (const auto& [key, value] : object)
-      if (keys.count(key) == 0) return Reject(error, "unknown broker fill field");
+      if (keys.count(key) == 0)
+        return Reject(error, "unknown broker fill field");
     const auto text = [&](const char* key) {
       const auto found = object.find(key);
-      if (found == object.end() || found->second.type() != quant::Json::Type::kString)
-        throw std::runtime_error(std::string("broker fill string is invalid: ") + key);
+      if (found == object.end() ||
+          found->second.type() != quant::Json::Type::kString)
+        throw std::runtime_error(
+            std::string("broker fill string is invalid: ") + key);
       return found->second.as_string();
     };
     const auto integer = [&](const char* key) {
       const auto found = object.find(key);
       int64_t result = 0;
       if (found == object.end() || !found->second.as_integer(&result))
-        throw std::runtime_error(std::string("broker fill integer is invalid: ") + key);
+        throw std::runtime_error(
+            std::string("broker fill integer is invalid: ") + key);
       return result;
     };
     BrokerFill candidate;
@@ -353,8 +367,10 @@ bool ParseBrokerFill(const quant::Json& document,
     candidate.account_id = text("account_id");
     candidate.canonical_instrument_id = text("canonical_instrument_id");
     const std::string side = text("side");
-    if (side == "BUY") candidate.side = BrokerFill::Side::kBuy;
-    else if (side == "SELL") candidate.side = BrokerFill::Side::kSell;
+    if (side == "BUY")
+      candidate.side = BrokerFill::Side::kBuy;
+    else if (side == "SELL")
+      candidate.side = BrokerFill::Side::kSell;
     else
       return Reject(error, "broker fill side is invalid");
     candidate.quantity = integer("quantity");
@@ -363,7 +379,8 @@ bool ParseBrokerFill(const quant::Json& document,
     candidate.occurred_at_utc_ns = integer("occurred_at_utc_ns");
     candidate.recorded_at_utc_ns = integer("recorded_at_utc_ns");
     candidate.raw_evidence_sha256 = text("raw_evidence_sha256");
-    if (!ValidateBrokerFill(candidate, error)) return false;
+    if (!ValidateBrokerFill(candidate, error))
+      return false;
     *out = std::move(candidate);
     return true;
   } catch (const std::exception& exception) {

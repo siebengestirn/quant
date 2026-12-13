@@ -249,24 +249,22 @@ class UnexpectedDispatchStore final : public nirnay::ExecutionStore {
     Fail();
   }
 
-  nirnay::CommittedOrder CompleteDispatch(
-      const nirnay::CommittedOrder&,
-      const TransportResult&) override {
+  nirnay::CommittedOrder CompleteDispatch(const nirnay::CommittedOrder&,
+                                          const TransportResult&) override {
     Fail();
   }
 
-  nirnay::CommittedOrder HeartbeatDispatch(
-      const nirnay::CommittedOrder&, const std::string&) override {
+  nirnay::CommittedOrder HeartbeatDispatch(const nirnay::CommittedOrder&,
+                                           const std::string&) override {
     Fail();
   }
 
-  nirnay::CommittedOrder RecoverAbandonedDispatch(
-      const std::string&, const std::string&) override {
+  nirnay::CommittedOrder RecoverAbandonedDispatch(const std::string&,
+                                                  const std::string&) override {
     Fail();
   }
 
-  nirnay::CommittedOrder ExpireUndispatchedOrder(
-      const std::string&) override {
+  nirnay::CommittedOrder ExpireUndispatchedOrder(const std::string&) override {
     Fail();
   }
 
@@ -4000,8 +3998,8 @@ void RunDispatchInterlockOffline() {
   FixtureDispatchPolicy denied_policy(false);
   ExecutionGateway denied(store, verifier, &transport, &denied_policy);
   error.clear();
-  const CommittedOrder denied_result = denied.Dispatch(
-      command, proposal, permission, "offline-worker", &error);
+  const CommittedOrder denied_result =
+      denied.Dispatch(command, proposal, permission, "offline-worker", &error);
   Check(denied_result.status == "COMMITTED" && store.begin_calls == 0 &&
             transport.calls == 0 && denied_policy.calls == 1 &&
             error.find("LIVE_ROUTE_DISABLED") != std::string::npos,
@@ -4084,9 +4082,8 @@ void RunAdversarialAcceptanceIntegration() {
     Check(rejected, message);
   };
   auto order_count = [&](const std::string& proposal_id) {
-    return Scalar(
-        "SELECT COUNT(*) FROM execution.orders WHERE proposal_id=$1",
-        proposal_id);
+    return Scalar("SELECT COUNT(*) FROM execution.orders WHERE proposal_id=$1",
+                  proposal_id);
   };
 
   Reset(store);
@@ -4095,7 +4092,8 @@ void RunAdversarialAcceptanceIntegration() {
     RoutePermission early = permission;
     early.valid_from_utc_ns = NowNs() + 3600 * kSecNs;
     early.expires_at_utc_ns = early.valid_from_utc_ns + 3600 * kSecNs;
-    expect_commit_reject(early, Authorization(proposal, early, "adv-future"),
+    expect_commit_reject(early,
+                         Authorization(proposal, early, "adv-future"),
                          proposal,
                          "not-yet-valid route permission cannot commit");
     Check(order_count(proposal.proposal_id) == 0,
@@ -4109,7 +4107,9 @@ void RunAdversarialAcceptanceIntegration() {
     authorization.expires_at_utc_ns = NowNs() - 1;
     authorization.signed_artifact.expires_at_ns =
         authorization.expires_at_utc_ns;
-    expect_commit_reject(permission, authorization, proposal,
+    expect_commit_reject(permission,
+                         authorization,
+                         proposal,
                          "expired risk authorization cannot commit");
     Check(order_count(proposal.proposal_id) == 0,
           "expired authorization leaves no order row");
@@ -4119,8 +4119,10 @@ void RunAdversarialAcceptanceIntegration() {
     auto proposal = Proposal("adv-mismatch-proposal");
     const auto other = Proposal("adv-other");
     expect_commit_reject(
-        permission, Authorization(other, permission, "adv-mismatch-proposal"),
-        proposal, "authorization for a different proposal cannot commit");
+        permission,
+        Authorization(other, permission, "adv-mismatch-proposal"),
+        proposal,
+        "authorization for a different proposal cannot commit");
     Check(order_count(proposal.proposal_id) == 0,
           "mismatched authorization leaves no order row");
   }
@@ -4131,7 +4133,8 @@ void RunAdversarialAcceptanceIntegration() {
     other_route.account_id = "other-account";
     expect_commit_reject(
         permission,
-        Authorization(proposal, other_route, "adv-mismatch-route"), proposal,
+        Authorization(proposal, other_route, "adv-mismatch-route"),
+        proposal,
         "authorization bound to a different route cannot commit");
     Check(order_count(proposal.proposal_id) == 0,
           "route-mismatched authorization leaves no order row");
@@ -4143,7 +4146,9 @@ void RunAdversarialAcceptanceIntegration() {
         Authorization(proposal, permission, "adv-cash-understated");
     authorization.reservation_cash_paise -= 1;
     expect_commit_reject(
-        permission, authorization, proposal,
+        permission,
+        authorization,
+        proposal,
         "BUY authorization understating reserved cash cannot commit");
     Check(order_count(proposal.proposal_id) == 0,
           "understated authorization leaves no order row");
@@ -4165,8 +4170,10 @@ void RunAdversarialAcceptanceIntegration() {
     auto proposal = Proposal("adv-over-route-max");
     proposal.max_notional_paise = permission.max_notional_paise + 1;
     expect_commit_reject(
-        permission, Authorization(proposal, permission, "adv-over-route-max"),
-        proposal, "proposal above route max notional cannot commit");
+        permission,
+        Authorization(proposal, permission, "adv-over-route-max"),
+        proposal,
+        "proposal above route max notional cannot commit");
     Check(order_count(proposal.proposal_id) == 0,
           "over-route-max proposal leaves no order row");
   }
@@ -4177,11 +4184,15 @@ void RunAdversarialAcceptanceIntegration() {
   {
     auto first = Proposal("adv-replay-a");
     (void)store.CommitAuthorizedOrder(
-        permission, Authorization(first, permission, "adv-replay"), first,
+        permission,
+        Authorization(first, permission, "adv-replay"),
+        first,
         verifier);
     auto second = Proposal("adv-replay-b");
     expect_commit_reject(
-        permission, Authorization(second, permission, "adv-replay"), second,
+        permission,
+        Authorization(second, permission, "adv-replay"),
+        second,
         "replayed risk authorization cannot commit a second proposal");
     Check(order_count(second.proposal_id) == 0 &&
               Scalar("SELECT COUNT(*) FROM "
@@ -4216,8 +4227,8 @@ void RunAdversarialAcceptanceIntegration() {
       auto evidence = Evidence(fill);
       quant::Json document;
       std::string parse_error;
-      Check(quant::Json::Parse(evidence.raw_evidence_json, &document,
-                               &parse_error),
+      Check(quant::Json::Parse(
+                evidence.raw_evidence_json, &document, &parse_error),
             "forged-token fixture evidence parses");
       auto object = document.object();
       object["fixture_token"] = quant::Json::String("forged-token");
@@ -4229,8 +4240,8 @@ void RunAdversarialAcceptanceIntegration() {
       auto evidence = Evidence(fill);
       quant::Json document;
       std::string parse_error;
-      Check(quant::Json::Parse(evidence.raw_evidence_json, &document,
-                               &parse_error),
+      Check(quant::Json::Parse(
+                evidence.raw_evidence_json, &document, &parse_error),
             "extra-field fixture evidence parses");
       auto object = document.object();
       object["extra"] = quant::Json::Integer(1);
@@ -4249,8 +4260,8 @@ void RunAdversarialAcceptanceIntegration() {
       wrong_order.proposal_id = "proposal-adv-other";
       auto evidence = Evidence(wrong_order);
       evidence.proposal_id = buy.proposal_id;
-      expect_ingest_reject(
-          evidence, "fill bound to a different proposal is rejected");
+      expect_ingest_reject(evidence,
+                           "fill bound to a different proposal is rejected");
     }
     {
       const auto overrun =
@@ -4263,8 +4274,8 @@ void RunAdversarialAcceptanceIntegration() {
                        buy.proposal_id) == "20000",
             "rejected overrun fill leaves the reservation untouched");
     }
-    const auto valid = store.IngestBrokerExecution(Evidence(fill),
-                                                   execution_verifier);
+    const auto valid =
+        store.IngestBrokerExecution(Evidence(fill), execution_verifier);
     Check(valid.status == nirnay::accounting::IngestStatus::kInserted &&
               TextScalar("SELECT remaining_cash_paise FROM "
                          "execution.reservations WHERE proposal_id=$1",
@@ -4282,8 +4293,8 @@ void RunAdversarialAcceptanceIntegration() {
     sell.side = "SELL";
     sell.quantity = 2;
     sell.max_notional_paise = 20000;
-    const auto route = CompleteRoute(store, verifier, sell, permission,
-                                     "adv-recover", false);
+    const auto route =
+        CompleteRoute(store, verifier, sell, permission, "adv-recover", false);
     Check(route.status == "UNKNOWN",
           "ambiguous route stays UNKNOWN before recovery scenario");
     const auto first_evidence =
@@ -4292,29 +4303,27 @@ void RunAdversarialAcceptanceIntegration() {
     const int64_t journal_before =
         Scalar("SELECT COUNT(*) FROM execution.journal_events", "");
     {
-      PostgresExecutionStore reopened(std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
+      PostgresExecutionStore reopened(
+          std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
       reopened.VerifyProjection();
-      const auto recovered =
-          reopened.QueryCommittedOrder(sell.proposal_id);
+      const auto recovered = reopened.QueryCommittedOrder(sell.proposal_id);
       Check(recovered.has_value() && recovered->status == "UNKNOWN" &&
                 recovered->execution_status == "PARTIALLY_FILLED" &&
                 recovered->filled_quantity == 1,
             "reopened store reconstructs UNKNOWN partial-fill state");
       const auto duplicate =
           reopened.IngestBrokerExecution(first_evidence, execution_verifier);
-      Check(duplicate.status ==
-                    nirnay::accounting::IngestStatus::kDuplicate &&
-                Scalar("SELECT COUNT(*) FROM execution.journal_events",
-                       "") == journal_before,
+      Check(duplicate.status == nirnay::accounting::IngestStatus::kDuplicate &&
+                Scalar("SELECT COUNT(*) FROM execution.journal_events", "") ==
+                    journal_before,
             "duplicate fill after reopen is recognized without new events");
-      ScriptedTransport transport(
-          reopened, TransportResult::Outcome::kAcknowledged);
-      ExecutionGateway gateway(reopened, verifier, &transport,
-                               &allow_dispatch);
+      ScriptedTransport transport(reopened,
+                                  TransportResult::Outcome::kAcknowledged);
+      ExecutionGateway gateway(reopened, verifier, &transport, &allow_dispatch);
       bool redispatch_rejected = false;
       try {
-        (void)gateway.Dispatch(*recovered, sell, permission, "worker-reopen",
-                               nullptr);
+        (void)gateway.Dispatch(
+            *recovered, sell, permission, "worker-reopen", nullptr);
       } catch (const std::exception&) {
         redispatch_rejected = true;
       }

@@ -188,8 +188,7 @@ std::vector<Instrument> ParseInstruments(const Json& root) {
     // still gates eligibility (only NORMAL is eligible), so SME and other
     // non-NORMAL cash records keep their explicit ineligibility reason
     // without inventing a coarse pseudo-class.
-    if (item.Find("segment")->as_string().find("INDEX") !=
-        std::string::npos) {
+    if (item.Find("segment")->as_string().find("INDEX") != std::string::npos) {
       instrument.instrument_class = InstrumentClass::kIndex;
     } else {
       instrument.instrument_class = InstrumentClass::kCashEquity;
@@ -1600,10 +1599,9 @@ UniverseSourceCapture PreserveUniverseSourceCapture(
     return capture;
   }
   capture.sha256 = Sha256Hex(compressed_bytes);
-  capture.path =
-      (std::filesystem::path(directory) /
-       ("NSE-" + capture.sha256 + ".json.gz"))
-          .string();
+  capture.path = (std::filesystem::path(directory) /
+                  ("NSE-" + capture.sha256 + ".json.gz"))
+                     .string();
   if (!PublishHistoryFile(capture.path, compressed_bytes, error)) {
     capture.sha256.clear();
     capture.path.clear();
@@ -1886,10 +1884,9 @@ HistoryParseResult BuildHistoryCsv(const Json& candles,
   std::set<std::string> dates;
   std::vector<std::pair<std::string, std::string>> ordered_rows;
   const bool bounded = !requested_from.empty() || !requested_to.empty();
-  if (bounded &&
-      (!IsCanonicalExchangeDate(requested_from) ||
-       !IsCanonicalExchangeDate(requested_to) ||
-       requested_from > requested_to)) {
+  if (bounded && (!IsCanonicalExchangeDate(requested_from) ||
+                  !IsCanonicalExchangeDate(requested_to) ||
+                  requested_from > requested_to)) {
     result.errors.push_back(symbol + ": invalid requested history window");
     return result;
   }
@@ -1917,8 +1914,8 @@ HistoryParseResult BuildHistoryCsv(const Json& candles,
     }
     if (bounded && (date < requested_from || date > requested_to)) {
       result.errors.push_back(symbol + ": candle date " + date +
-                             " outside requested window " + requested_from +
-                             ".." + requested_to);
+                              " outside requested window " + requested_from +
+                              ".." + requested_to);
       return result;
     }
     if (!dates.insert(date).second) {
@@ -1974,13 +1971,12 @@ HistoryParseResult BuildHistoryCsv(const Json& candles,
 
 // Reconcile one instrument independently. The observed vector deliberately
 // retains duplicates so overlapping provider batches cannot hide them in a set.
-bool ReconcileHistorySessions(
-    const ExchangeCalendar& calendar,
-    const std::string& symbol,
-    const std::string& requested_from,
-    const std::string& requested_to,
-    const std::vector<std::string>& observed_dates,
-    std::vector<std::string>* failures) {
+bool ReconcileHistorySessions(const ExchangeCalendar& calendar,
+                              const std::string& symbol,
+                              const std::string& requested_from,
+                              const std::string& requested_to,
+                              const std::vector<std::string>& observed_dates,
+                              std::vector<std::string>* failures) {
   bool reconciled = true;
   auto fail = [&](const std::string& reason) {
     reconciled = false;
@@ -1988,14 +1984,13 @@ bool ReconcileHistorySessions(
       failures->push_back(symbol + ": " + reason);
   };
   if (!IsCanonicalExchangeDate(requested_from) ||
-      !IsCanonicalExchangeDate(requested_to) ||
-      requested_from > requested_to) {
+      !IsCanonicalExchangeDate(requested_to) || requested_from > requested_to) {
     fail("invalid requested history window");
     return false;
   }
   if (!calendar.CoversMarketDateRange(requested_from, requested_to)) {
-    fail("calendar artifact does not cover requested window " +
-         requested_from + ".." + requested_to);
+    fail("calendar artifact does not cover requested window " + requested_from +
+         ".." + requested_to);
     return false;
   }
   const std::vector<std::string> expected_dates =
@@ -2195,10 +2190,8 @@ HistorySyncResult MarketDataService::SyncHistory(
     report["records_quarantined"] =
         Json::UInteger(sync.census.records_quarantined);
     report["reconciles"] = Json::Bool(sync.census.reconciles());
-    report["disposition_sha256"] =
-        Json::String(sync.census.disposition_sha256);
-    report["raw_capture_sha256"] =
-        Json::String(sync.census.raw_capture_sha256);
+    report["disposition_sha256"] = Json::String(sync.census.disposition_sha256);
+    report["raw_capture_sha256"] = Json::String(sync.census.raw_capture_sha256);
     report["raw_capture_path"] = Json::String(sync.census.raw_capture_path);
     report["dispositions"] = UniverseDispositionLedgerJson(sync.census);
     std::filesystem::create_directories(config_.report_dir);

@@ -14,7 +14,8 @@ using quant::Json;
 }
 
 bool Reject(std::string* error, const std::string& reason) {
-  if (error != nullptr) *error = reason;
+  if (error != nullptr)
+    *error = reason;
   return false;
 }
 
@@ -37,7 +38,8 @@ std::string Text(const Json::Object& object, const char* key) {
   if (found == object.end() || found->second.type() != Json::Type::kString)
     Fail(std::string("signed risk string is invalid: ") + key);
   const std::string result = found->second.as_string();
-  if (!Token(result)) Fail(std::string("signed risk text is invalid: ") + key);
+  if (!Token(result))
+    Fail(std::string("signed risk text is invalid: ") + key);
   return result;
 }
 
@@ -58,34 +60,46 @@ const Json::Object& Object(const Json::Object& object, const char* key) {
 
 }  // namespace
 
-bool VerifySignedRiskAuthorization(
-    const RiskAuthorization& authorization,
-    const OrderProposal& proposal,
-    const RoutePermission& permission,
-    const ArtifactVerificationContext& context,
-    int64_t now_utc_ns,
-    std::string* error) {
+bool VerifySignedRiskAuthorization(const RiskAuthorization& authorization,
+                                   const OrderProposal& proposal,
+                                   const RoutePermission& permission,
+                                   const ArtifactVerificationContext& context,
+                                   int64_t now_utc_ns,
+                                   std::string* error) {
   try {
     const SignedArtifact& artifact = authorization.signed_artifact;
     ArtifactVerificationContext timed = context;
     timed.now_utc_ns = now_utc_ns;
-    if (!VerifySignedArtifact(artifact, timed, error)) return false;
+    if (!VerifySignedArtifact(artifact, timed, error))
+      return false;
     static const std::set<std::string> keys = {
-        "authorization_id", "proposal_sha256", "route_permission_sha256",
-        "risk_policy_version", "account_snapshot", "exposure_policy",
-        "market_data_watermark", "authorization_expires_at_utc_ns",
-        "exposure_decision_sha256", "reservation_cash_paise",
+        "authorization_id",
+        "proposal_sha256",
+        "route_permission_sha256",
+        "risk_policy_version",
+        "account_snapshot",
+        "exposure_policy",
+        "market_data_watermark",
+        "authorization_expires_at_utc_ns",
+        "exposure_decision_sha256",
+        "reservation_cash_paise",
         "reservation_sell_quantity"};
     if (artifact.payload.size() != keys.size())
       Fail("signed risk payload is incomplete or has extras");
     for (const auto& [key, value] : artifact.payload)
-      if (keys.count(key) == 0) Fail("unknown signed risk payload field");
-    const std::string authorization_id = Text(artifact.payload, "authorization_id");
+      if (keys.count(key) == 0)
+        Fail("unknown signed risk payload field");
+    const std::string authorization_id =
+        Text(artifact.payload, "authorization_id");
     const std::string proposal_sha = Text(artifact.payload, "proposal_sha256");
-    const std::string route_sha = Text(artifact.payload, "route_permission_sha256");
-    const std::string policy_version = Text(artifact.payload, "risk_policy_version");
-    const std::string watermark = Text(artifact.payload, "market_data_watermark");
-    const std::string expected_decision = Text(artifact.payload, "exposure_decision_sha256");
+    const std::string route_sha =
+        Text(artifact.payload, "route_permission_sha256");
+    const std::string policy_version =
+        Text(artifact.payload, "risk_policy_version");
+    const std::string watermark =
+        Text(artifact.payload, "market_data_watermark");
+    const std::string expected_decision =
+        Text(artifact.payload, "exposure_decision_sha256");
     if (!LowerHex64(proposal_sha) || !LowerHex64(route_sha) ||
         !LowerHex64(expected_decision))
       Fail("signed risk digest encoding is invalid");
@@ -109,26 +123,30 @@ bool VerifySignedRiskAuthorization(
     AccountExposureSnapshot snapshot;
     if (!ParseAccountExposureSnapshot(
             Json::ObjectValue(Object(artifact.payload, "account_snapshot")),
-            &snapshot, error))
+            &snapshot,
+            error))
       return false;
     CumulativeExposurePolicy policy;
     if (!ParseCumulativeExposurePolicy(
             Json::ObjectValue(Object(artifact.payload, "exposure_policy")),
-            &policy, error))
+            &policy,
+            error))
       return false;
     if (snapshot.snapshot_version != authorization.account_snapshot_version ||
         policy.policy_version != authorization.risk_policy_version)
       Fail("signed risk snapshot or policy version mismatch");
-    const ExposureDecision decision =
-        EvaluateCumulativeExposure(snapshot, policy, proposal, permission, now_utc_ns);
+    const ExposureDecision decision = EvaluateCumulativeExposure(
+        snapshot, policy, proposal, permission, now_utc_ns);
     if (decision.decision_sha256 != expected_decision)
       Fail("signed risk exposure decision mismatch");
     if (Integer(artifact.payload, "reservation_cash_paise") !=
             decision.reservation_cash_paise ||
         Integer(artifact.payload, "reservation_sell_quantity") !=
             decision.reservation_sell_quantity ||
-        authorization.reservation_cash_paise != decision.reservation_cash_paise ||
-        authorization.reservation_sell_quantity != decision.reservation_sell_quantity)
+        authorization.reservation_cash_paise !=
+            decision.reservation_cash_paise ||
+        authorization.reservation_sell_quantity !=
+            decision.reservation_sell_quantity)
       Fail("signed risk reservation does not match cumulative exposure");
     return true;
   } catch (const std::exception& exception) {

@@ -19,7 +19,8 @@ bool ReadSignedRoutePermission(const SignedArtifact& artifact,
 // Adapter for the existing execution-store boundary. The signed artifact and
 // trust context are fixed at construction; callers cannot select another key
 // or substitute a different permission without changing its digest.
-class SignedRouteAuthorizationVerifier final : public RouteAuthorizationVerifier {
+class SignedRouteAuthorizationVerifier final
+    : public RouteAuthorizationVerifier {
  public:
   SignedRouteAuthorizationVerifier(SignedArtifact artifact,
                                    ArtifactVerificationContext context);
@@ -35,8 +36,12 @@ class SignedRouteAuthorizationVerifier final : public RouteAuthorizationVerifier
                          int64_t now_utc_ns,
                          std::string* error) const;
 
-  uint64_t revocation_epoch() const { return context_.current_revocation_epoch; }
-  const std::string& expected_audience() const { return context_.expected_audience; }
+  uint64_t revocation_epoch() const {
+    return context_.current_revocation_epoch;
+  }
+  const std::string& expected_audience() const {
+    return context_.expected_audience;
+  }
 
  private:
   SignedArtifact artifact_;

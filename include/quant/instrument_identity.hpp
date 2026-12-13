@@ -1,4 +1,5 @@
-#pragma once
+#ifndef NIRNAY_QUANT_INSTRUMENT_IDENTITY_HPP_
+#define NIRNAY_QUANT_INSTRUMENT_IDENTITY_HPP_
 
 #include "quant.hpp"
 
@@ -105,3 +106,5 @@ Json::Object RegistryRevisionJson(const RegistryRevision& revision,
 Json::Object ResolutionProofJson(const ResolutionProof& proof);
 
 }  // namespace quant
+
+#endif  // NIRNAY_QUANT_INSTRUMENT_IDENTITY_HPP_

@@ -295,8 +295,7 @@ class ExchangeCalendar {
   // Explicit NORMAL_OPEN market dates from the verified artifact, inclusive of
   // both bounds. No weekday or other calendar inference is performed.
   std::vector<std::string> ExpectedMarketDates(
-      const std::string& from_date,
-      const std::string& to_date) const;
+      const std::string& from_date, const std::string& to_date) const;
   const std::string& calendar_id() const {
     return calendar_id_;
   }
@@ -583,10 +582,10 @@ bool IsolatedTestAdmissibleQuote(const Quote& source);
 // false, absent provenance is accepted but partial or malformed provenance
 // is still rejected.
 bool ValidateCaptureProvenance(const std::string& capture_sha256,
-                              const std::string& entitlement_ref,
-                              int64_t observed_at_ms,
-                              bool required,
-                              std::string* reason);
+                               const std::string& entitlement_ref,
+                               int64_t observed_at_ms,
+                               bool required,
+                               std::string* reason);
 bool SourceAdmissible(const Quote& source,
                       std::string* reason,
                       bool isolated_test_admission = false);
@@ -1497,10 +1496,9 @@ struct UniverseCensus {
     const bool aggregate =
         records_received == records_parsed + records_unmapped &&
         records_parsed == records_supported + records_ambiguous +
-                             records_invalid + records_out_of_scope +
-                             records_quarantined;
-    return aggregate &&
-           (!disposition_ledger_required || ledger_reconciles());
+                              records_invalid + records_out_of_scope +
+                              records_quarantined;
+    return aggregate && (!disposition_ledger_required || ledger_reconciles());
   }
 };
 UniverseCensus BuildUniverseCensus(const std::vector<Instrument>& instruments);

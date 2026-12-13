@@ -46,7 +46,9 @@ class AuthenticatedInstrumentRegistry {
   const std::string& release_payload_sha256() const {
     return release_payload_sha256_;
   }
-  int64_t verified_at_utc_ns() const { return verified_at_utc_ns_; }
+  int64_t verified_at_utc_ns() const {
+    return verified_at_utc_ns_;
+  }
 
  private:
   quant::RegistryRevision revision_;

@@ -4106,14 +4106,12 @@ void PostgresExecutionStore::VerifyProjection() {
 }
 
 ConfigDispatchAuthorizationPolicy::ConfigDispatchAuthorizationPolicy(
-    quant::Config config,
-    quant::ComplianceGateState gate)
+    quant::Config config, quant::ComplianceGateState gate)
     : config_(std::move(config)), gate_(std::move(gate)) {
 }
 
 bool ConfigDispatchAuthorizationPolicy::AuthorizeDispatch(
-    const RoutePermission& permission,
-    std::string* error) const {
+    const RoutePermission& permission, std::string* error) const {
   (void)permission;
   if (!config_.live_trading_enabled || config_.mode != quant::Mode::kLive) {
     if (error != nullptr)
