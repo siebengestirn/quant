@@ -14,6 +14,12 @@ from nirnay.research.alpha_search import _ema
 from nirnay.research.market import MarketEvent
 from nirnay.research.proposal import OrderProposal as OrderIntent
 from nirnay.research.proposal import ProposalContext as StrategyContext
+from nirnay.research.strategies.cross_sectional import (
+    panel_from_batches,
+    segment_net_returns,
+    xs_scores,
+    xs_weights,
+)
 from nirnay.research.strategies.factor import (
     assert_factor_budget,
     factor_weights,
@@ -164,6 +170,7 @@ __all__ = [
     "STRATEGY_SPECS",
     "DeterministicEmaCross",
     "PairIntent",
+    "panel_from_batches",
     "StrategySpec",
     "assert_factor_budget",
     "factor_weights",
@@ -172,10 +179,13 @@ __all__ = [
     "pair_intents",
     "pair_signals",
     "get_strategy_spec",
+    "segment_net_returns",
     "signals_for_family",
     "spread_series",
     "strategy_digest_for",
     "strategy_specs_as_dicts",
     "validate_strategy_params",
     "validate_strategy_specs",
+    "xs_scores",
+    "xs_weights",
 ]
