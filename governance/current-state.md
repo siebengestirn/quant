@@ -83,7 +83,7 @@ below; production and independent acceptance remain absent.
 - ASan/UBSan component checks: signed artifacts 136, trust root 8,
   authenticated registry 27, route authority 24, exposure 53, accounting 129,
   and financial reservation lifecycle 167, all with zero failures.
-- Complete Python regression: **2,003 passed, 0 runtime-dependent skips, 129
+- Complete Python regression: **2,007 passed, 0 runtime-dependent skips, 129
   deselected, and 2 subtests passed**. Every local runner group passed,
   including all 30 isolated
   native-q integration tests and the migrated canonical package suites.
@@ -96,6 +96,13 @@ below; production and independent acceptance remain absent.
   no skips. Logs are under `logs/tests/exact-head-ca609d1/`. This attestation
   documents that tested commit; it does not attest a later documentation or
   source commit, create a release bundle, or confer independent acceptance.
+- HISTORICAL local verification: exact clean commit
+  `7b5a736adb0d5e72ad5800ef633d59937d69c6ac` passed the full q-enabled suite
+  (2,007 tests, 0 skips, 129 deselections, 2 subtests; native checks 14,883
+  on Release and ASan/UBSan). Logs are under
+  `logs/tests/exact-head-7b5a736/`. This attestation documents that tested
+  commit; it does not attest a later documentation or source commit, create
+  a release bundle, or confer independent acceptance.
 - Scoped governance closures: **58 scoped closures**;
   `production_qualified=false`.
   These are scoped local engineering records, not independent acceptance.
