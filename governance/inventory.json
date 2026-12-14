@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": ".github/pull_request_template.md",
+      "purpose": "Mandatory capability, dashboard-freshness, evidence and live-control PR checklist",
+      "retention": "current"
+    },
+    {
       "class": "tooling-config",
       "owner": "maintainer",
       "path": "CMakePresets.json",

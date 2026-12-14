@@ -184,9 +184,9 @@ Measured against this contract and the reference policies above:
   `using namespace` in headers. The 581 clang-format violations found
   by audit were remediated in a dedicated formatting-only change,
   verified by full Release, ASan/UBSan, and TSan rebuilds.
-- clang-tidy: NOT RUN. The binary is unavailable locally and CI does
-  not invoke it, so the "warnings are errors" rule is currently
-  unenforced (TD-054).
+- clang-tidy: pinned clang-tidy-18 runs in the dedicated CI job with the
+  adopted warnings-as-errors contract (TD-054 implemented, PR #117).
+  Local binary availability is not a substitute for the exact-head CI gate.
 - Code comments: removed everywhere (526 Python, 1,106 C++, 94 q;
   shell and CMake files contained none beyond shebangs) and enforced
   by the `code-comments` gate. Docstrings and shebangs remain.
