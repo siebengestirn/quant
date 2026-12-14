@@ -37,6 +37,16 @@ _LINEAGE_FIELDS = (
     "source_frame_hashes",
     "listing_source_hashes",
     "corporate_action_source_hashes",
+    "knowledge_mode",
+    "reference_artifact_sha256",
+    "coordinated_snapshot_sha256",
+    "snapshot_knowledge_utc_ns",
+    "calendar_digest",
+    "calendar_source_sha256",
+    "universe_artifact_digest",
+    "universe_visible_digest",
+    "universe_decision_digest",
+    "corporate_action_snapshot_digest",
 )
 
 

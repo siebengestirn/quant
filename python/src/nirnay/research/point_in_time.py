@@ -22,6 +22,11 @@ from zoneinfo import ZoneInfo
 from nirnay.contracts.canonical_json import strict_json_loads
 from nirnay.data.dataset_identity import DatasetIdentityEvidence
 from nirnay.errors import ValidationError
+from nirnay.research.coordinated_pit import (
+    SNAPSHOT_FILENAME,
+    CoordinatedPITSnapshot,
+    coordinated_reference_digest,
+)
 from nirnay.research.features.lineage import (
     FeatureLineage,
     assert_feature_lineage,
@@ -32,6 +37,20 @@ from nirnay.research.market import MarketEvent, canonical_bytes
 
 IST = ZoneInfo("Asia/Kolkata")
 DATASET_SIGNATURE_DOMAIN = b"NIRNAY-PIT-DATASET-MANIFEST-SHA256-V1\x00"
+DATASET_SIGNATURE_DOMAIN_V2 = b"NIRNAY-PIT-DATASET-IDENTITY-SHA256-V2\x00"
+LEGACY_PER_EVENT = "LEGACY_PER_EVENT"
+COORDINATED_SNAPSHOT = "COORDINATED_SNAPSHOT"
+_COORDINATED_IDENTITY_FIELDS = (
+    "reference_artifact_sha256",
+    "coordinated_snapshot_sha256",
+    "snapshot_knowledge_utc_ns",
+    "calendar_digest",
+    "calendar_source_sha256",
+    "universe_artifact_digest",
+    "universe_visible_digest",
+    "universe_decision_digest",
+    "corporate_action_snapshot_digest",
+)
 
 
 class DatasetSigner(Protocol):
@@ -492,6 +511,16 @@ class DatasetRow:
     point_in_time: bool
     feature_lineage: FeatureLineage | None = None
     feature_lineage_sha256: str | None = None
+    knowledge_mode: str = LEGACY_PER_EVENT
+    reference_artifact_sha256: str | None = None
+    coordinated_snapshot_sha256: str | None = None
+    snapshot_knowledge_utc_ns: int | None = None
+    calendar_digest: str | None = None
+    calendar_source_sha256: str | None = None
+    universe_artifact_digest: str | None = None
+    universe_visible_digest: str | None = None
+    universe_decision_digest: str | None = None
+    corporate_action_snapshot_digest: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -515,6 +544,18 @@ class DatasetRow:
             if self.feature_lineage is None
             else self.feature_lineage.as_dict(),
             "feature_lineage_sha256": self.feature_lineage_sha256,
+            "knowledge_mode": self.knowledge_mode,
+            "reference_artifact_sha256": self.reference_artifact_sha256,
+            "coordinated_snapshot_sha256": self.coordinated_snapshot_sha256,
+            "snapshot_knowledge_utc_ns": self.snapshot_knowledge_utc_ns,
+            "calendar_digest": self.calendar_digest,
+            "calendar_source_sha256": self.calendar_source_sha256,
+            "universe_artifact_digest": self.universe_artifact_digest,
+            "universe_visible_digest": self.universe_visible_digest,
+            "universe_decision_digest": self.universe_decision_digest,
+            "corporate_action_snapshot_digest": (
+                self.corporate_action_snapshot_digest
+            ),
         }
 
 
@@ -569,6 +610,16 @@ class DatasetManifest:
     config_digest: str
     feature_lineage: FeatureLineage | None = None
     feature_lineage_sha256: str | None = None
+    knowledge_mode: str = LEGACY_PER_EVENT
+    reference_artifact_sha256: str | None = None
+    coordinated_snapshot_sha256: str | None = None
+    snapshot_knowledge_utc_ns: int | None = None
+    calendar_digest: str | None = None
+    calendar_source_sha256: str | None = None
+    universe_artifact_digest: str | None = None
+    universe_visible_digest: str | None = None
+    universe_decision_digest: str | None = None
+    corporate_action_snapshot_digest: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -602,6 +653,7 @@ class PITDatasetBuilder:
         input_sha256: str | None = None,
         feature_lineage: FeatureLineage | None = None,
         dataset_origin: str = "SYNTHETIC",
+        coordinated_snapshot: CoordinatedPITSnapshot | None = None,
     ) -> tuple[list[DatasetRow], DatasetManifest]:
         if (
             not isinstance(dataset_id, str)
@@ -612,6 +664,33 @@ class PITDatasetBuilder:
             raise ValueError("dataset_id and positive integer created_at_utc_ns are required")
         if dataset_origin not in {"SYNTHETIC", "MARKET"}:
             raise ValueError("dataset_origin must be SYNTHETIC or MARKET")
+        if coordinated_snapshot is not None:
+            if universe_id != coordinated_snapshot.universe_id:
+                raise ValueError(
+                    "coordinated mode requires its declared universe_id"
+                )
+            if created_at_utc_ns != coordinated_snapshot.knowledge_utc_ns:
+                raise ValueError(
+                    "coordinated creation time must equal snapshot knowledge time"
+                )
+            if coordinated_reference_digest(self.reference_data) != (
+                coordinated_reference_digest(
+                    coordinated_snapshot.reference.reference_data
+                )
+            ):
+                raise ValueError(
+                    "builder reference data differs from coordinated artifact"
+                )
+        knowledge_mode = (
+            LEGACY_PER_EVENT
+            if coordinated_snapshot is None
+            else COORDINATED_SNAPSHOT
+        )
+        identity_fields = (
+            {field: None for field in _COORDINATED_IDENTITY_FIELDS}
+            if coordinated_snapshot is None
+            else coordinated_snapshot.identity_fields()
+        )
         if feature_lineage is not None:
             validate_feature_lineage(feature_lineage, created_at_utc_ns=created_at_utc_ns)
         feature_digest = None
@@ -633,6 +712,8 @@ class PITDatasetBuilder:
         warnings: set[str] = set()
         input_hasher = hashlib.sha256()
         if universe_id is None:
+            if coordinated_snapshot is not None:
+                raise ValueError("coordinated mode requires a universe")
             warnings.add(
                 "no_point_in_time_universe_membership_filter_applied_survivorship_not_certified"
             )
@@ -644,6 +725,10 @@ class PITDatasetBuilder:
                 raise ValueError(f"duplicate canonical event_id in dataset input: {event.event_id}")
             seen_event_ids.add(event.event_id)
             if event.received_utc_ns > created_at_utc_ns:
+                if coordinated_snapshot is not None:
+                    raise ValueError(
+                        "future-known market observation in coordinated snapshot"
+                    )
                 continue
             if (
                 max_event_age_ns is not None
@@ -669,11 +754,25 @@ class PITDatasetBuilder:
                     "session_date_uses_local_receive_time_for_events_without_provider_time"
                 )
             session_date = _utc_date(observation_time_ns)
+            if (
+                coordinated_snapshot is not None
+                and observation_time_ns > created_at_utc_ns
+            ):
+                raise ValueError(
+                    "market observation time exceeds coordinated knowledge time"
+                )
+            reference_knowledge_ns = (
+                event.received_utc_ns
+                if coordinated_snapshot is None
+                else coordinated_snapshot.knowledge_utc_ns
+            )
+            if coordinated_snapshot is not None:
+                coordinated_snapshot.universe_for(session_date.isoformat())
             listing = self.reference_data.resolve(
                 event.provider,
                 event.provider_instrument_id,
                 valid_on=session_date,
-                known_at_ns=event.received_utc_ns,
+                known_at_ns=reference_knowledge_ns,
             )
             _validate_event_identity(event, listing)
             if event.venue != listing.venue:
@@ -681,31 +780,50 @@ class PITDatasetBuilder:
                     f"provider event venue {event.venue!r} conflicts with point-in-time listing venue "
                     f"{listing.venue!r} for {event.provider}:{event.provider_instrument_id}"
                 )
+            if (
+                coordinated_snapshot is not None
+                and listing.venue != coordinated_snapshot.reference.exchange
+            ):
+                raise ValueError(
+                    "listing venue differs from coordinated calendar exchange"
+                )
             membership = None
             if universe_id is not None:
                 membership = self.reference_data.resolve_membership(
                     universe_id,
                     listing.instrument_id,
                     valid_on=session_date,
-                    known_at_ns=event.received_utc_ns,
+                    known_at_ns=reference_knowledge_ns,
                 )
                 if membership is None:
+                    if coordinated_snapshot is not None:
+                        raise ValueError(
+                            "missing coordinated universe membership"
+                        )
                     continue
+                if coordinated_snapshot is not None:
+                    decision = coordinated_snapshot.eligible_decision(
+                        session_date.isoformat(), listing.instrument_id
+                    )
+                    if decision["source_digest"] != membership.source_sha256:
+                        raise ValueError(
+                            "universe decision and membership evidence conflict"
+                        )
                 used_membership_hashes.add(membership.source_sha256)
             known_actions = self.reference_data.known_actions(
-                listing.instrument_id, known_at_ns=event.received_utc_ns
+                listing.instrument_id, known_at_ns=reference_knowledge_ns
             )
             factor, lineage = self.reference_data.split_adjustment(
                 listing.instrument_id,
                 observation_date=session_date,
-                decision_knowledge_ns=event.received_utc_ns,
+                decision_knowledge_ns=reference_knowledge_ns,
             )
             known_action_ids = tuple(action.action_id for action in known_actions)
             revision_lineage = tuple(
                 action_id
                 for action in known_actions
                 for action_id in self.reference_data.action_revision_lineage(
-                    action, known_at_ns=event.received_utc_ns
+                    action, known_at_ns=reference_knowledge_ns
                 )
             )
             action_source_hashes = tuple(
@@ -727,6 +845,17 @@ class PITDatasetBuilder:
                 validate_feature_lineage(feature_lineage, event_utc_ns=observation_time_ns)
             used_listing_hashes.add(listing.source_sha256)
             used_action_hashes.update(action_source_hashes)
+            row_identity_fields = dict(identity_fields)
+            if coordinated_snapshot is not None:
+                universe = coordinated_snapshot.universe_for(
+                    session_date.isoformat()
+                )
+                row_identity_fields["universe_visible_digest"] = universe[
+                    "universe_digest"
+                ]
+                row_identity_fields["universe_decision_digest"] = universe[
+                    "decision_digest"
+                ]
             row = DatasetRow(
                 event=event.as_dict(),
                 instrument_id=listing.instrument_id,
@@ -748,6 +877,8 @@ class PITDatasetBuilder:
                 point_in_time=True,
                 feature_lineage=feature_lineage,
                 feature_lineage_sha256=feature_digest,
+                knowledge_mode=knowledge_mode,
+                **row_identity_fields,
             )
             rows.append(row)
             providers.add(event.provider)
@@ -776,6 +907,8 @@ class PITDatasetBuilder:
             created_at_utc_ns=created_at_utc_ns,
             max_event_age_ns=max_event_age_ns,
             universe_id=universe_id,
+            knowledge_mode=knowledge_mode,
+            **identity_fields,
         )
         data_digest = hashlib.sha256(
             b"\n".join(canonical_bytes(r.as_dict()) for r in rows)
@@ -784,6 +917,8 @@ class PITDatasetBuilder:
         action_hashes = tuple(sorted(used_action_hashes))
         manifest_body = {
             "schema_version": 1,
+            "knowledge_mode": knowledge_mode,
+            **identity_fields,
             "dataset_id": dataset_id,
             "dataset_origin": dataset_origin,
             "universe_id": universe_id,
@@ -791,10 +926,18 @@ class PITDatasetBuilder:
             "survivorship_control_source_hashes": sorted(used_membership_hashes),
             "survivorship_completeness_independently_verified": False,
             "created_at_utc_ns": created_at_utc_ns,
-            "knowledge_policy": "each observation sees only listing/action records recorded by its receive time",
+            "knowledge_policy": (
+                "each observation sees only listing/action records recorded by its receive time"
+                if coordinated_snapshot is None
+                else "all observations use one coordinated reference artifact and snapshot knowledge time"
+            ),
             "timezone": "Asia/Kolkata",
             "row_count": len(rows),
-            "session_date_policy": "provider_source_timestamp_then_last_trade_time_then_local_receive_fallback; knowledge_time_is_local_receive_time",
+            "session_date_policy": (
+                "provider_source_timestamp_then_last_trade_time_then_local_receive_fallback; knowledge_time_is_local_receive_time"
+                if coordinated_snapshot is None
+                else "provider_observation_date_requires_observed_calendar_session; knowledge_time_is_coordinated_snapshot"
+            ),
             "providers": sorted(providers),
             "source_event_hashes": sorted(event_hashes),
             "source_frame_hashes": sorted(source_frame_hashes),
@@ -812,6 +955,8 @@ class PITDatasetBuilder:
         dataset_hash = hashlib.sha256(canonical_bytes(manifest_body)).hexdigest()
         manifest = DatasetManifest(
             schema_version=1,
+            knowledge_mode=knowledge_mode,
+            **identity_fields,
             dataset_id=f"{dataset_id}:{dataset_hash[:16]}",
             dataset_origin=dataset_origin,
             created_at_utc_ns=created_at_utc_ns,
@@ -851,6 +996,7 @@ def write_dataset(
     signer: DatasetSigner | None = None,
     signing_key_id: str | None = None,
     identity_evidence: DatasetIdentityEvidence | None = None,
+    coordinated_snapshot: CoordinatedPITSnapshot | None = None,
 ) -> Path:
     """Atomically publish one immutable dataset directory.
 
@@ -864,6 +1010,19 @@ def write_dataset(
         not isinstance(signing_key_id, str) or not signing_key_id.strip()
     ):
         raise ValueError("signing_key_id must be a non-empty string")
+    coordinated = manifest.knowledge_mode == COORDINATED_SNAPSHOT
+    if manifest.knowledge_mode not in {LEGACY_PER_EVENT, COORDINATED_SNAPSHOT}:
+        raise ValueError("unsupported dataset knowledge mode")
+    if coordinated != (coordinated_snapshot is not None):
+        raise ValueError(
+            "coordinated snapshot artifact must match dataset knowledge mode"
+        )
+    if coordinated_snapshot is not None and (
+        manifest.coordinated_snapshot_sha256 != coordinated_snapshot.digest
+        or manifest.reference_artifact_sha256
+        != coordinated_snapshot.reference_artifact_sha256
+    ):
+        raise ValueError("manifest differs from coordinated snapshot identity")
     values = list(rows)
     if not values:
         raise ValueError("zero-row datasets are not admitted")
@@ -897,6 +1056,13 @@ def write_dataset(
             stream.flush()
             os.fsync(stream.fileno())
         artifacts: dict[str, str] = {"events.jsonl": _sha_file(data_path)}
+        if coordinated_snapshot is not None:
+            snapshot_path = staging / SNAPSHOT_FILENAME
+            with snapshot_path.open("xb") as stream:
+                stream.write(coordinated_snapshot.as_bytes())
+                stream.flush()
+                os.fsync(stream.fileno())
+            artifacts[SNAPSHOT_FILENAME] = _sha_file(snapshot_path)
         if parquet:
             try:
                 import pyarrow as pa
@@ -941,6 +1107,7 @@ def write_dataset(
             stream.write(canonical_bytes(manifest_payload) + b"\n")
             stream.flush()
             os.fsync(stream.fileno())
+        identity_sidecar_digest = None
         if identity_evidence is not None:
             from nirnay.data.dataset_identity import write_identity_sidecar_v2
 
@@ -953,16 +1120,31 @@ def write_dataset(
                 corporate_action_source_path=(
                     identity_evidence.corporate_action_source_path
                 ),
+                corporate_action_binding=(
+                    None
+                    if coordinated_snapshot is None
+                    else coordinated_snapshot.corporate_action_sidecar_binding()
+                ),
             )
             with identity_path.open("rb") as stream:
                 os.fsync(stream.fileno())
+            identity_sidecar_digest = hashlib.sha256(
+                identity_path.read_bytes()
+            ).digest()
         if signer is not None and signing_key_id is not None:
             manifest_bytes = canonical_bytes(manifest_payload)
             manifest_digest = hashlib.sha256(manifest_bytes).digest()
 
 
 
-            signed_bytes = DATASET_SIGNATURE_DOMAIN + manifest_digest
+            if identity_sidecar_digest is None:
+                signed_bytes = DATASET_SIGNATURE_DOMAIN + manifest_digest
+            else:
+                signed_bytes = (
+                    DATASET_SIGNATURE_DOMAIN_V2
+                    + manifest_digest
+                    + identity_sidecar_digest
+                )
             signature = signer.sign(signed_bytes)
             if not isinstance(signature, bytes) or len(signature) != 64:
                 raise ValueError("dataset signer must return a 64-byte Ed25519 signature")
@@ -988,12 +1170,16 @@ def write_dataset(
                     "dataset signer returned an invalid signature/public-key pair"
                 ) from exc
             signature_payload = {
-                "schema_version": 1,
+                "schema_version": 2 if identity_sidecar_digest is not None else 1,
                 "algorithm": "Ed25519",
                 "key_id": signing_key_id,
                 "manifest_sha256": manifest_digest.hex(),
                 "signature_b64": base64.b64encode(signature).decode("ascii"),
             }
+            if identity_sidecar_digest is not None:
+                signature_payload["identity_sidecar_sha256"] = (
+                    identity_sidecar_digest.hex()
+                )
             signature_path = staging / "signature.json"
             with signature_path.open("xb") as stream:
                 stream.write(canonical_bytes(signature_payload) + b"\n")
@@ -1101,7 +1287,7 @@ def verify_published_dataset(
     ) | ({"identity.json"} if has_identity else set())
     if actual_names != expected_names:
         raise ValueError("dataset directory contains missing or unmanifested artifacts")
-    allowed_names = {"events.jsonl", "events.parquet"}
+    allowed_names = {"events.jsonl", "events.parquet", SNAPSHOT_FILENAME}
     if any(name not in allowed_names for name in artifacts):
         raise ValueError("dataset manifest contains an unknown artifact path")
     for name, expected in artifacts.items():
@@ -1243,6 +1429,8 @@ def verify_published_dataset(
             signature = strict_json_loads(signature_path.read_text(encoding="utf-8"))
         except (OSError, ValidationError) as exc:
             raise ValueError("dataset signature sidecar is malformed") from exc
+        if not isinstance(signature, dict):
+            raise ValueError("dataset signature envelope must be an object")
         required_signature_fields = {
             "schema_version",
             "algorithm",
@@ -1250,9 +1438,12 @@ def verify_published_dataset(
             "manifest_sha256",
             "signature_b64",
         }
+        signature_version = signature.get("schema_version")
+        if signature_version == 2:
+            required_signature_fields.add("identity_sidecar_sha256")
         if not isinstance(signature, dict) or set(signature) != required_signature_fields:
             raise ValueError("dataset signature envelope has missing or unknown fields")
-        if signature["schema_version"] != 1 or signature["algorithm"] != "Ed25519":
+        if signature_version not in {1, 2} or signature["algorithm"] != "Ed25519":
             raise ValueError("unsupported dataset signature algorithm or schema")
         signature_key_id = signature["key_id"]
         if not isinstance(signature_key_id, str) or signature_key_id not in trusted_public_keys:
@@ -1261,6 +1452,19 @@ def verify_published_dataset(
         manifest_hash = hashlib.sha256(manifest_bytes).hexdigest()
         if signature["manifest_sha256"] != manifest_hash:
             raise ValueError("dataset signature manifest digest mismatch")
+        if signature_version == 2:
+            if not has_identity:
+                raise ValueError("identity-bound signature requires identity.json")
+            identity_digest = _sha_file(identity_path)
+            if signature["identity_sidecar_sha256"] != identity_digest:
+                raise ValueError("dataset identity sidecar signature digest mismatch")
+            signed_message = (
+                DATASET_SIGNATURE_DOMAIN_V2
+                + bytes.fromhex(manifest_hash)
+                + bytes.fromhex(identity_digest)
+            )
+        else:
+            signed_message = DATASET_SIGNATURE_DOMAIN + bytes.fromhex(manifest_hash)
         try:
             import base64
 
@@ -1273,7 +1477,7 @@ def verify_published_dataset(
             if len(public) != 32 or len(signature_bytes) != 64:
                 raise ValueError("invalid Ed25519 dataset public key or signature length")
             Ed25519PublicKey.from_public_bytes(public).verify(
-                signature_bytes, DATASET_SIGNATURE_DOMAIN + bytes.fromhex(manifest_hash)
+                signature_bytes, signed_message
             )
             signature_verified = True
         except ImportError as exc:
@@ -1292,6 +1496,7 @@ def verify_published_dataset(
         "cryptographic_signature": signature_verified,
         "cryptographic_signature_verified": signature_verified,
         "signature_key_id": signature_key_id,
+        "signature_schema_version": signature_version if has_signature else None,
         "identity_sidecar_present": has_identity,
         "quality_or_entitlement_certified": False,
     }

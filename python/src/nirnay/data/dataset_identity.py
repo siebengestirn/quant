@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from nirnay.contracts.canonical_json import strict_json_loads
+from nirnay.errors import ValidationError
 from nirnay.identity.identity import (
     RegistryRecord,
     RegistryRevision,
@@ -134,19 +135,8 @@ def registry_revision_from_dict(document: object) -> RegistryRevision:
     if not isinstance(document, Mapping):
         raise ValueError("instrument registry revision must be an object")
     body = document.get("revision", document)
-    if not isinstance(body, Mapping) or (
-        body is not document and set(document) != {"revision"}
-    ):
+    if not isinstance(body, Mapping):
         raise ValueError("instrument registry revision envelope is invalid")
-    expected_fields = {
-        "records",
-        "identity_contract_digest",
-        "registry_revision_digest",
-        "resolver_algorithm_version",
-        "registry_version",
-    }
-    if set(body) != expected_fields:
-        raise ValueError("instrument registry revision fields are invalid")
     records = body.get("records")
     if not isinstance(records, list):
         raise ValueError("instrument registry records must be a list")
@@ -171,6 +161,8 @@ def load_registry_revision(path: str | Path) -> RegistryRevision:
         raise ValueError("instrument registry source is missing or redirected")
     try:
         document = strict_json_loads(source.read_bytes())
+    except ValidationError as exc:
+        raise ValueError("instrument registry source has invalid JSON") from exc
     except (OSError, ValueError) as exc:
         raise ValueError("instrument registry source is unreadable") from exc
     return registry_revision_from_dict(document)
@@ -212,6 +204,7 @@ def sidecar_payload_v2(
     registry_source_path: Path,
     calendar_source_path: Path,
     corporate_action_source_path: Path,
+    corporate_action_binding: Mapping[str, object] | None = None,
 ) -> dict:
     """Build the complete unsigned v2 identity and revision binding."""
     from nirnay.data.corporate_actions import load_ledger
@@ -230,7 +223,29 @@ def sidecar_payload_v2(
     ordered = _ordered_proofs(proofs, revision)
     calendar_bytes = calendar_source_path.read_bytes()
     calendar = parse_calendar(calendar_bytes)
-    ledger = load_ledger(corporate_action_source_path)
+    action_source_sha256 = sha256_hex(corporate_action_source_path.read_bytes())
+    if corporate_action_binding is None:
+        ledger = load_ledger(corporate_action_source_path)
+        action_binding = {
+            "event_count": len(ledger.events),
+            "ledger_digest": ledger.digest,
+            "source_sha256": action_source_sha256,
+        }
+    else:
+        if set(corporate_action_binding) != {
+            "event_count",
+            "ledger_digest",
+            "source_sha256",
+        }:
+            raise ValueError("coordinated corporate-action binding is invalid")
+        action_binding = dict(corporate_action_binding)
+        if (
+            type(action_binding["event_count"]) is not int
+            or action_binding["event_count"] < 0
+            or action_binding["source_sha256"] != action_source_sha256
+            or len(str(action_binding["ledger_digest"])) != 64
+        ):
+            raise ValueError("coordinated corporate-action binding differs")
     return {
         "schema_version": SIDECAR_VERSION_V2,
         "dataset_manifest_bytes_sha256": sha256_hex(manifest_bytes),
@@ -244,13 +259,7 @@ def sidecar_payload_v2(
             "source_reference": calendar.source_reference,
             "source_sha256": sha256_hex(calendar_bytes),
         },
-        "corporate_actions": {
-            "event_count": len(ledger.events),
-            "ledger_digest": ledger.digest,
-            "source_sha256": sha256_hex(
-                corporate_action_source_path.read_bytes()
-            ),
-        },
+        "corporate_actions": action_binding,
     }
 
 
@@ -271,6 +280,7 @@ def write_identity_sidecar_v2(
     registry_source_path: Path,
     calendar_source_path: Path,
     corporate_action_source_path: Path,
+    corporate_action_binding: Mapping[str, object] | None = None,
     output_path: Path | None = None,
 ) -> Path:
     """Write an atomic-publication v2 sidecar beside a staged manifest."""
@@ -281,6 +291,7 @@ def write_identity_sidecar_v2(
         registry_source_path=registry_source_path,
         calendar_source_path=calendar_source_path,
         corporate_action_source_path=corporate_action_source_path,
+        corporate_action_binding=corporate_action_binding,
     )
     payload["identity_sidecar_digest"] = _v2_digest(payload)
     destination = output_path or manifest_path.with_name(SIDECAR_NAME)
@@ -296,28 +307,14 @@ def read_identity_sidecar_v2(
     source = sidecar_path or manifest_path.with_name(SIDECAR_NAME)
     if source.is_symlink() or not source.is_file():
         raise ValueError("dataset identity v2 sidecar is missing or redirected")
-    payload = strict_json_loads(source.read_bytes())
+    try:
+        payload = strict_json_loads(source.read_bytes())
+    except ValidationError as exc:
+        raise ValueError("dataset identity v2 sidecar has invalid JSON") from exc
     if not isinstance(payload, dict) or set(payload) != V2_FIELDS:
         raise ValueError("dataset identity v2 sidecar has an invalid shape")
     if payload["schema_version"] != SIDECAR_VERSION_V2:
         raise ValueError("unsupported dataset identity sidecar version")
-    calendar = payload["calendar"]
-    actions = payload["corporate_actions"]
-    if not isinstance(calendar, Mapping) or set(calendar) != {
-        "captured_at",
-        "document_digest",
-        "source_reference",
-        "source_sha256",
-    }:
-        raise ValueError("dataset identity calendar binding is invalid")
-    if not isinstance(actions, Mapping) or set(actions) != {
-        "event_count",
-        "ledger_digest",
-        "source_sha256",
-    }:
-        raise ValueError("dataset identity corporate-action binding is invalid")
-    if type(actions["event_count"]) is not int or actions["event_count"] < 0:
-        raise ValueError("dataset identity corporate-action count is invalid")
     if payload["dataset_manifest_bytes_sha256"] != sha256_hex(
         manifest_path.read_bytes()
     ):

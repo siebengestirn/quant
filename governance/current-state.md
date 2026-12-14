@@ -348,7 +348,7 @@ its human-readable mirror. Milestone status against that contract:
 | ID | Status |
 | --- | --- |
 | NP-01 scope lock | This section and the scope document |
-| NP-02 qualified daily data release | Capture reconciliation, provider admission, verified calendar intake and legacy corporate-action lineage are implemented; PR #146 plus local follow-up enforce scoped evidence, publisher and observation binding, multi-instrument identity proofs, content-addressed captures, and native v2/raw-capture checks; revised PIT action-chain coordination remains C and authoritative external captures/rights remain outstanding |
+| NP-02 qualified daily data release | Strict scoped admission, identity-bound signature v2, coordinated reference/snapshot artifacts, universe/calendar integration and revised corporate-action reconstruction are implemented locally; authoritative external captures, rights and independent data qualification remain outstanding |
 | NP-03 research acceptance engine | Acceptance gates, feature/strategy registries, cross-sectional scoring, registered search and registry-bound feature lineage implemented locally; research jobs now require the strict NP-02 evidence bundle; no strategy accepted and the first campaign awaits an NP-02 qualified release |
 | NP-04 portfolio construction | Estimators, constrained optimization and Decimal paper-target integration implemented locally; registered-alpha inputs, liquidity/concentration limits and explainable signal-to-holdings integration remain |
 | NP-05 paper/shadow operation | Daily paper runner implemented locally (next-open target execution, Decimal accounting, schema-validated run records); participation-capped partial fills, realistic execution, shared exact costs and continuous/session operation remain |
@@ -375,12 +375,11 @@ runner remain parallel external work. Native-q unavailability gates q
 qualification, not unrelated Python dataset contracts. Strict-admission
 fixtures are explicitly synthetic and test only MARKET-boundary mechanics; they
 do not qualify external data or rights. Native v2/raw-capture verifiers are
-integrity components, not a separate entitlement decision. Non-revised action
-lineage is recomputed, while revised PIT action chains fail closed until the C
-producer contract coordinates both action representations.
+integrity components, not a separate entitlement decision. Non-revised legacy
+lineage is rejected, while coordinated snapshots preserve and recompute exact
+revision chains and adjustment factors.
 
-The next coherent PR sequence is coordinated PIT corporate actions; q
-provenance v4; signal-to-portfolio
+The next coherent PR sequence is q provenance v4; signal-to-portfolio
 integration; shared exact-integer charges; contract-note and settlement
 reconciliation; then runtime, database time, and migration boundaries. No new
 strategy families, provider integrations, TradingView expansion, or repeated

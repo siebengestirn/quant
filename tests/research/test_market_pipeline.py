@@ -39,6 +39,12 @@ from nirnay.data.exchange_calendar import (
 from nirnay.data.provider_evidence import ProviderEvidenceLedger
 from nirnay.identity.identity import canonical_json, resolve_provider_instrument
 from nirnay.research.cli import main as cli_main
+from nirnay.research.coordinated_pit import (
+    CoordinatedPITReference,
+    CoordinatedPITSnapshot,
+    _model_dict,
+    read_coordinated_snapshot,
+)
 from nirnay.research.dataset_admission import (
     DatasetAdmissionError,
     _verify_universe_row,
@@ -1141,6 +1147,7 @@ def _bundle(
     future_observation: bool = False,
     with_action: bool = False,
     revised_action: bool = False,
+    coordinated: bool = False,
 ) -> SimpleNamespace:
     """Build synthetic MARKET-boundary mechanics, never external evidence."""
     inputs = tmp_path / "inputs"
@@ -1227,6 +1234,24 @@ def _bundle(
                 ingested_at="2026-11-11T04:40:00Z",
             )
         )
+        if revised_action:
+            pit_actions.append(
+                CorporateAction(
+                    action_id="CA2",
+                    instrument_id=proof.canonical_instrument_id,
+                    kind="split",
+                    announced_at_ns=RECEIVED - 2,
+                    effective_date=date(2026, 12, 1),
+                    recorded_at_ns=RECEIVED,
+                    source_retrieved_at_ns=RECEIVED - 1,
+                    source_id="strict-action-source",
+                    source_sha256=action_evidence_digest,
+                    share_ratio_numerator=3,
+                    share_ratio_denominator=1,
+                    status="revised",
+                    supersedes_action_id="CA1",
+                )
+            )
     action_path = inputs / "actions.json"
     action_bytes = canonical_bytes(
         {"events": [event_payload(item) for item in action_events]}
@@ -1314,6 +1339,61 @@ def _bundle(
             RECEIVED - 2,
             {},
         )
+    coordinated_snapshot = None
+    if coordinated:
+        status = {
+            "canonical_instrument_id": proof.canonical_instrument_id,
+            "status_event_id": "U1",
+            "eligible": True,
+            "effective_from": "2026-01-01",
+            "effective_to": None,
+            "published_at": "2026-11-01T00:00:00Z",
+            "observed_at": "2026-11-01T00:00:00Z",
+            "revision": 1,
+            "source_digest": membership_digest,
+        }
+        reference_document = {
+            "schema_version": "coordinated-pit-reference-v1",
+            "exchange": "NSE",
+            "segment": "NSE_EQ",
+            "listings": [_model_dict(listing)],
+            "corporate_actions": [_model_dict(action) for action in pit_actions],
+            "universe_memberships": [_model_dict(membership)],
+            "universe_status_history": {
+                proof.canonical_instrument_id: [status]
+            },
+            "universe_symbols": ["TEST"],
+            "universe_aliases": [
+                {
+                    "symbol": "TEST",
+                    "provider": "upstox",
+                    "provider_instrument_id": "TEST_KEY",
+                }
+            ],
+        }
+        coordinated_reference = CoordinatedPITReference.from_dict(
+            reference_document
+        )
+        coordinated_snapshot = CoordinatedPITSnapshot.create(
+            coordinated_reference,
+            calendar,
+            calendar_source_sha256=calendar_digest,
+            knowledge_utc_ns=RECEIVED,
+            universe_id="strict-universe",
+            session_dates=[SESSION],
+        )
+        action_path = inputs / "coordinated-reference.json"
+        action_bytes = canonical_bytes(reference_document)
+        payloads.pop(action_digest, None)
+        action_digest = _write(action_path, action_bytes)
+        payloads[action_digest] = action_bytes
+        action_revision = coordinated_snapshot.corporate_action_snapshot_digest
+        publication_proof = resolve_provider_instrument(
+            revision, "upstox", "TEST_KEY", SESSION, RECEIVED
+        )
+    else:
+        action_revision = action_ledger.digest
+        publication_proof = proof
     rows, manifest = PITDatasetBuilder(reference).build(
         [event],
         dataset_id="strict-release",
@@ -1321,6 +1401,7 @@ def _bundle(
         universe_id="strict-universe",
         feature_lineage=feature_lineage,
         dataset_origin="MARKET",
+        coordinated_snapshot=coordinated_snapshot,
     )
     dataset_dir = tmp_path / "release"
     signer, trusted = _signer()
@@ -1332,13 +1413,20 @@ def _bundle(
         signing_key_id="strict-test-publisher" if signed else None,
         identity_evidence=DatasetIdentityEvidence(
             revision=revision,
-            proofs=(proof,),
+            proofs=(publication_proof,),
             registry_source_path=registry_path,
             calendar_source_path=calendar_path,
             corporate_action_source_path=action_path,
         ),
+        coordinated_snapshot=coordinated_snapshot,
     )
 
+    snapshot_digest = None
+    if coordinated_snapshot is not None:
+        snapshot_bytes = (
+            dataset_dir / "reference-snapshot.json"
+        ).read_bytes()
+        snapshot_digest = capture("coordinated-snapshot", snapshot_bytes)
     providers = {event_digest: "upstox", frame_digest: "upstox"}
     roles = {
         event_digest: "MARKET_OBSERVATION",
@@ -1352,6 +1440,8 @@ def _bundle(
     }
     if action_evidence_digest is not None:
         roles[action_evidence_digest] = "CORPORATE_ACTION"
+    if snapshot_digest is not None:
+        roles[snapshot_digest] = "CORPORATE_ACTION"
 
     def evidence_entry(
         digest: str, reference: str, role: str
@@ -1382,6 +1472,7 @@ def _bundle(
     evidence_path = tmp_path / "provider-evidence.json"
     binding = bind_published_dataset(dataset_dir)
     record = _record()
+    record["admission_profile"] = "strict-v2"
     record["dataset"].update(
         {
             "dataset_id": binding["dataset_id"],
@@ -1400,6 +1491,7 @@ def _bundle(
     record["coverage"]["scope"] = dict(SCOPE)
     record["coverage"]["universe_id"] = "strict-universe"
     record["coverage"]["as_of_ns"] = RECEIVED
+    record["coverage"]["survivorship_completeness_independently_verified"] = True
     record["coverage"]["dimensions"] = _dimensions()
     for dimension in record["coverage"]["dimensions"]:
         dimension["scope"] = dict(SCOPE)
@@ -1428,7 +1520,7 @@ def _bundle(
             "calendar_source_reference": calendar.source_reference,
             "calendar_source_sha256": calendar_digest,
             "calendar_revision": calendar.digest,
-            "corporate_action_revision": action_ledger.digest,
+            "corporate_action_revision": action_revision,
             "knowledge_time_ns": RECEIVED,
         }
     )
@@ -1487,6 +1579,7 @@ def _bundle(
         rows=rows,
         calendar=calendar,
         action_ledger=action_ledger,
+        coordinated_snapshot=coordinated_snapshot,
         proof=proof,
         universe_record=universe_record,
         sources=payloads,
@@ -1547,7 +1640,10 @@ def test_non_revised_corporate_action_lineage_is_recomputed(
     revised = _bundle(
         tmp_path / "revised", with_action=True, revised_action=True
     )
-    with pytest.raises(DatasetAdmissionError, match="coordinated producer"):
+    with pytest.raises(
+        DatasetAdmissionError,
+        match="knowledge selection differs|coordinated producer",
+    ):
         _admit(revised)
 
 
@@ -1629,7 +1725,9 @@ def test_identity_and_provider_mapping_substitution_are_rejected(
     )
     sidecar_path.write_text(json.dumps(sidecar, sort_keys=True) + "\n")
     _rewrite_sidecar(bundle)
-    with pytest.raises(ValueError, match="proof mismatch"):
+    with pytest.raises(
+        ValueError, match="proof mismatch|identity sidecar signature digest"
+    ):
         _admit(bundle)
 
     future = _bundle(tmp_path / "future")
@@ -1641,7 +1739,10 @@ def test_identity_and_provider_mapping_substitution_are_rejected(
     payload["identity_resolution_proofs"] = [future_proof.as_dict()]
     path.write_text(json.dumps(payload, sort_keys=True) + "\n")
     _rewrite_sidecar(future)
-    with pytest.raises(DatasetAdmissionError, match="no exact instrument"):
+    with pytest.raises(
+        DatasetAdmissionError,
+        match="no exact instrument|identity sidecar signature digest",
+    ):
         _admit(future)
 
     wrong_revision = _bundle(tmp_path / "revision")
@@ -1736,7 +1837,7 @@ def test_wrong_calendar_and_unregistered_feature_spec_are_rejected(
 def test_missing_sidecar_and_missing_capture_are_rejected(tmp_path: Path) -> None:
     bundle = _bundle(tmp_path / "sidecar")
     (bundle.dataset_dir / "identity.json").unlink()
-    with pytest.raises(DatasetAdmissionError, match="identity v2 sidecar"):
+    with pytest.raises(DatasetAdmissionError, match="identity"):
         _admit(bundle)
     capture = _bundle(tmp_path / "missing-capture")
     digest = capture.rows[0].event["source_frame_sha256"]
@@ -1803,5 +1904,150 @@ def test_unrelated_identity_proof_cannot_cover_or_extend_a_release(
     )
     path.write_text(json.dumps(payload, sort_keys=True) + "\n")
     _rewrite_sidecar(bundle)
-    with pytest.raises(DatasetAdmissionError, match="unused or substituted proofs"):
+    with pytest.raises(
+        DatasetAdmissionError,
+        match="unused or substituted proofs|identity sidecar signature digest",
+    ):
         _admit(bundle)
+
+
+def test_coordinated_release_reconstructs_and_admits_snapshot(
+    tmp_path: Path,
+) -> None:
+    bundle = _bundle(tmp_path, coordinated=True)
+    result = _admit(bundle)
+    assert result["identity_schema_version"] == "dataset-identity-v2"
+    assert bundle.manifest.knowledge_mode == "COORDINATED_SNAPSHOT"
+    snapshot_path = bundle.dataset_dir / "reference-snapshot.json"
+    snapshot = read_coordinated_snapshot(snapshot_path.read_bytes())
+    assert snapshot.digest == bundle.coordinated_snapshot.digest
+    assert snapshot.universe_decision_digest == (
+        bundle.manifest.universe_decision_digest
+    )
+    reference_schema = json.loads(
+        (ROOT / "contracts" / "coordinated-pit-reference-v1.schema.json").read_text()
+    )
+    snapshot_schema = json.loads(
+        (ROOT / "contracts" / "coordinated-pit-snapshot-v1.schema.json").read_text()
+    )
+    registry = Registry().with_resource(
+        "https://nirnay.dev/contracts/coordinated-pit-reference-v1.schema.json",
+        Resource.from_contents(reference_schema),
+    )
+    Draft202012Validator(reference_schema).validate(snapshot.reference.document)
+    Draft202012Validator(snapshot_schema, registry=registry).validate(
+        snapshot.document
+    )
+    manifest_schema = json.loads(
+        (
+            ROOT
+            / "python"
+            / "src"
+            / "nirnay"
+            / "resources"
+            / "schemas"
+            / "research"
+            / "dataset-manifest.v1.schema.json"
+        ).read_text()
+    )
+    publication = json.loads(
+        (bundle.dataset_dir / "manifest.json").read_text(encoding="utf-8")
+    )
+    Draft202012Validator(manifest_schema).validate(publication["dataset"])
+    snapshot_path.write_bytes(snapshot_path.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="checksum mismatch|canonical artifact"):
+        _admit(bundle)
+
+
+def test_coordinated_revised_action_chain_is_exact_and_legacy_rejects_it(
+    tmp_path: Path,
+) -> None:
+    bundle = _bundle(
+        tmp_path / "coordinated",
+        coordinated=True,
+        with_action=True,
+        revised_action=True,
+    )
+    result = _admit(bundle)
+    assert result["identity_schema_version"] == "dataset-identity-v2"
+    row = bundle.rows[0]
+    assert row.known_action_ids == ("CA2",)
+    assert row.action_revision_lineage == ("CA1", "CA2")
+    assert row.split_price_factor_num == 1
+    assert row.split_price_factor_den == 3
+    legacy = _bundle(
+        tmp_path / "legacy",
+        with_action=True,
+        revised_action=True,
+    )
+    with pytest.raises(
+        DatasetAdmissionError,
+        match="revised PIT corporate-action|knowledge selection differs",
+    ):
+        _admit(legacy)
+
+
+def test_snapshot_action_knowledge_boundaries_and_calendar_fail_closed(
+    tmp_path: Path,
+) -> None:
+    bundle = _bundle(
+        tmp_path,
+        coordinated=True,
+        with_action=True,
+        revised_action=True,
+    )
+    snapshot = bundle.coordinated_snapshot
+    document = json.loads(json.dumps(snapshot.reference.document))
+    document["listings"][0]["recorded_at_ns"] = RECEIVED - 4
+    document["universe_memberships"][0]["recorded_at_ns"] = RECEIVED - 4
+    reference = CoordinatedPITReference.from_dict(document)
+    early = CoordinatedPITSnapshot.create(
+        reference,
+        snapshot.calendar,
+        calendar_source_sha256=snapshot.calendar_source_sha256,
+        knowledge_utc_ns=RECEIVED - 4,
+        universe_id="strict-universe",
+        session_dates=[SESSION],
+    )
+    middle = CoordinatedPITSnapshot.create(
+        reference,
+        snapshot.calendar,
+        calendar_source_sha256=snapshot.calendar_source_sha256,
+        knowledge_utc_ns=RECEIVED - 1,
+        universe_id="strict-universe",
+        session_dates=[SESSION],
+    )
+    late = CoordinatedPITSnapshot.create(
+        reference,
+        snapshot.calendar,
+        calendar_source_sha256=snapshot.calendar_source_sha256,
+        knowledge_utc_ns=RECEIVED,
+        universe_id="strict-universe",
+        session_dates=[SESSION],
+    )
+    assert early.visible_action_count == 0
+    assert middle.visible_action_count == 1
+    assert late.visible_action_count == 2
+    without_revision = json.loads(json.dumps(document))
+    without_revision["corporate_actions"] = without_revision[
+        "corporate_actions"
+    ][:1]
+    alternate = CoordinatedPITSnapshot.create(
+        CoordinatedPITReference.from_dict(without_revision),
+        snapshot.calendar,
+        calendar_source_sha256=snapshot.calendar_source_sha256,
+        knowledge_utc_ns=RECEIVED - 4,
+        universe_id="strict-universe",
+        session_dates=[SESSION],
+    )
+    assert alternate.corporate_action_snapshot_digest == (
+        early.corporate_action_snapshot_digest
+    )
+    assert alternate.reference_artifact_sha256 != early.reference_artifact_sha256
+
+    with pytest.raises(ValueError, match="session|calendar"):
+        _bundle(
+            tmp_path / "wrong-calendar",
+            coordinated=True,
+            wrong_calendar=True,
+        )

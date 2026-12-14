@@ -20,6 +20,52 @@
       "minLength": 1,
       "type": "string"
     },
+    "calendar_digest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "calendar_source_sha256": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "code_digest": {
+      "$ref": "#/$defs/hash"
+    },
+    "config_digest": {
+      "$ref": "#/$defs/hash"
+    },
+    "coordinated_snapshot_sha256": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "corporate_action_snapshot_digest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "corporate_action_source_hashes": {
       "$ref": "#/$defs/hashes"
     },
@@ -38,6 +84,31 @@
       "enum": [
         "SYNTHETIC",
         "MARKET"
+      ]
+    },
+    "feature_lineage": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "feature_lineage_sha256": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "input_sha256": {
+      "$ref": "#/$defs/hash"
+    },
+    "knowledge_mode": {
+      "enum": [
+        "LEGACY_PER_EVENT",
+        "COORDINATED_SNAPSHOT"
       ]
     },
     "knowledge_policy": {
@@ -64,6 +135,16 @@
     "raw_prices_mutated": {
       "const": false
     },
+    "reference_artifact_sha256": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "row_count": {
       "minimum": 1,
       "type": "integer"
@@ -74,6 +155,13 @@
     "session_date_policy": {
       "minLength": 1,
       "type": "string"
+    },
+    "snapshot_knowledge_utc_ns": {
+      "minimum": 1,
+      "type": [
+        "integer",
+        "null"
+      ]
     },
     "source_event_hashes": {
       "$ref": "#/$defs/hashes"
@@ -90,6 +178,26 @@
     "timezone": {
       "const": "Asia/Kolkata"
     },
+    "universe_artifact_digest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "universe_decision_digest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "universe_id": {
       "minLength": 1,
       "type": [
@@ -99,6 +207,16 @@
     },
     "universe_membership_filter_applied": {
       "type": "boolean"
+    },
+    "universe_visible_digest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/hash"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "warnings": {
       "items": {

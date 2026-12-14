@@ -1076,6 +1076,7 @@ def _verify_universe_row(
     records: list[Mapping[str, Any]],
     universe_id: str,
     source_reference: str | None = None,
+    knowledge_ns: int | None = None,
 ) -> None:
     from nirnay.research.point_in_time import (
         PITReferenceData,
@@ -1108,7 +1109,11 @@ def _verify_universe_row(
             universe_id,
             row["instrument_id"],
             valid_on=dt.date.fromisoformat(row["session_date_ist"]),
-            known_at_ns=event["received_utc_ns"],
+            known_at_ns=(
+                event["received_utc_ns"]
+                if knowledge_ns is None
+                else knowledge_ns
+            ),
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise DatasetAdmissionError(
@@ -1195,6 +1200,7 @@ def _strict_record_shape(record: Mapping[str, Any]) -> None:
             "scope",
             "universe_id",
             "as_of_ns",
+            "survivorship_completeness_independently_verified",
             "dimensions",
         },
         "release": {
@@ -1231,7 +1237,7 @@ def _strict_record_shape(record: Mapping[str, Any]) -> None:
         },
         "provider_evidence": {"register_digest", "entry_ids"},
     }
-    if set(record) != set(fields) | {"contract_version"}:
+    if set(record) != set(fields) | {"contract_version", "admission_profile"}:
         raise DatasetAdmissionError(
             "qualified admission record has missing or unknown sections"
         )
@@ -1332,6 +1338,12 @@ def _strict_release_verification(
         raise DatasetAdmissionError(
             "qualified admission requires a verified dataset signature"
         )
+    if verification.get("signature_schema_version") != 2:
+        raise DatasetAdmissionError(
+            "qualified admission requires an identity-bound signature envelope"
+        )
+    if record.get("admission_profile") != "strict-v2":
+        raise DatasetAdmissionError("qualified admission requires strict-v2 profile")
     release = _object(record.get("release"), "release")
     if release.get("publication_identity") != verification.get("signature_key_id"):
         raise DatasetAdmissionError(
@@ -1341,6 +1353,17 @@ def _strict_release_verification(
     dataset = publication["dataset"]
     if dataset.get("dataset_origin") != MARKET_ORIGIN:
         raise DatasetAdmissionError("a synthetic dataset cannot be admitted")
+    if dataset.get("warnings"):
+        raise DatasetAdmissionError(
+            "qualified admission rejects dataset quality warnings"
+        )
+    coverage = _object(record.get("coverage"), "coverage")
+    if coverage.get("survivorship_completeness_independently_verified") is not True:
+        raise DatasetAdmissionError(
+            "qualified admission requires independent survivorship completeness evidence"
+        )
+    if dataset.get("providers") != sorted({row["event"]["provider"] for row in rows}):
+        raise DatasetAdmissionError("manifest providers differ from dataset rows")
     if dataset.get("created_at_utc_ns") != receipt.as_of_ns:
         raise DatasetAdmissionError(
             "admission as-of differs from the dataset knowledge boundary"
@@ -1444,6 +1467,35 @@ def _strict_release_verification(
     ):
         raise DatasetAdmissionError("calendar document revision mismatch")
 
+    knowledge_mode = dataset.get("knowledge_mode", "LEGACY_PER_EVENT")
+    coordinated_snapshot = None
+    if knowledge_mode == "COORDINATED_SNAPSHOT":
+        from nirnay.research.coordinated_pit import (
+            SNAPSHOT_FILENAME,
+            read_coordinated_snapshot,
+        )
+
+        try:
+            coordinated_snapshot = read_coordinated_snapshot(
+                (root / SNAPSHOT_FILENAME).read_bytes()
+            )
+        except (OSError, ValueError) as exc:
+            raise DatasetAdmissionError(
+                "coordinated snapshot artifact is invalid"
+            ) from exc
+        if (
+            coordinated_snapshot.knowledge_utc_ns != receipt.as_of_ns
+            or dataset.get("coordinated_snapshot_sha256")
+            != coordinated_snapshot.digest
+            or dataset.get("reference_artifact_sha256")
+            != coordinated_snapshot.reference_artifact_sha256
+        ):
+            raise DatasetAdmissionError(
+                "manifest differs from coordinated snapshot identity"
+            )
+    elif knowledge_mode != "LEGACY_PER_EVENT":
+        raise DatasetAdmissionError("unsupported dataset knowledge mode")
+
     action_digest = _digest(
         lineage,
         "corporate_action_source_sha256",
@@ -1459,32 +1511,41 @@ def _strict_release_verification(
         or sidecar["corporate_actions"].get("source_sha256") != action_digest
     ):
         raise DatasetAdmissionError("corporate-action revision binding differs")
-    try:
-        action_document = strict_json_loads(
-            _capture_bytes(raw_capture_root, action_digest)
-        )
-        if not isinstance(action_document, dict) or set(action_document) != {
-            "events"
-        }:
-            raise ValueError("corporate-action ledger must contain exactly events")
-        raw_events = action_document["events"]
-        if not isinstance(raw_events, list) or any(
-            not isinstance(item, Mapping) for item in raw_events
+    if coordinated_snapshot is not None:
+        if sidecar["corporate_actions"] != (
+            coordinated_snapshot.corporate_action_sidecar_binding()
         ):
-            raise ValueError("corporate-action events must be objects")
-        ledger = ActionLedger(
-            [event_from_mapping(item) for item in raw_events]
-        )
-    except (KeyError, TypeError, ValidationError, ValueError) as exc:
-        raise DatasetAdmissionError("corporate-action ledger is invalid") from exc
-    if ledger.digest != action_revision or sidecar["corporate_actions"].get(
-        "event_count"
-    ) != len(ledger.events):
-        raise DatasetAdmissionError("corporate-action ledger revision mismatch")
-    if any(item.ingested_at is None for item in ledger.events):
-        raise DatasetAdmissionError(
-            "corporate-action evidence lacks an ingestion knowledge boundary"
-        )
+            raise DatasetAdmissionError(
+                "coordinated corporate-action sidecar binding differs"
+            )
+        ledger = None
+    else:
+        try:
+            action_document = strict_json_loads(
+                _capture_bytes(raw_capture_root, action_digest)
+            )
+            if not isinstance(action_document, dict) or set(action_document) != {
+                "events"
+            }:
+                raise ValueError("corporate-action ledger must contain exactly events")
+            raw_events = action_document["events"]
+            if not isinstance(raw_events, list) or any(
+                not isinstance(item, Mapping) for item in raw_events
+            ):
+                raise ValueError("corporate-action events must be objects")
+            ledger = ActionLedger(
+                [event_from_mapping(item) for item in raw_events]
+            )
+        except (KeyError, TypeError, ValidationError, ValueError) as exc:
+            raise DatasetAdmissionError("corporate-action ledger is invalid") from exc
+        if ledger.digest != action_revision or sidecar["corporate_actions"].get(
+            "event_count"
+        ) != len(ledger.events):
+            raise DatasetAdmissionError("corporate-action ledger revision mismatch")
+        if any(item.ingested_at is None for item in ledger.events):
+            raise DatasetAdmissionError(
+                "corporate-action evidence lacks an ingestion knowledge boundary"
+            )
 
     available = _strict_provider_evidence(
         receipt, provider_evidence_ledger, raw_capture_root, source_scope
@@ -1547,11 +1608,16 @@ def _strict_release_verification(
                 provider=event["provider"],
                 market_date=row["session_date_ist"],
             )
+        proof_knowledge_ns = (
+            event.get("received_utc_ns")
+            if coordinated_snapshot is None
+            else coordinated_snapshot.knowledge_utc_ns
+        )
         key = (
             event.get("provider"),
             event.get("provider_instrument_id"),
             row.get("session_date_ist"),
-            event.get("received_utc_ns"),
+            proof_knowledge_ns,
             row.get("instrument_id"),
             row.get("listing_id"),
         )
@@ -1619,7 +1685,7 @@ def _strict_release_verification(
             row["session_date_ist"],
             proof["exchange"],
             proof["segment"],
-            _second_text(received),
+            _second_text(proof_knowledge_ns),
         ).found is not True:
             raise DatasetAdmissionError(
                 f"row {index} has no observable exchange session"
@@ -1629,93 +1695,159 @@ def _strict_release_verification(
             records,
             receipt.universe_id,
             lineage["universe_source_reference"],
+            knowledge_ns=proof_knowledge_ns,
         )
         required[f"row-{index}-universe"] = _SourceRequirement(
             row["universe_membership_source_sha256"], "UNIVERSE"
         )
-        selected = ledger.as_known(
-            row["instrument_id"], _second_text(received)
-        )
-        known_action_ids = tuple(
-            item.corporate_action_id for item in selected
-        )
-        if tuple(row.get("known_action_ids", [])) != known_action_ids:
-            raise DatasetAdmissionError(
-                "row corporate-action knowledge selection differs from the ledger"
+        if coordinated_snapshot is not None:
+            reference = coordinated_snapshot.reference.reference_data
+            selected = reference.known_actions(
+                row["instrument_id"],
+                known_at_ns=coordinated_snapshot.knowledge_utc_ns,
             )
-        if any(
-            item.canonical_instrument_id == row["instrument_id"]
-            and item.revision != 1
-            for item in ledger.events
-        ):
-            raise DatasetAdmissionError(
-                "revised PIT corporate-action lineage requires the coordinated "
-                "producer contract"
-            )
-        if tuple(row.get("action_revision_lineage", [])) != known_action_ids:
-            raise DatasetAdmissionError(
-                "row corporate-action revision lineage differs from the ledger"
-            )
-        expected_action_sources = sorted(
-            {item.source_digest for item in selected}
-        )
-        if row.get("action_source_hashes", []) != expected_action_sources:
-            raise DatasetAdmissionError(
-                "row corporate-action source hashes differ from the ledger"
-            )
-        factor = Fraction(1, 1)
-        adjustment_ids: list[str] = []
-        for action in selected:
-            if knowledge_time(action) > EPOCH + dt.timedelta(
-                microseconds=received // 1_000
-            ):
-                raise DatasetAdmissionError("future-known corporate action used")
-            if action.source != lineage["corporate_action_source_reference"]:
+            known_action_ids = tuple(action.action_id for action in selected)
+            if tuple(row.get("known_action_ids", [])) != known_action_ids:
                 raise DatasetAdmissionError(
-                    "corporate-action source reference differs from lineage"
+                    "row corporate-action knowledge selection differs from snapshot"
                 )
-            required[f"row-{index}-action-{action.corporate_action_id}"] = (
-                _SourceRequirement(action.source_digest, "CORPORATE_ACTION")
+            revision_lineage = tuple(
+                action_id
+                for action in selected
+                for action_id in reference.action_revision_lineage(
+                    action,
+                    known_at_ns=coordinated_snapshot.knowledge_utc_ns,
+                )
             )
-            if action.action_type not in {
-                "SPLIT",
-                "BONUS",
-                "DIVIDEND",
-                "CASH_DIVIDEND",
-            }:
+            if tuple(row.get("action_revision_lineage", [])) != revision_lineage:
                 raise DatasetAdmissionError(
-                    "dataset contains an unapproved corporate-action transform"
+                    "row corporate-action revision lineage differs from snapshot"
                 )
-            if (
-                action.action_type in {"SPLIT", "BONUS"}
-                and action.ex_date is not None
-                and action.ex_date > row["session_date_ist"]
-            ):
-                if action.ratio is None or action.ratio <= 0:
-                    raise DatasetAdmissionError(
-                        "corporate-action ratio is missing or invalid"
-                    )
-                ratio = Fraction(str(action.ratio))
-                if action.action_type == "BONUS":
-                    ratio += 1
-                factor /= ratio
-                adjustment_ids.append(action.corporate_action_id)
-        if tuple(row.get("action_lineage", [])) != tuple(adjustment_ids):
-            raise DatasetAdmissionError(
-                "row corporate-action adjustment lineage differs from the ledger"
+            expected_sources = sorted(
+                {
+                    action.source_sha256
+                    for action in reference.actions
+                    if action.action_id in revision_lineage
+                }
             )
-        try:
+            if row.get("action_source_hashes", []) != expected_sources:
+                raise DatasetAdmissionError(
+                    "row corporate-action source hashes differ from snapshot"
+                )
+            factor, adjustment_ids = reference.split_adjustment(
+                row["instrument_id"],
+                observation_date=dt.date.fromisoformat(row["session_date_ist"]),
+                decision_knowledge_ns=coordinated_snapshot.knowledge_utc_ns,
+            )
+            if tuple(row.get("action_lineage", [])) != adjustment_ids:
+                raise DatasetAdmissionError(
+                    "row corporate-action adjustment lineage differs from snapshot"
+                )
             actual_factor = Fraction(
                 row["split_price_factor_num"], row["split_price_factor_den"]
             )
-        except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
-            raise DatasetAdmissionError(
-                "row corporate-action adjustment factor is invalid"
-            ) from exc
-        if actual_factor != factor:
-            raise DatasetAdmissionError(
-                "row corporate-action adjustment factor differs from the ledger"
+            if actual_factor != factor:
+                raise DatasetAdmissionError(
+                    "row corporate-action adjustment factor differs from snapshot"
+                )
+            actions_by_id = {action.action_id: action for action in reference.actions}
+            for action_id in revision_lineage:
+                action = actions_by_id[action_id]
+                if action.source_id != lineage["corporate_action_source_reference"]:
+                    raise DatasetAdmissionError(
+                        "corporate-action source reference differs from lineage"
+                    )
+                if action.kind not in {"split", "bonus", "dividend"}:
+                    raise DatasetAdmissionError(
+                        "dataset contains an unapproved corporate-action transform"
+                    )
+                required[f"row-{index}-action-{action_id}"] = _SourceRequirement(
+                    action.source_sha256, "CORPORATE_ACTION"
+                )
+        else:
+            selected = ledger.as_known(
+                row["instrument_id"], _second_text(received)
             )
+            known_action_ids = tuple(
+                item.corporate_action_id for item in selected
+            )
+            if tuple(row.get("known_action_ids", [])) != known_action_ids:
+                raise DatasetAdmissionError(
+                    "row corporate-action knowledge selection differs from the ledger"
+                )
+            if any(
+                item.canonical_instrument_id == row["instrument_id"]
+                and item.revision != 1
+                for item in ledger.events
+            ):
+                raise DatasetAdmissionError(
+                    "revised PIT corporate-action lineage requires the coordinated "
+                    "producer contract"
+                )
+            if tuple(row.get("action_revision_lineage", [])) != known_action_ids:
+                raise DatasetAdmissionError(
+                    "row corporate-action revision lineage differs from the ledger"
+                )
+            expected_action_sources = sorted(
+                {item.source_digest for item in selected}
+            )
+            if row.get("action_source_hashes", []) != expected_action_sources:
+                raise DatasetAdmissionError(
+                    "row corporate-action source hashes differ from the ledger"
+                )
+            factor = Fraction(1, 1)
+            adjustment_ids: list[str] = []
+            for action in selected:
+                if knowledge_time(action) > EPOCH + dt.timedelta(
+                    microseconds=received // 1_000
+                ):
+                    raise DatasetAdmissionError("future-known corporate action used")
+                if action.source != lineage["corporate_action_source_reference"]:
+                    raise DatasetAdmissionError(
+                        "corporate-action source reference differs from lineage"
+                    )
+                required[f"row-{index}-action-{action.corporate_action_id}"] = (
+                    _SourceRequirement(action.source_digest, "CORPORATE_ACTION")
+                )
+                if action.action_type not in {
+                    "SPLIT",
+                    "BONUS",
+                    "DIVIDEND",
+                    "CASH_DIVIDEND",
+                }:
+                    raise DatasetAdmissionError(
+                        "dataset contains an unapproved corporate-action transform"
+                    )
+                if (
+                    action.action_type in {"SPLIT", "BONUS"}
+                    and action.ex_date is not None
+                    and action.ex_date > row["session_date_ist"]
+                ):
+                    if action.ratio is None or action.ratio <= 0:
+                        raise DatasetAdmissionError(
+                            "corporate-action ratio is missing or invalid"
+                        )
+                    ratio = Fraction(str(action.ratio))
+                    if action.action_type == "BONUS":
+                        ratio += 1
+                    factor /= ratio
+                    adjustment_ids.append(action.corporate_action_id)
+            if tuple(row.get("action_lineage", [])) != tuple(adjustment_ids):
+                raise DatasetAdmissionError(
+                    "row corporate-action adjustment lineage differs from the ledger"
+                )
+            try:
+                actual_factor = Fraction(
+                    row["split_price_factor_num"], row["split_price_factor_den"]
+                )
+            except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
+                raise DatasetAdmissionError(
+                    "row corporate-action adjustment factor is invalid"
+                ) from exc
+            if actual_factor != factor:
+                raise DatasetAdmissionError(
+                    "row corporate-action adjustment factor differs from the ledger"
+                )
     if used_proof_keys != set(proofs):
         raise DatasetAdmissionError(
             "identity sidecar contains unused or substituted proofs"

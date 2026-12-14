@@ -99,14 +99,14 @@ def test_historical_release_pins_cannot_be_reused_as_current_state() -> None:
 def test_roadmap_and_human_mirror_are_current() -> None:
     document = _document()
     sequence = document["next_pr_sequence"]
-    assert [item["id"] for item in sequence] == list("CDEFGH")
+    assert [item["id"] for item in sequence] == list("DEFGH")
     assert all(item["objective"] and item["acceptance"] for item in sequence)
     mirror = (ROOT / "governance" / "current-state.md").read_text(
         encoding="utf-8"
     )
     for identifier in DASHBOARD.MILESTONE_IDS:
         assert f"| {identifier} " in mirror
-    assert "The next coherent PR sequence is coordinated PIT" in mirror
+    assert "The next coherent PR sequence is q provenance v4" in mirror
     assert "The next coherent PR sequence is dashboard correction" not in mirror
 
 

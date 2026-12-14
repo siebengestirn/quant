@@ -82,6 +82,7 @@
         "PR #138 daily-candle reconciliation",
         "PR #139 corporate-action adjustment and lineage in legacy history loading; coordinated PIT-builder integration remains pending",
         "PR #146 strict signed dataset admission with v2 multi-instrument identity proofs, content-addressed evidence and calendar/action revision verification; external data qualification remains outstanding",
+        "Coordinated PIT reference/snapshot artifacts with identity-bound signature v2, revised action-chain reconstruction and scoped evidence; authoritative external data qualification remains outstanding",
         "Local follow-up binds evidence scope/role and publisher key, recomputes observation and non-revised action lineage, and adds native multi-proof/raw-capture checks; revised PIT action-chain coordination remains C"
       ],
       "id": "NP-02",
@@ -102,12 +103,15 @@
         "python/src/nirnay/research/reconcile.py",
         "python/src/nirnay/research/cli.py",
         "contracts/dataset-identity-v2.schema.json",
+        "python/src/nirnay/research/coordinated_pit.py",
+        "contracts/coordinated-pit-reference-v1.schema.json",
+        "contracts/coordinated-pit-snapshot-v1.schema.json",
         "tests/research/test_market_pipeline.py",
         "include/quant.hpp",
         "src/dataset.cpp",
         "tests/tests.cpp"
       ],
-      "next_capability": "C: coordinated revised corporate-action lineage and remaining PIT identity/universe/calendar snapshots, then q schema v4 provenance; external evidence acquisition proceeds in parallel",
+      "next_capability": "W4 q schema v4 end-to-end bar provenance from provider capture through canonical dataset, journal, ingestion, persistence and replay; external evidence acquisition proceeds in parallel",
       "objective": "Qualified NSE daily market-data release reproducible from authorized raw captures by release ID",
       "status": "IN_PROGRESS_LOCAL_AUTHORITATIVE_DATA_EXTERNAL"
     },
@@ -332,11 +336,6 @@
     }
   ],
   "next_pr_sequence": [
-    {
-      "acceptance": "Point-in-time consistent canonical datasets from one coordinated snapshot",
-      "id": "C",
-      "objective": "PIT corporate-action integration"
-    },
     {
       "acceptance": "Complete bar lineage across capture, dataset, journal, ingestion, persistence and replay",
       "id": "D",

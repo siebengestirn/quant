@@ -19,9 +19,14 @@ from nirnay.data.dataset_identity import (
     load_registry_revision,
     proof_key,
 )
+from nirnay.data.exchange_calendar import load_calendar
 from nirnay.errors import ValidationError
 from nirnay.identity.identity import resolve_provider_instrument
 from nirnay.research.alpha_search import AlphaCosts, Bar
+from nirnay.research.coordinated_pit import (
+    CoordinatedPITReference,
+    CoordinatedPITSnapshot,
+)
 from nirnay.research.dataset_admission import (
     DatasetAdmissionError,
     admit_published_dataset,
@@ -43,6 +48,7 @@ from nirnay.research.point_in_time import (
     PITListing,
     PITReferenceData,
     PITUniverseMembership,
+    _utc_date,
     verify_published_dataset,
     write_dataset,
 )
@@ -570,6 +576,36 @@ def _cmd_build_dataset(args: argparse.Namespace) -> int:
     with Path(args.events).open("rb") as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             input_hash.update(chunk)
+    coordinated_snapshot = None
+    if args.coordinated_reference is not None:
+        if args.universe_id is None or args.calendar_source is None:
+            raise ValueError("coordinated mode requires universe and calendar")
+        if args.corporate_action_source != args.coordinated_reference:
+            raise ValueError(
+                "coordinated mode uses one reference artifact for action lineage"
+            )
+        reference = CoordinatedPITReference.from_bytes(
+            args.coordinated_reference.read_bytes()
+        )
+        calendar = load_calendar(args.calendar_source)
+        session_dates = set()
+        for event in events:
+            observation = (
+                event.source_timestamp_ns
+                or event.last_trade_time_ns
+                or event.received_utc_ns
+            )
+            session_dates.add(_utc_date(observation).isoformat())
+        coordinated_snapshot = CoordinatedPITSnapshot.create(
+            reference,
+            calendar,
+            calendar_source_sha256=hashlib.sha256(
+                args.calendar_source.read_bytes()
+            ).hexdigest(),
+            knowledge_utc_ns=args.created_at_utc_ns,
+            universe_id=args.universe_id,
+            session_dates=sorted(session_dates),
+        )
     rows, manifest = builder.build(
         events,
         dataset_id=args.dataset_id,
@@ -578,6 +614,7 @@ def _cmd_build_dataset(args: argparse.Namespace) -> int:
         universe_id=args.universe_id,
         input_sha256=input_hash.hexdigest(),
         dataset_origin=args.dataset_origin,
+        coordinated_snapshot=coordinated_snapshot,
     )
     if not rows:
         raise ValueError("no eligible rows remain after point-in-time mapping and time filters")
@@ -607,7 +644,11 @@ def _cmd_build_dataset(args: argparse.Namespace) -> int:
                 event["provider"],
                 event["provider_instrument_id"],
                 row.session_date_ist,
-                event["received_utc_ns"],
+                (
+                    event["received_utc_ns"]
+                    if coordinated_snapshot is None
+                    else coordinated_snapshot.knowledge_utc_ns
+                ),
             )
             if (
                 proof.canonical_instrument_id != row.instrument_id
@@ -637,6 +678,7 @@ def _cmd_build_dataset(args: argparse.Namespace) -> int:
         signer=signer,
         signing_key_id=args.kms_key_id,
         identity_evidence=identity_evidence,
+        coordinated_snapshot=coordinated_snapshot,
     )
     print(
         json.dumps(
@@ -652,6 +694,11 @@ def _cmd_build_dataset(args: argparse.Namespace) -> int:
                 "parquet": args.parquet,
                 "signed": signer is not None,
                 "identity_bound": identity_evidence is not None,
+                "coordinated_snapshot_sha256": (
+                    None
+                    if coordinated_snapshot is None
+                    else coordinated_snapshot.digest
+                ),
                 "signing_key_id": args.kms_key_id,
                 "signing_public_key_b64": None if signer is None else signer.public_key_b64,
                 "warnings": list(manifest.warnings),
@@ -973,6 +1020,11 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--instrument-registry", type=Path)
     build.add_argument("--calendar-source", type=Path)
     build.add_argument("--corporate-action-source", type=Path)
+    build.add_argument(
+        "--coordinated-reference",
+        type=Path,
+        help="complete coordinated-pit-reference-v1 artifact",
+    )
     build.add_argument(
         "--parquet",
         action="store_true",
