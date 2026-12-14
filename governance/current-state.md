@@ -350,7 +350,7 @@ its human-readable mirror. Milestone status against that contract:
 | NP-01 scope lock | This section and the scope document |
 | NP-02 qualified daily data release | Strict scoped admission, identity-bound signature v2, coordinated reference/snapshot artifacts, revised corporate-action reconstruction and q schema v4 bar lineage are implemented locally; authoritative external captures, rights, licensed native-q verification and independent data qualification remain outstanding |
 | NP-03 research acceptance engine | Acceptance gates, feature/strategy registries, cross-sectional scoring, registered search and registry-bound feature lineage implemented locally; research jobs now require the strict NP-02 evidence bundle; no strategy accepted and the first campaign awaits an NP-02 qualified release |
-| NP-04 portfolio construction | Estimators, constrained optimization and Decimal paper-target integration implemented locally; registered-alpha inputs, liquidity/concentration limits and explainable signal-to-holdings integration remain |
+| NP-04 portfolio construction | Registered cross-sectional score-to-alpha forecasts, covariance/risk adjustment, hard liquidity/sector/name/turnover controls, deterministic Decimal targets and per-position explanations implemented locally with replay/rejection tests; historical-return integration is legacy only, no strategy is accepted, and qualified NP-02/NP-03 inputs remain |
 | NP-05 paper/shadow operation | Daily paper runner implemented locally (next-open target execution, Decimal accounting, schema-validated run records); participation-capped partial fills, realistic execution, shared exact costs and continuous/session operation remain |
 | NP-06 production broker execution | Local charge, contract-note, settlement and runtime prerequisites remain; production qualification is blocked on NP-05 and external gates (TD-044–049) |
 | NP-07 production infrastructure/DR | Pending NP-06; `NirnayRuntime` not implemented |
@@ -386,9 +386,9 @@ test helpers. Native-q certification requires the v4 lineage/recovery tests.
 Local C++ and offline contract evidence does not replace the licensed native-q
 runner or qualify any external dataset.
 
-The next coherent PR sequence is signal-to-portfolio integration; shared
-exact-integer charges; contract-note and settlement reconciliation; then
-runtime, database time, and migration boundaries. No new
+The next coherent PR sequence is shared exact-integer charges; contract-note
+and settlement reconciliation; then runtime, database time, and migration
+boundaries. No new
 strategy families, provider integrations, TradingView expansion, or repeated
 security/style work is planned without a new acceptance need. Passing tests
 alone are not product progress.

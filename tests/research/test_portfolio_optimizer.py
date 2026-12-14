@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from nirnay.research.portfolio import (
+    constrained_mean_variance,
     estimate_covariance,
     estimate_expected_returns,
     max_sharpe,
@@ -128,3 +129,29 @@ def test_minimum_variance_constraints_validate_inputs():
         )
     with pytest.raises(ValueError, match="max_volatility"):
         minimum_variance(mu, sigma, max_volatility=0.0)
+
+
+def test_constrained_optimizer_zero_turnover_is_exact_and_fail_closed():
+    result = constrained_mean_variance(
+        [0.2, 0.0],
+        [[0.01, 0.0], [0.0, 0.02]],
+        upper_bounds=1.0,
+        sectors=["first", "second"],
+        sector_limits={"first": 1.0, "second": 1.0},
+        previous_weights=[0.5, 0.5],
+        turnover_limit=0.0,
+        max_volatility=1.0,
+    )
+    assert result.weights == pytest.approx([0.5, 0.5])
+    assert result.iterations == 0
+    with pytest.raises(ValueError, match="zero turnover is infeasible"):
+        constrained_mean_variance(
+            [0.2, 0.0],
+            [[0.01, 0.0], [0.0, 0.02]],
+            upper_bounds=[0.4, 1.0],
+            sectors=["first", "second"],
+            sector_limits={"first": 1.0, "second": 1.0},
+            previous_weights=[0.5, 0.5],
+            turnover_limit=0.0,
+            max_volatility=1.0,
+        )

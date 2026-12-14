@@ -1,9 +1,9 @@
-"""Return-history to target-holdings integration for paper operation.
+"""Legacy return-history integration retained for existing research callers.
 
-Estimates are formed with the shrinkage/EWMA estimators, weights come
-from the long-only constrained optimizer, and paper targets are exact
-Decimals. Nothing here accepts a strategy: inputs must already come from
-a registered, acceptance-gated research process.
+This module estimates expected returns from historical returns and therefore
+must not be used as the registered-strategy signal path. Use
+``signal_portfolio.build_signal_portfolio`` for receipt-bound strategy alpha.
+The legacy shrinkage/EWMA and Decimal conversion behavior remains unchanged.
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ def estimate_and_optimize(
     shrinkage: float = 0.1,
     halflife: float | None = None,
 ) -> dict[str, float]:
-    """Estimate moments from aligned returns and return optimal weights."""
+    """Legacy: estimate both moments from returns and optimize their weights."""
     instruments, matrix = _aligned_matrix(returns_by_instrument)
     expected = estimate_expected_returns(matrix, halflife=halflife)
     covariance = estimate_covariance(matrix, shrinkage=shrinkage)
@@ -87,7 +87,7 @@ def estimate_and_optimize(
 def paper_targets_from_weight_history(
     history: Mapping[date, Mapping[str, float]],
 ) -> dict[date, dict[str, Decimal]]:
-    """Convert float optimizer weights to exact long-only paper targets."""
+    """Legacy: convert historical optimizer weights to Decimal paper targets."""
     if not isinstance(history, Mapping):
         raise ValueError("weight history must be a mapping")
     targets: dict[date, dict[str, Decimal]] = {}
@@ -118,3 +118,7 @@ def paper_targets_from_weight_history(
                 converted[largest] -= excess
         targets[decision_date] = converted
     return targets
+
+
+legacy_estimate_and_optimize = estimate_and_optimize
+legacy_paper_targets_from_weight_history = paper_targets_from_weight_history
