@@ -645,3 +645,107 @@ def test_decimal_targets_execute_through_unchanged_paper_runner(tmp_path):
     )
     assert result.positions == expected_positions
     assert result.ending_cash == plan.residual_cash
+
+
+def test_integration_receipt_and_position_decisions_are_complete(tmp_path):
+    registry = _registry(tmp_path, alpha=100.0)
+    forecast = _forecast(registry)
+    limits = {name: Decimal("1") for name in _panel()}
+    limits["asset-a"] = Decimal("0")
+    plan = _optimize(
+        registry,
+        forecast,
+        constraints=_constraints(name_limits=limits),
+    )
+    receipt = plan.integration_receipt
+    assert receipt["strategy_id"] == "cross_sectional_momentum.v1"
+    assert (
+        receipt["strategy_spec"]
+        == get_strategy_spec("cross_sectional_momentum.v1").as_dict()
+    )
+    assert receipt["dataset_lineage"] == _dataset_lineage()
+    assert receipt["feature_lineage"] == _lineage().as_dict()
+    assert receipt["forecast_receipt"] == forecast.receipt
+    assert receipt["reference_prices"] == {name: "100" for name in _panel()}
+    assert receipt["constraints"]["name_weight_limits"]["asset-a"] == "0"
+    assert content_hash(receipt) == content_hash(
+        plan.as_dict()["integration_receipt"]
+    )
+    target = {item.instrument_id: item for item in plan.positions}["asset-a"]
+    explanation = target.explanation()
+    assert explanation["target_selection"] == "rejected"
+    assert explanation["decision_reason"] == (
+        "positive_alpha_received_zero_weight_under_constraints"
+    )
+    assert "name_limit" in explanation["binding_constraints"]
+    assert explanation["effective_weight_limit"] == "0"
+    for position in plan.positions:
+        assert position.explanation()["target_selection"] in {
+            "selected",
+            "rejected",
+        }
+        assert position.explanation()["decision_reason"]
+
+
+def test_stale_feature_lineage_and_mismatched_registry_reject(tmp_path):
+    registry = _registry(tmp_path)
+    stale_lineage = FeatureLineage(
+        feature_version="technical.v1",
+        definition_sha256="8" * 64,
+        as_of_utc_ns=BASE_NS,
+        knowledge_utc_ns=BASE_NS - 1,
+        declared_config={"window": PARAMS["lookback"]},
+    )
+    stale_receipt = _receipt()
+    stale_receipt["feature_lineage"] = stale_lineage.as_dict()
+    stale_receipt["feature_lineage_sha256"] = stale_lineage.digest()
+    with pytest.raises(ValueError, match="latest panel"):
+        build_registered_xs_forecast(
+            registry,
+            "SIG-0001",
+            _panel(),
+            panel_timestamps_ns=_timestamps(),
+            decision_utc_ns=_decision(),
+            dataset_feature_receipt=stale_receipt,
+        )
+    other = ExperimentRegistry(tmp_path / "mismatched.sqlite3")
+    other.register(_record("SIG-0001", 2.0))
+    with pytest.raises(ValueError, match="stale or mismatched"):
+        _optimize(other, _forecast(registry))
+
+
+def test_zero_turnover_preserves_previous_holdings_or_fails_closed(tmp_path):
+    registry = _registry(tmp_path, alpha=100.0)
+    forecast = _forecast(registry)
+    previous = {"asset-a": 0, "asset-b": 0, "asset-c": 100}
+    plan = _optimize(
+        registry,
+        forecast,
+        previous=previous,
+        constraints=_constraints(turnover=Decimal("0")),
+    )
+    assert {item.instrument_id: item.quantity for item in plan.positions} == (
+        previous
+    )
+    assert plan.turnover == Decimal("0")
+    assert "turnover_budget" in plan.portfolio_binding_constraints
+    with pytest.raises(ValueError, match="fully-invested"):
+        _optimize(
+            registry,
+            forecast,
+            constraints=_constraints(turnover=Decimal("0")),
+        )
+
+
+def test_nonfinite_forecast_values_and_infeasible_sectors_reject(tmp_path):
+    registry = _registry(tmp_path)
+    forecast = _forecast(registry)
+    with pytest.raises(ValueError, match="finite"):
+        replace(forecast, expected_alpha=(float("nan"), 0.0, 0.0))
+    sector_limits = {sector: Decimal("0.1") for sector in _sectors().values()}
+    with pytest.raises(ValueError, match="infeasible"):
+        _optimize(
+            registry,
+            forecast,
+            constraints=_constraints(sector_limits=sector_limits),
+        )
