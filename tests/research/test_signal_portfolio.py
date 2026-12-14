@@ -1,4 +1,4 @@
-"""Registered signal-to-portfolio integration and fail-closed constraint tests."""
+"""Registered signal-to-portfolio integration and rejection tests."""
 
 from __future__ import annotations
 
@@ -91,8 +91,12 @@ def _record(experiment_id: str, alpha_per_score: float) -> dict:
     feature_digest = _feature_digest()
     return {
         "experiment_id": experiment_id,
-        "hypothesis": "Registered score calibration supplies research forecasts only.",
-        "economic_rationale": "Cross-sectional score persistence is hypothesized.",
+        "hypothesis": (
+            "Registered score calibration supplies research forecasts only."
+        ),
+        "economic_rationale": (
+            "Cross-sectional score persistence is hypothesized."
+        ),
         "dataset_ref": DATASET_VERSION,
         "dataset_manifest_sha256": "9" * 64,
         "dataset_point_in_time": True,
@@ -110,7 +114,9 @@ def _record(experiment_id: str, alpha_per_score: float) -> dict:
         },
         "status": "registered",
         "registered_at_utc": "2026-11-12T00:00:00Z",
-        "falsification_rule": "The declared research process may reject the hypothesis.",
+        "falsification_rule": (
+            "The declared research process may reject the hypothesis."
+        ),
         "dataset_id": DATASET_ID,
         "dataset_origin": "SYNTHETIC",
         "dataset_version": DATASET_VERSION,
@@ -259,9 +265,7 @@ def _optimize(
     )
 
 
-def test_forecast_uses_registered_scores_for_alpha_and_returns_only_for_covariance(
-    tmp_path,
-):
+def test_forecast_alpha_uses_scores_and_history_only_for_covariance(tmp_path):
     registry = _registry(tmp_path, alpha=2.5)
     forecast = _forecast(registry)
     latest = xs_scores(_panel(), lookback=PARAMS["lookback"])[-1]

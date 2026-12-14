@@ -310,7 +310,9 @@ def constrained_mean_variance(
     feasibility = max(1e-8, float(tolerance) * 100.0)
     previous_total = float(previous.sum())
     if turnover_cap < abs(1.0 - previous_total) - feasibility:
-        raise ValueError("turnover_limit cannot reach a fully-invested portfolio")
+        raise ValueError(
+            "turnover_limit cannot reach a fully-invested portfolio"
+        )
     sector_names = sorted(caps)
     membership = np.asarray(
         [
@@ -335,7 +337,9 @@ def constrained_mean_variance(
             bool(np.any(membership @ weights > sector_caps + feasibility)),
         ]
         if any(violations):
-            raise ValueError("zero turnover is infeasible for the supplied limits")
+            raise ValueError(
+                "zero turnover is infeasible for the supplied limits"
+            )
         return _result(weights, mu, sigma, 0.0, objective_value(weights), 0)
 
     identity = np.eye(size, dtype=np.float64)
@@ -365,8 +369,14 @@ def constrained_mean_variance(
         bounds=variable_bounds,
         method="highs",
     )
-    if not linear.success or linear.x is None or not np.all(np.isfinite(linear.x)):
-        raise ValueError("constraints are infeasible for a fully-invested portfolio")
+    if (
+        not linear.success
+        or linear.x is None
+        or not np.all(np.isfinite(linear.x))
+    ):
+        raise ValueError(
+            "constraints are infeasible for a fully-invested portfolio"
+        )
 
     def objective(variables: FloatArray) -> float:
         return objective_value(variables[:size])
@@ -383,9 +393,7 @@ def constrained_mean_variance(
         },
         {
             "type": "ineq",
-            "fun": lambda x: float(
-                variance_cap - x[:size] @ sigma @ x[:size]
-            ),
+            "fun": lambda x: float(variance_cap - x[:size] @ sigma @ x[:size]),
             "jac": lambda x: np.concatenate(
                 (-2.0 * sigma @ x[:size], np.zeros(size))
             ),
@@ -414,7 +422,11 @@ def constrained_mean_variance(
             "disp": False,
         },
     )
-    if not result.success or result.x is None or not np.all(np.isfinite(result.x)):
+    if (
+        not result.success
+        or result.x is None
+        or not np.all(np.isfinite(result.x))
+    ):
         raise RuntimeError(
             f"constrained mean-variance optimization failed: {result.message}"
         )

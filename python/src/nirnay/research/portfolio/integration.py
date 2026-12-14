@@ -23,7 +23,10 @@ from nirnay.research.portfolio.mean_variance import (
 def _aligned_matrix(
     returns_by_instrument: Mapping[str, Sequence[float]],
 ) -> tuple[list[str], list[list[float]]]:
-    if not isinstance(returns_by_instrument, Mapping) or not returns_by_instrument:
+    if (
+        not isinstance(returns_by_instrument, Mapping)
+        or not returns_by_instrument
+    ):
         raise ValueError("returns_by_instrument must be a non-empty mapping")
     instruments = sorted(returns_by_instrument)
     rows: list[list[float]] = []
@@ -48,8 +51,12 @@ def _aligned_matrix(
             raise ValueError("return series must have equal lengths")
         rows.append(values)
     if length is None or length < 3:
-        raise ValueError("return series must contain at least three observations")
-    matrix = [[rows[col][row] for col in range(len(rows))] for row in range(length)]
+        raise ValueError(
+            "return series must contain at least three observations"
+        )
+    matrix = [
+        [rows[col][row] for col in range(len(rows))] for row in range(length)
+    ]
     return instruments, matrix
 
 
@@ -69,7 +76,9 @@ def estimate_and_optimize(
     prior: list[float] | None = None
     if prior_weights is not None:
         if set(prior_weights) != set(instruments):
-            raise ValueError("prior_weights must cover exactly the return instruments")
+            raise ValueError(
+                "prior_weights must cover exactly the return instruments"
+            )
         prior = [float(prior_weights[name]) for name in instruments]
     result = minimum_variance(
         expected,
@@ -92,7 +101,9 @@ def paper_targets_from_weight_history(
         raise ValueError("weight history must be a mapping")
     targets: dict[date, dict[str, Decimal]] = {}
     for decision_date, weights in history.items():
-        if isinstance(decision_date, datetime) or not isinstance(decision_date, date):
+        if isinstance(decision_date, datetime) or not isinstance(
+            decision_date, date
+        ):
             raise ValueError("weight history dates must be calendar dates")
         if not isinstance(weights, Mapping) or not weights:
             raise ValueError("each weight entry must be a non-empty mapping")
@@ -104,7 +115,9 @@ def paper_targets_from_weight_history(
                 raise ValueError("weights must be finite numbers")
             number = float(value)
             if not math.isfinite(number) or number < 0:
-                raise ValueError("long-only paper weights must be finite and non-negative")
+                raise ValueError(
+                    "long-only paper weights must be finite and non-negative"
+                )
             converted[instrument_id] = Decimal(str(number))
         total = sum(converted.values(), Decimal("0"))
         if total > Decimal("1"):
@@ -114,7 +127,9 @@ def paper_targets_from_weight_history(
             }
             excess = sum(converted.values(), Decimal("0")) - Decimal("1")
             if excess > 0:
-                largest = max(sorted(converted), key=lambda name: converted[name])
+                largest = max(
+                    sorted(converted), key=lambda name: converted[name]
+                )
                 converted[largest] -= excess
         targets[decision_date] = converted
     return targets
