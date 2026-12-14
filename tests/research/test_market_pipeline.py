@@ -1,16 +1,54 @@
+import base64
+import hashlib
+import json
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
-from nirnay.research.market import BookLevel, MarketEvent
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
+from test_dataset_admission import _dimensions, _record
+from test_instrument_identity import registry_fixture, replace_revision
+
+from nirnay.contracts.provider_evidence import ProviderEvidenceEntry
+from nirnay.data.corporate_actions import load_ledger
+from nirnay.data.dataset_identity import (
+    DatasetIdentityEvidence,
+    _v2_digest,
+    read_identity_sidecar_v2,
+)
+from nirnay.data.exchange_calendar import (
+    SCHEMA_VERSION,
+    CalendarDocument,
+    CalendarSession,
+    document_digest,
+    document_fields,
+    session_digest,
+)
+from nirnay.data.provider_evidence import ProviderEvidenceLedger
+from nirnay.identity.identity import canonical_json, resolve_provider_instrument
+from nirnay.research.cli import main as cli_main
+from nirnay.research.dataset_admission import (
+    DatasetAdmissionError,
+    _verify_universe_row,
+    admit_published_dataset,
+)
+from nirnay.research.experiments.reproducibility import bind_published_dataset
+from nirnay.research.market import BookLevel, MarketEvent, canonical_bytes
 from nirnay.research.point_in_time import (
     CorporateAction,
     PITDatasetBuilder,
     PITListing,
     PITReferenceData,
     PITUniverseMembership,
+    _utc_date,
     verify_published_dataset,
     write_dataset,
 )
@@ -986,5 +1024,622 @@ class PointInTimeTests(unittest.TestCase):
                 verify_published_dataset(target)
 
 
-if __name__ == "__main__":
-    unittest.main()
+ROOT = Path(__file__).resolve().parents[2]
+RECEIVED = 1_794_372_000_000_000_000
+SESSION = _utc_date(RECEIVED).isoformat()
+SCOPE = {
+    "provider": "upstox",
+    "product": "daily-candles",
+    "venue": "NSE",
+    "segment": "NSE_EQ",
+}
+
+
+def _write(path: Path, payload: bytes) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _calendar(session_date: str, captured_at: str) -> tuple[CalendarDocument, bytes]:
+    session = CalendarSession(
+        "NSE",
+        "NSE_EQ",
+        session_date,
+        None,
+        None,
+        f"{session_date}T03:45:00Z",
+        f"{session_date}T10:00:00Z",
+        None,
+        (),
+        False,
+        False,
+        False,
+        (),
+        "synthetic-nse-calendar-2026",
+        captured_at,
+        "",
+    )
+    session = session._replace(digest=session_digest(session))
+    document = CalendarDocument(
+        SCHEMA_VERSION,
+        "synthetic-nse-calendar-2026",
+        captured_at,
+        "",
+        (session,),
+    )
+    document = document._replace(digest=document_digest(document))
+    payload = {**document_fields(document), "digest": document.digest}
+    return document, canonical_json(payload)
+
+
+def _signer() -> tuple[object, dict[str, str]]:
+    private = Ed25519PrivateKey.generate()
+
+    class Signer:
+        public_key_b64 = base64.b64encode(
+            private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        ).decode("ascii")
+
+        @staticmethod
+        def sign(message: bytes) -> bytes:
+            return private.sign(message)
+
+    return Signer(), {"strict-test-publisher": Signer.public_key_b64}
+
+
+def _entry(
+    digest: str,
+    size: int,
+    reference: str,
+    provider: str,
+    *,
+    qualified: bool = True,
+) -> ProviderEvidenceEntry:
+    return ProviderEvidenceEntry(
+        provider_or_exchange=provider,
+        source_url="https://example.invalid/strict-fixture",
+        source_reference=reference,
+        data_classification="EXCHANGE_OFFICIAL_CAPTURE",
+        capture_timestamp_utc="2026-11-01T00:00:00Z",
+        market_date=SESSION,
+        entitlement_ref="written:rights-record-2026",
+        licensing_and_retention_status="RETAIN_OK",
+        raw_sha256=digest,
+        decoded_sha256=digest,
+        schema_version="strict-fixture-v1",
+        fetcher_commit="f" * 40,
+        original_bytes=size,
+        decoded_bytes=size,
+        validation_status="VERIFIED" if qualified else "UNVERIFIED",
+        reconciliation_status="PASS" if qualified else "NOT_RUN",
+        reconciliation_report_digest=hashlib.sha256(
+            f"report:{reference}".encode()
+        ).hexdigest(),
+        parent_artifact_digests=(),
+        revision=1,
+        supersedes=None,
+    )
+
+
+def _bundle(
+    tmp_path: Path,
+    *,
+    signed: bool = True,
+    wrong_calendar: bool = False,
+    invalid_feature: bool = False,
+) -> SimpleNamespace:
+    inputs = tmp_path / "inputs"
+    captures = tmp_path / "captures"
+    captures.mkdir(parents=True)
+    payloads: dict[str, bytes] = {}
+
+    def capture(name: str, payload: bytes) -> str:
+        digest = hashlib.sha256(payload).hexdigest()
+        payloads[digest] = payload
+        return digest
+
+    event_digest = capture("event", b'{"synthetic":"upstox-event"}')
+    frame_digest = capture("frame", b'{"synthetic":"upstox-frame"}')
+    listing_digest = capture("listing", b'{"synthetic":"TEST_KEY-listing"}')
+    membership_digest = capture(
+        "membership", b'{"synthetic":"strict-universe-membership"}'
+    )
+    _, original_revision = registry_fixture()
+    records = []
+    for record in original_revision.records:
+        document = record.as_dict()
+        if record.record_kind == "LISTING":
+            document["source_digest"] = listing_digest
+        records.append(document)
+    revision = replace_revision(original_revision, records)
+    registry_bytes = canonical_bytes({"revision": revision.as_dict()})
+    registry_path = inputs / "registry.json"
+    registry_digest = _write(registry_path, registry_bytes)
+    payloads[registry_digest] = registry_bytes
+
+    calendar_date = SESSION
+    if wrong_calendar:
+        calendar_date = date.fromisoformat(SESSION).toordinal()
+        calendar_date = date.fromordinal(calendar_date + 1).isoformat()
+    calendar, calendar_bytes = _calendar(calendar_date, "2026-11-01T00:00:00Z")
+    calendar_path = inputs / "calendar.json"
+    calendar_digest = _write(calendar_path, calendar_bytes)
+    payloads[calendar_digest] = calendar_bytes
+
+    action_path = inputs / "actions.json"
+    action_bytes = canonical_json({"events": []})
+    action_digest = _write(action_path, action_bytes)
+    payloads[action_digest] = action_bytes
+    action_ledger = load_ledger(action_path)
+
+    universe_record = {
+        "membership_id": "M1",
+        "universe_id": "strict-universe",
+        "instrument_id": None,
+        "valid_from": "2026-01-01",
+        "valid_to": None,
+        "recorded_at_ns": RECEIVED - 1,
+        "source_id": "synthetic-universe-source",
+        "source_sha256": membership_digest,
+        "supersedes_membership_id": None,
+        "status": "active",
+    }
+    proof = resolve_provider_instrument(
+        revision, "upstox", "TEST_KEY", SESSION, RECEIVED
+    )
+    universe_record["instrument_id"] = proof.canonical_instrument_id
+    universe_bytes = canonical_bytes({"records": [universe_record]})
+    universe_digest = capture("universe", universe_bytes)
+
+    event = MarketEvent(
+        schema_version=1,
+        event_id="strict-event-1",
+        provider="upstox",
+        provider_instrument_id="TEST_KEY",
+        instrument_id=proof.canonical_instrument_id,
+        venue="NSE",
+        event_kind="trade",
+        received_utc_ns=RECEIVED,
+        received_monotonic_ns=1,
+        local_sequence=1,
+        source_timestamp_ns=RECEIVED,
+        source_timestamp_semantics="synthetic_provider_time",
+        last_trade_time_ns=RECEIVED,
+        last_trade_time_semantics="synthetic_trade_time",
+        last_price=Decimal("100.25"),
+        last_quantity=10,
+        cumulative_volume=10,
+        aggressor_side="buy",
+        bids=(),
+        asks=(),
+        raw_sha256=event_digest,
+        quality_flags=(),
+        source_frame_sha256=frame_digest,
+    )
+    listing = PITListing(
+        proof.listing_id,
+        "upstox",
+        "TEST_KEY",
+        proof.canonical_instrument_id,
+        "NSE",
+        date(2026, 1, 1),
+        None,
+        RECEIVED - 1,
+        "synthetic-listing-source",
+        listing_digest,
+    )
+    membership = PITUniverseMembership(
+        "M1",
+        "strict-universe",
+        proof.canonical_instrument_id,
+        date(2026, 1, 1),
+        None,
+        RECEIVED - 1,
+        "synthetic-universe-source",
+        membership_digest,
+    )
+    reference = PITReferenceData(
+        [listing], universe_memberships=[membership]
+    )
+    feature_lineage = None
+    if invalid_feature:
+        from nirnay.research.features.lineage import FeatureLineage
+
+        feature_lineage = FeatureLineage(
+            "unregistered.v1",
+            "f" * 64,
+            RECEIVED - 1,
+            RECEIVED - 2,
+            {},
+        )
+    rows, manifest = PITDatasetBuilder(reference).build(
+        [event],
+        dataset_id="strict-release",
+        created_at_utc_ns=RECEIVED,
+        universe_id="strict-universe",
+        feature_lineage=feature_lineage,
+        dataset_origin="MARKET",
+    )
+    dataset_dir = tmp_path / "release"
+    signer, trusted = _signer()
+    write_dataset(
+        rows,
+        manifest,
+        dataset_dir,
+        signer=signer if signed else None,
+        signing_key_id="strict-test-publisher" if signed else None,
+        identity_evidence=DatasetIdentityEvidence(
+            revision=revision,
+            proofs=(proof,),
+            registry_source_path=registry_path,
+            calendar_source_path=calendar_path,
+            corporate_action_source_path=action_path,
+        ),
+    )
+
+    for digest, payload in payloads.items():
+        _write(captures / f"{digest}.bin", payload)
+    providers = {
+        event_digest: "upstox",
+        frame_digest: "upstox",
+    }
+    entries = [
+        _entry(
+            digest,
+            len(payload),
+            f"strict-source-{index}",
+            providers.get(digest, "NSE"),
+        )
+        for index, (digest, payload) in enumerate(payloads.items(), 1)
+    ]
+    evidence_ledger = ProviderEvidenceLedger(entries)
+    evidence_path = tmp_path / "provider-evidence.json"
+    evidence_path.write_bytes(
+        canonical_json(
+            {
+                "schema_version": 1,
+                "entries": [entry.to_dict() for entry in entries],
+                "register_digest": evidence_ledger.digest,
+            }
+        )
+    )
+    binding = bind_published_dataset(dataset_dir)
+    record = _record()
+    record["dataset"].update(
+        {
+            "dataset_id": binding["dataset_id"],
+            "dataset_version": binding["dataset_version"],
+            "source_scope": dict(SCOPE),
+            "universe_id": "strict-universe",
+            "as_of_ns": RECEIVED,
+            "manifest_sha256": binding["dataset_manifest_sha256"],
+            "data_sha256": binding["dataset_lineage"]["data_sha256"],
+        }
+    )
+    record["rights"]["review_date"] = SESSION
+    record["rights"]["valid_until"] = "2026-12-31"
+    record["rights"]["scope"] = dict(SCOPE)
+    record["coverage"]["valid_until"] = "2026-12-31"
+    record["coverage"]["scope"] = dict(SCOPE)
+    record["coverage"]["universe_id"] = "strict-universe"
+    record["coverage"]["as_of_ns"] = RECEIVED
+    record["coverage"]["dimensions"] = _dimensions()
+    for dimension in record["coverage"]["dimensions"]:
+        dimension["scope"] = dict(SCOPE)
+        dimension["as_of_ns"] = RECEIVED
+    record["release"].update(
+        {
+            "dataset_id": binding["dataset_id"],
+            "dataset_version": binding["dataset_version"],
+            "manifest_sha256": binding["dataset_manifest_sha256"],
+            "data_sha256": binding["dataset_lineage"]["data_sha256"],
+        }
+    )
+    record["lineage"].update(
+        {
+            "as_of_ns": RECEIVED,
+            "universe_id": "strict-universe",
+            "source_scope": dict(SCOPE),
+            "universe_version": "strict-universe-v1",
+            "universe_source_reference": "strict-universe-source",
+            "instrument_identity_source_reference": "strict-registry-source",
+            "corporate_action_source_reference": "strict-action-source",
+            "universe_source_sha256": universe_digest,
+            "instrument_identity_source_sha256": registry_digest,
+            "corporate_action_source_sha256": action_digest,
+            "calendar_source_reference": calendar.source_reference,
+            "calendar_source_sha256": calendar_digest,
+            "calendar_revision": calendar.digest,
+            "corporate_action_revision": action_ledger.digest,
+            "knowledge_time_ns": RECEIVED,
+        }
+    )
+    rights_bytes = canonical_json(
+        {
+            key: value
+            for key, value in record["rights"].items()
+            if key != "record_sha256"
+        }
+    )
+    rights_digest = capture("rights-document", rights_bytes)
+    record["rights"]["record_sha256"] = rights_digest
+    coverage_bytes = canonical_json(
+        {
+            key: value
+            for key, value in record["coverage"].items()
+            if key != "certificate_sha256"
+        }
+    )
+    coverage_digest = capture("coverage-certificate", coverage_bytes)
+    record["coverage"]["certificate_sha256"] = coverage_digest
+    for label, digest in (
+        ("rights-evidence", rights_digest),
+        ("coverage-evidence", coverage_digest),
+    ):
+        payload = payloads[digest]
+        _write(captures / f"{digest}.bin", payload)
+        entries.append(_entry(digest, len(payload), label, "NSE"))
+    evidence_ledger = ProviderEvidenceLedger(entries)
+    evidence_path.write_bytes(
+        canonical_json(
+            {
+                "schema_version": 1,
+                "entries": [entry.to_dict() for entry in entries],
+                "register_digest": evidence_ledger.digest,
+            }
+        )
+    )
+    record["provider_evidence"] = {
+        "register_digest": evidence_ledger.digest,
+        "entry_ids": [entry.entry_id for entry in entries],
+    }
+    admission_path = tmp_path / "admission.json"
+    admission_path.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+    return SimpleNamespace(
+        dataset_dir=dataset_dir,
+        admission_path=admission_path,
+        record=record,
+        revision=revision,
+        evidence_ledger=evidence_ledger,
+        trusted=trusted,
+        captures=captures,
+        registry_path=registry_path,
+        evidence_path=evidence_path,
+        manifest=manifest,
+        rows=rows,
+        calendar=calendar,
+        action_ledger=action_ledger,
+        proof=proof,
+        universe_record=universe_record,
+        sources=payloads,
+    )
+
+
+def _admit(bundle: SimpleNamespace) -> dict:
+    return admit_published_dataset(
+        bundle.dataset_dir,
+        bundle.admission_path,
+        provider_evidence_ledger=bundle.evidence_ledger,
+        require_provider_evidence=True,
+        registry_revision=bundle.revision,
+        trusted_public_keys=bundle.trusted,
+        raw_capture_root=bundle.captures,
+    )
+
+
+def _rewrite_sidecar(bundle: SimpleNamespace) -> None:
+    path = bundle.dataset_dir / "identity.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["identity_sidecar_digest"] = _v2_digest(payload)
+    path.write_bytes(canonical_json(payload) + b"\n")
+
+
+def test_signed_identity_bound_release_is_admitted_and_schema_valid(
+    tmp_path: Path,
+) -> None:
+    bundle = _bundle(tmp_path)
+    result = _admit(bundle)
+    assert result["verification_status"] == "verified_internal_integrity"
+    assert result["cryptographic_signature_verified"] is True
+    assert result["identity_schema_version"] == "dataset-identity-v2"
+    sidecar = read_identity_sidecar_v2(
+        bundle.dataset_dir / "manifest.json", bundle.revision
+    )
+    schema = json.loads(
+        (ROOT / "contracts" / "dataset-identity-v2.schema.json").read_text()
+    )
+    registry_schema = json.loads(
+        (ROOT / "contracts" / "instrument-registry-v2.schema.json").read_text()
+    )
+    registry = Registry().with_resource(
+        "urn:nirnay:instrument-registry:2",
+        Resource.from_contents(registry_schema),
+    )
+    Draft202012Validator(schema, registry=registry).validate(sidecar)
+
+
+def test_cli_admission_uses_the_same_strict_evidence_boundary(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bundle = _bundle(tmp_path)
+    key_id, public_key = next(iter(bundle.trusted.items()))
+    arguments = [
+        "--dataset",
+        str(bundle.dataset_dir),
+        "--admission",
+        str(bundle.admission_path),
+        "--provider-evidence-register",
+        str(bundle.evidence_path),
+        "--instrument-registry",
+        str(bundle.registry_path),
+        "--raw-capture-root",
+        str(bundle.captures),
+        "--trusted-key",
+        f"{key_id}={public_key}",
+    ]
+    assert cli_main(["admit-dataset", *arguments]) == 0
+    receipt = json.loads(capsys.readouterr().out)
+    assert receipt["identity_schema_version"] == "dataset-identity-v2"
+    assert cli_main(
+        [
+            "verify-dataset",
+            str(bundle.dataset_dir),
+            "--for-research",
+            *arguments[2:],
+        ]
+    ) == 0
+    verified = json.loads(capsys.readouterr().out)
+    assert verified["cryptographic_signature_verified"] is True
+    assert verified["admission"]["identity_schema_version"] == (
+        "dataset-identity-v2"
+    )
+
+
+def test_strict_inputs_and_signature_are_mandatory(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path)
+    with pytest.raises(
+        DatasetAdmissionError,
+        match="provider evidence ledger|qualified admission requires",
+    ):
+        admit_published_dataset(bundle.dataset_dir, bundle.admission_path)
+    unsigned = _bundle(tmp_path / "unsigned", signed=False)
+    with pytest.raises(DatasetAdmissionError, match="verified dataset signature"):
+        _admit(unsigned)
+
+
+def test_manifest_and_raw_capture_substitution_are_rejected(
+    tmp_path: Path,
+) -> None:
+    bundle = _bundle(tmp_path / "manifest")
+    manifest_path = bundle.dataset_dir / "manifest.json"
+    publication = json.loads(manifest_path.read_text(encoding="utf-8"))
+    publication["dataset"]["created_at_utc_ns"] += 1
+    manifest_path.write_text(json.dumps(publication, sort_keys=True) + "\n")
+    with pytest.raises(ValueError, match="manifest digest mismatch"):
+        _admit(bundle)
+
+    replaced = _bundle(tmp_path / "capture")
+    event_digest = replaced.rows[0].event["raw_sha256"]
+    (replaced.captures / f"{event_digest}.bin").write_bytes(b"substituted")
+    with pytest.raises(DatasetAdmissionError, match="byte digest mismatch"):
+        _admit(replaced)
+
+
+def test_identity_and_provider_mapping_substitution_are_rejected(
+    tmp_path: Path,
+) -> None:
+    bundle = _bundle(tmp_path / "instrument")
+    sidecar_path = bundle.dataset_dir / "identity.json"
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    sidecar["identity_resolution_proofs"][0]["canonical_instrument_id"] = (
+        "NSE-CASH-substituted"
+    )
+    sidecar_path.write_text(json.dumps(sidecar, sort_keys=True) + "\n")
+    _rewrite_sidecar(bundle)
+    with pytest.raises(ValueError, match="proof mismatch"):
+        _admit(bundle)
+
+    future = _bundle(tmp_path / "future")
+    future_proof = resolve_provider_instrument(
+        future.revision, "upstox", "TEST_KEY", SESSION, RECEIVED + 1
+    )
+    path = future.dataset_dir / "identity.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["identity_resolution_proofs"] = [future_proof.as_dict()]
+    path.write_text(json.dumps(payload, sort_keys=True) + "\n")
+    _rewrite_sidecar(future)
+    with pytest.raises(DatasetAdmissionError, match="no exact instrument"):
+        _admit(future)
+
+    wrong_revision = _bundle(tmp_path / "revision")
+    _, original = registry_fixture()
+    wrong_revision.revision = original
+    with pytest.raises(ValueError, match="registry revision mismatch"):
+        _admit(wrong_revision)
+
+
+def test_entitlement_and_unqualified_evidence_are_rejected(
+    tmp_path: Path,
+) -> None:
+    bundle = _bundle(tmp_path / "rights")
+    entries = [
+        replace(entry, entitlement_ref="written:other-rights")
+        for entry in bundle.evidence_ledger.entries
+    ]
+    bundle.evidence_ledger = ProviderEvidenceLedger(entries)
+    bundle.record["provider_evidence"] = {
+        "register_digest": bundle.evidence_ledger.digest,
+        "entry_ids": [entry.entry_id for entry in entries],
+    }
+    bundle.admission_path.write_text(json.dumps(bundle.record, sort_keys=True))
+    with pytest.raises(DatasetAdmissionError, match="entitlement differs"):
+        _admit(bundle)
+
+    unqualified = _bundle(tmp_path / "unqualified")
+    entries = list(unqualified.evidence_ledger.entries)
+    entries[0] = replace(
+        entries[0], validation_status="UNVERIFIED", reconciliation_status="NOT_RUN"
+    )
+    unqualified.evidence_ledger = ProviderEvidenceLedger(entries)
+    unqualified.record["provider_evidence"] = {
+        "register_digest": unqualified.evidence_ledger.digest,
+        "entry_ids": [entry.entry_id for entry in entries],
+    }
+    unqualified.admission_path.write_text(
+        json.dumps(unqualified.record, sort_keys=True)
+    )
+    with pytest.raises(DatasetAdmissionError, match="not qualified"):
+        _admit(unqualified)
+
+
+def test_detached_declarations_duplicates_and_universe_semantics_are_checked(
+    tmp_path: Path,
+) -> None:
+    tampered = _bundle(tmp_path / "declaration")
+    tampered.record["rights"]["review_date"] = "2026-11-12"
+    tampered.admission_path.write_text(
+        json.dumps(tampered.record, sort_keys=True)
+    )
+    with pytest.raises(DatasetAdmissionError, match="evidence document differs"):
+        _admit(tampered)
+
+    duplicate = _bundle(tmp_path / "duplicate")
+    identifiers = duplicate.record["provider_evidence"]["entry_ids"]
+    identifiers[0] = identifiers[1]
+    duplicate.admission_path.write_text(
+        json.dumps(duplicate.record, sort_keys=True)
+    )
+    with pytest.raises(DatasetAdmissionError, match="duplicate provider evidence"):
+        _admit(duplicate)
+
+    universe = _bundle(tmp_path / "universe")
+    row = universe.rows[0].as_dict()
+    wrong_record = dict(
+        universe.universe_record, instrument_id="NSE-CASH-substituted"
+    )
+    with pytest.raises(DatasetAdmissionError, match="identity, validity or source"):
+        _verify_universe_row(row, [wrong_record], "strict-universe")
+
+
+def test_wrong_calendar_and_unregistered_feature_spec_are_rejected(
+    tmp_path: Path,
+) -> None:
+    wrong_calendar = _bundle(tmp_path / "calendar", wrong_calendar=True)
+    with pytest.raises(DatasetAdmissionError, match="no observable exchange session"):
+        _admit(wrong_calendar)
+    feature = _bundle(tmp_path / "feature", invalid_feature=True)
+    with pytest.raises(DatasetAdmissionError, match="registry"):
+        _admit(feature)
+
+
+def test_missing_sidecar_and_missing_capture_are_rejected(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path / "sidecar")
+    (bundle.dataset_dir / "identity.json").unlink()
+    with pytest.raises(DatasetAdmissionError, match="identity v2 sidecar"):
+        _admit(bundle)
+    capture = _bundle(tmp_path / "missing-capture")
+    digest = capture.rows[0].event["source_frame_sha256"]
+    (capture.captures / f"{digest}.bin").unlink()
+    with pytest.raises(DatasetAdmissionError, match="source capture is missing"):
+        _admit(capture)

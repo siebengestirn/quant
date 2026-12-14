@@ -14,7 +14,13 @@ from pathlib import Path
 from typing import Any
 
 from nirnay.contracts.canonical_json import strict_json_loads
+from nirnay.data.dataset_identity import (
+    DatasetIdentityEvidence,
+    load_registry_revision,
+    proof_key,
+)
 from nirnay.errors import ValidationError
+from nirnay.identity.identity import resolve_provider_instrument
 from nirnay.research.alpha_search import AlphaCosts, Bar
 from nirnay.research.dataset_admission import (
     DatasetAdmissionError,
@@ -571,9 +577,51 @@ def _cmd_build_dataset(args: argparse.Namespace) -> int:
         max_event_age_ns=args.max_event_age_ns,
         universe_id=args.universe_id,
         input_sha256=input_hash.hexdigest(),
+        dataset_origin=args.dataset_origin,
     )
     if not rows:
         raise ValueError("no eligible rows remain after point-in-time mapping and time filters")
+    identity_evidence = None
+    identity_arguments = (
+        args.instrument_registry,
+        args.calendar_source,
+        args.corporate_action_source,
+    )
+    if any(item is not None for item in identity_arguments) and not all(
+        item is not None for item in identity_arguments
+    ):
+        raise ValueError(
+            "identity publication requires registry, calendar and action sources"
+        )
+    if args.dataset_origin == "MARKET" and not all(
+        item is not None for item in identity_arguments
+    ):
+        raise ValueError("MARKET publication requires complete identity evidence")
+    if all(item is not None for item in identity_arguments):
+        revision = load_registry_revision(args.instrument_registry)
+        proofs = {}
+        for row in rows:
+            event = row.event
+            proof = resolve_provider_instrument(
+                revision,
+                event["provider"],
+                event["provider_instrument_id"],
+                row.session_date_ist,
+                event["received_utc_ns"],
+            )
+            if (
+                proof.canonical_instrument_id != row.instrument_id
+                or proof.listing_id != row.listing_id
+            ):
+                raise ValueError("published row differs from registry resolution")
+            proofs[proof_key(proof)] = proof
+        identity_evidence = DatasetIdentityEvidence(
+            revision=revision,
+            proofs=tuple(proofs.values()),
+            registry_source_path=args.instrument_registry,
+            calendar_source_path=args.calendar_source,
+            corporate_action_source_path=args.corporate_action_source,
+        )
     signer: DatasetSigner | None = None
     if args.kms_key_id:
         from nirnay.research.kms_signing import AwsKmsEd25519Signer
@@ -588,6 +636,7 @@ def _cmd_build_dataset(args: argparse.Namespace) -> int:
         parquet=args.parquet,
         signer=signer,
         signing_key_id=args.kms_key_id,
+        identity_evidence=identity_evidence,
     )
     print(
         json.dumps(
@@ -602,6 +651,7 @@ def _cmd_build_dataset(args: argparse.Namespace) -> int:
                 "config_digest": manifest.config_digest,
                 "parquet": args.parquet,
                 "signed": signer is not None,
+                "identity_bound": identity_evidence is not None,
                 "signing_key_id": args.kms_key_id,
                 "signing_public_key_b64": None if signer is None else signer.public_key_b64,
                 "warnings": list(manifest.warnings),
@@ -623,6 +673,13 @@ def _cmd_verify_dataset(args: argparse.Namespace) -> int:
             "research verification requires --provider-evidence-register "
             "with qualified provider evidence"
         )
+    if args.admission is not None and (
+        args.instrument_registry is None or args.raw_capture_root is None
+    ):
+        raise DatasetAdmissionError(
+            "qualified admission requires --instrument-registry and "
+            "--raw-capture-root"
+        )
     trusted: dict[str, str] = {}
     for item in args.trusted_key:
         key_id, separator, public_key = item.partition("=")
@@ -642,6 +699,13 @@ def _cmd_verify_dataset(args: argparse.Namespace) -> int:
             provider_evidence_ledger=ledger,
             require_provider_evidence=args.provider_evidence_register is not None
             or args.for_research,
+            registry_revision=(
+                load_registry_revision(args.instrument_registry)
+                if args.instrument_registry is not None
+                else None
+            ),
+            trusted_public_keys=trusted,
+            raw_capture_root=args.raw_capture_root,
         )
     print(json.dumps(result, sort_keys=True, indent=2))
     return 0
@@ -653,11 +717,24 @@ def _cmd_admit_dataset(args: argparse.Namespace) -> int:
         if args.provider_evidence_register is not None
         else None
     )
+    trusted: dict[str, str] = {}
+    for item in args.trusted_key:
+        key_id, separator, public_key = item.partition("=")
+        if not separator or not key_id or not public_key or key_id in trusted:
+            raise ValueError("--trusted-key must be unique KEY_ID=BASE64 values")
+        trusted[key_id] = public_key
     receipt = admit_published_dataset(
         args.dataset,
         args.admission,
         provider_evidence_ledger=ledger,
         require_provider_evidence=args.provider_evidence_register is not None,
+        registry_revision=(
+            load_registry_revision(args.instrument_registry)
+            if args.instrument_registry is not None
+            else None
+        ),
+        trusted_public_keys=trusted,
+        raw_capture_root=args.raw_capture_root,
     )
     print(json.dumps(receipt, sort_keys=True, indent=2))
     return 0
@@ -806,12 +883,34 @@ def _cmd_run_research_job(args: argparse.Namespace) -> int:
         raise DatasetAdmissionError(
             "research jobs require --dataset and --admission before any side effect"
         )
+    if (
+        args.provider_evidence_register is None
+        or args.instrument_registry is None
+        or args.raw_capture_root is None
+        or not args.trusted_key
+    ):
+        raise DatasetAdmissionError(
+            "research jobs require provider, registry, raw-capture and "
+            "trusted-key evidence"
+        )
+    trusted: dict[str, str] = {}
+    for item in args.trusted_key:
+        key_id, separator, public_key = item.partition("=")
+        if not separator or not key_id or not public_key or key_id in trusted:
+            raise ValueError("--trusted-key must be unique KEY_ID=BASE64 values")
+        trusted[key_id] = public_key
     result = run_job(
         args.manifest,
         args.registry,
         dataset_dir=args.dataset,
         admission=args.admission,
         job_id=args.job_id,
+        registry_revision=load_registry_revision(args.instrument_registry),
+        provider_evidence_ledger=load_provider_evidence_ledger(
+            args.provider_evidence_register
+        ),
+        trusted_public_keys=trusted,
+        raw_capture_root=args.raw_capture_root,
     )
     payload = json.dumps(
         result.as_dict(), sort_keys=True, separators=(",", ":"), allow_nan=False
@@ -866,6 +965,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     build.add_argument("--output", type=Path, required=True)
     build.add_argument(
+        "--dataset-origin",
+        choices=("SYNTHETIC", "MARKET"),
+        default="SYNTHETIC",
+        help="explicit origin; MARKET requires complete identity evidence",
+    )
+    build.add_argument("--instrument-registry", type=Path)
+    build.add_argument("--calendar-source", type=Path)
+    build.add_argument("--corporate-action-source", type=Path)
+    build.add_argument(
         "--parquet",
         action="store_true",
         help="also emit Zstandard-compressed Parquet; requires pyarrow",
@@ -901,6 +1009,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="governed provider evidence register; required with --for-research",
     )
+    verify.add_argument("--instrument-registry", type=Path)
+    verify.add_argument("--raw-capture-root", type=Path)
     verify.set_defaults(handler=_cmd_verify_dataset)
 
     admit = sub.add_parser(
@@ -916,6 +1026,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--provider-evidence-register",
         type=Path,
         help="governed provider evidence register to bind qualified evidence",
+    )
+    admit.add_argument("--instrument-registry", type=Path)
+    admit.add_argument("--raw-capture-root", type=Path)
+    admit.add_argument(
+        "--trusted-key",
+        action="append",
+        default=[],
+        metavar="KEY_ID=BASE64",
+        help="trusted Ed25519 public key; required for qualified admission",
     )
     admit.set_defaults(handler=_cmd_admit_dataset)
 
@@ -1061,6 +1180,15 @@ def build_parser() -> argparse.ArgumentParser:
     job.add_argument("--job-id", help="job id from the manifest; defaults to the first job")
     job.add_argument(
         "--admission", type=Path, help="dataset-admission record required before any research use"
+    )
+    job.add_argument("--provider-evidence-register", type=Path)
+    job.add_argument("--instrument-registry", type=Path)
+    job.add_argument("--raw-capture-root", type=Path)
+    job.add_argument(
+        "--trusted-key",
+        action="append",
+        default=[],
+        metavar="KEY_ID=BASE64",
     )
     job.set_defaults(handler=_cmd_run_research_job)
 

@@ -1,0 +1,106 @@
+{
+  "$defs": {
+    "calendarBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "captured_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "document_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "source_reference": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "source_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      },
+      "required": [
+        "captured_at",
+        "document_digest",
+        "source_reference",
+        "source_sha256"
+      ],
+      "type": "object"
+    },
+    "corporateActionBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "event_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ledger_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "source_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      },
+      "required": [
+        "event_count",
+        "ledger_digest",
+        "source_sha256"
+      ],
+      "type": "object"
+    },
+    "sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "$id": "urn:nirnay:dataset-identity:2",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "calendar": {
+      "$ref": "#/$defs/calendarBinding"
+    },
+    "corporate_actions": {
+      "$ref": "#/$defs/corporateActionBinding"
+    },
+    "dataset_manifest_bytes_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "identity_contract_digest": {
+      "$ref": "#/$defs/sha256"
+    },
+    "identity_resolution_proofs": {
+      "items": {
+        "$ref": "urn:nirnay:instrument-registry:2#/$defs/resolutionProof"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "identity_sidecar_digest": {
+      "$ref": "#/$defs/sha256"
+    },
+    "registry_revision_digest": {
+      "$ref": "#/$defs/sha256"
+    },
+    "registry_source_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "schema_version": {
+      "const": "dataset-identity-v2",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "dataset_manifest_bytes_sha256",
+    "identity_contract_digest",
+    "registry_revision_digest",
+    "registry_source_sha256",
+    "identity_resolution_proofs",
+    "calendar",
+    "corporate_actions",
+    "identity_sidecar_digest"
+  ],
+  "title": "Dataset identity sidecar v2",
+  "type": "object",
+  "x-digest-rule": "identity_sidecar_digest is SHA-256 over canonical JSON of every other member; dataset_manifest_bytes_sha256 is SHA-256 of exact manifest bytes; source digests identify exact content-addressed evidence bytes"
+}
