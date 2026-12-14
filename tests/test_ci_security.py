@@ -39,6 +39,17 @@ def test_native_and_python_checks_are_required_in_core_job() -> None:
         assert required in text
 
 
+def test_programme_semantics_and_pr_base_freshness_run_in_core_ci() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    for required in (
+        "python scripts/programme_dashboard.py check",
+        'git fetch --no-tags --depth=1 origin "$GITHUB_BASE_SHA"',
+        'python scripts/programme_dashboard.py freshness '
+        '--base "$GITHUB_BASE_SHA"',
+    ):
+        assert required in text
+
+
 def test_sanitizer_job_is_separate_and_enabled() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "sanitizers:" in text

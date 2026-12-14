@@ -42,6 +42,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends cmake ninja-build libcurl4-openssl-dev zlib1g-dev libpq-dev libssl-dev postgresql-client
       - name: Install Python dependencies
         run: python -m pip install --constraint python/constraints/python-research.txt -e '.[test,research]'
+      - name: Check programme dashboard semantics
+        run: python scripts/programme_dashboard.py check
+      - name: Fetch PR base for programme freshness
+        if: github.event_name == 'pull_request'
+        run: git fetch --no-tags --depth=1 origin "$GITHUB_BASE_SHA"
+      - name: Check milestone reconciliation against PR base
+        if: github.event_name == 'pull_request'
+        run: python scripts/programme_dashboard.py freshness --base "$GITHUB_BASE_SHA"
       - name: Scan pinned Python dependencies for vulnerabilities
         run: |
           python -m pip install pip-audit==2.10.1

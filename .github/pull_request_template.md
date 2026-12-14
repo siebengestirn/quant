@@ -11,7 +11,9 @@
       `governance/programme-dashboard.json`.
 - [ ] If no milestone field changed, I explained why this PR does not alter
       programme implementation, evidence, blockers, or the next capability.
-- [ ] I preserved `governance/release-state.json` as historical evidence.
+- [ ] I preserved the historical capture and imported pins in
+      `governance/release-state.json`; any fresh `current_development`
+      measurement is separately labelled and validated.
 - [ ] I did not claim authoritative data, strategy acceptance, production
       qualification, broker approval, or live-money authorization without
       independent evidence.

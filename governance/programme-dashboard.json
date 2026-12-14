@@ -7,7 +7,7 @@
     "sustaining_security_and_governance": 5
   },
   "dashboard_freshness": {
-    "historical_records": "governance/release-state.json remains historical evidence and must not be rewritten to imitate current development state",
+    "historical_records": "Preserve the historical capture and imported pins in governance/release-state.json; fresh current_development measurements require separate labelled evidence and must never imitate a product release",
     "pr_rule": "Before merge, every PR must identify its affected NP milestones and reconcile their implementation, evidence, blockers and next_capability fields; a documentation-only PR must state why no milestone field changes are needed",
     "required_milestone_fields": [
       "implementation",
@@ -80,7 +80,7 @@
         "PR #133 provider-evidence binding in dataset admission",
         "PR #134 verified calendar intake builder",
         "PR #138 daily-candle reconciliation",
-        "PR #139 corporate-action lineage in the PIT research builder"
+        "PR #139 corporate-action adjustment and lineage in legacy history loading; coordinated PIT-builder integration remains pending"
       ],
       "id": "NP-02",
       "implementation": [
@@ -95,7 +95,9 @@
         "python/src/nirnay/data/verified_calendar.py",
         "python/src/nirnay/data/corporate_actions.py",
         "python/src/nirnay/data/pit_universe.py",
-        "python/src/nirnay/research/point_in_time.py"
+        "python/src/nirnay/research/point_in_time.py",
+        "python/src/nirnay/research/legacy_dataset.py",
+        "python/src/nirnay/research/reconcile.py"
       ],
       "next_capability": "D1/D2 strict dataset identity and manifest admission, then coordinated CA-PIT snapshots and W4 q schema v4 provenance; external evidence acquisition proceeds in parallel",
       "objective": "Qualified NSE daily market-data release reproducible from authorized raw captures by release ID",
@@ -124,10 +126,12 @@
         "python/src/nirnay/research/experiments/search_adapter.py",
         "python/src/nirnay/research/experiments/store.py",
         "python/src/nirnay/research/experiments/xs_search.py",
+        "python/src/nirnay/research/experiments/parameter_search.py",
         "python/src/nirnay/research/research_jobs.py",
         "python/src/nirnay/research/alpha_search.py",
         "python/src/nirnay/research/features/registry.py",
         "python/src/nirnay/research/features/lineage.py",
+        "python/src/nirnay/research/features/_common.py",
         "python/src/nirnay/research/strategies/registry.py",
         "python/src/nirnay/research/strategies/cross_sectional.py",
         "python/src/nirnay/research/validation/__init__.py"
@@ -244,7 +248,8 @@
         "NP-07"
       ],
       "evidence": [
-        "No independent acceptance recorded; self-approval prohibited"
+        "No independent acceptance recorded; self-approval prohibited",
+        "PR #145 exact-commit baseline and hosted-runner evidence boundaries corrected; independent assessment remains outstanding"
       ],
       "id": "NP-08",
       "implementation": [
@@ -269,7 +274,8 @@
       ],
       "id": "NP-09",
       "implementation": [
-        "docs/execution-compliance.md"
+        "docs/engineering/product-scope.md",
+        "docs/engineering/compliance-map.md"
       ],
       "next_capability": "Approval evidence register entries only when documents exist",
       "objective": "G9 broker and regulatory authorization on file",
@@ -317,11 +323,6 @@
     }
   ],
   "next_pr_sequence": [
-    {
-      "acceptance": "One accurate current programme state with a durable dashboard-freshness rule",
-      "id": "A",
-      "objective": "Refresh programme dashboard and stale governance records"
-    },
     {
       "acceptance": "Identity-bound dataset releases with fail-closed digest, registry, provider and point-in-time checks",
       "id": "B",

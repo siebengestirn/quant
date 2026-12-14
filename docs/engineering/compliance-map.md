@@ -49,7 +49,7 @@ generation is adopted voluntarily following EO 14028 practice.
 | PO.5 environments | Separate research/data/identity/provider/execution authorities; disposable test databases only |
 | PS.1 protect code | Git repository with signed merge history via GitHub PRs; no direct main pushes |
 | PS.2 integrity info | `scripts/generate_sbom.py` CycloneDX SBOM: pinned Python set, probed native versions, OS/compiler/build provenance, dependency graph, optional artifact SHA-256 (SBOM-02) |
-| PS.3 archive provenance | Release-state evidence records, exact-head test logs, tagged baseline |
+| PS.3 archive provenance | Release-state evidence records, exact-head test logs, exact-commit baseline |
 | PW.1 design and PW.2 review | Architecture docs under `docs/architecture/`; PR self-review checklist |
 | PW.4 acquire/create securely | Pinned dependencies only; no unpinned installs in the test environment |
 | PW.6 compiler options | ASan/UBSan and TSan lanes, hardened release builds |
@@ -63,7 +63,8 @@ generation is adopted voluntarily following EO 14028 practice.
 - Independent verification (SA-11(3), G3/G8) requires an external
   assessor; Indian channels are CERT-In empanelled auditors or
   STQC-ecosystem independent testing. Self-review never substitutes.
-- Hosted native-q and hosted TSan evidence require governed runners.
+- Hosted native-q requires the licensed, governed `quant-native-q` runner;
+  hosted TSan runs separately on `ubuntu-latest` in the core CI workflow.
 - Dependency vulnerability scanning runs in CI via pinned pip-audit
   over the pinned constraints (TD-055); native-dependency scanning
   beyond version recording remains future work.
