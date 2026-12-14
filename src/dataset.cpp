@@ -1218,8 +1218,13 @@ DatasetVerification VerifyDatasetRawCaptures(
       return block("required raw capture digest is missing: " + symbol);
     std::string capture;
     if (!ReadContentCapture(
-            raw_capture_root, raw->as_string(), &capture, &parse_error))
-      return block("raw capture rejected for " + symbol + ": " + parse_error);
+            raw_capture_root, raw->as_string(), &capture, &parse_error)) {
+      std::string message = "raw capture rejected for ";
+      message += symbol;
+      message += ": ";
+      message += parse_error;
+      return block(message);
+    }
   }
   close(root_fd);
   root_fd = -1;
