@@ -81,7 +81,8 @@
         "PR #134 verified calendar intake builder",
         "PR #138 daily-candle reconciliation",
         "PR #139 corporate-action adjustment and lineage in legacy history loading; coordinated PIT-builder integration remains pending",
-        "PR #146 strict signed dataset admission with v2 multi-instrument identity proofs, content-addressed evidence and calendar/action revision verification; external data qualification remains outstanding"
+        "PR #146 strict signed dataset admission with v2 multi-instrument identity proofs, content-addressed evidence and calendar/action revision verification; external data qualification remains outstanding",
+        "Local follow-up binds evidence scope/role and publisher key, recomputes observation and non-revised action lineage, and adds native multi-proof/raw-capture checks; revised PIT action-chain coordination remains C"
       ],
       "id": "NP-02",
       "implementation": [
@@ -101,9 +102,12 @@
         "python/src/nirnay/research/reconcile.py",
         "python/src/nirnay/research/cli.py",
         "contracts/dataset-identity-v2.schema.json",
-        "tests/research/test_market_pipeline.py"
+        "tests/research/test_market_pipeline.py",
+        "include/quant.hpp",
+        "src/dataset.cpp",
+        "tests/tests.cpp"
       ],
-      "next_capability": "CA-PIT coordinated identity, universe, calendar and corporate-action snapshots, then W4 q schema v4 provenance; external evidence acquisition proceeds in parallel",
+      "next_capability": "C: coordinated revised corporate-action lineage and remaining PIT identity/universe/calendar snapshots, then q schema v4 provenance; external evidence acquisition proceeds in parallel",
       "objective": "Qualified NSE daily market-data release reproducible from authorized raw captures by release ID",
       "status": "IN_PROGRESS_LOCAL_AUTHORITATIVE_DATA_EXTERNAL"
     },

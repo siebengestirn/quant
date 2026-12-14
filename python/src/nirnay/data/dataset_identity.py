@@ -134,8 +134,19 @@ def registry_revision_from_dict(document: object) -> RegistryRevision:
     if not isinstance(document, Mapping):
         raise ValueError("instrument registry revision must be an object")
     body = document.get("revision", document)
-    if not isinstance(body, Mapping):
+    if not isinstance(body, Mapping) or (
+        body is not document and set(document) != {"revision"}
+    ):
         raise ValueError("instrument registry revision envelope is invalid")
+    expected_fields = {
+        "records",
+        "identity_contract_digest",
+        "registry_revision_digest",
+        "resolver_algorithm_version",
+        "registry_version",
+    }
+    if set(body) != expected_fields:
+        raise ValueError("instrument registry revision fields are invalid")
     records = body.get("records")
     if not isinstance(records, list):
         raise ValueError("instrument registry records must be a list")
@@ -290,6 +301,23 @@ def read_identity_sidecar_v2(
         raise ValueError("dataset identity v2 sidecar has an invalid shape")
     if payload["schema_version"] != SIDECAR_VERSION_V2:
         raise ValueError("unsupported dataset identity sidecar version")
+    calendar = payload["calendar"]
+    actions = payload["corporate_actions"]
+    if not isinstance(calendar, Mapping) or set(calendar) != {
+        "captured_at",
+        "document_digest",
+        "source_reference",
+        "source_sha256",
+    }:
+        raise ValueError("dataset identity calendar binding is invalid")
+    if not isinstance(actions, Mapping) or set(actions) != {
+        "event_count",
+        "ledger_digest",
+        "source_sha256",
+    }:
+        raise ValueError("dataset identity corporate-action binding is invalid")
+    if type(actions["event_count"]) is not int or actions["event_count"] < 0:
+        raise ValueError("dataset identity corporate-action count is invalid")
     if payload["dataset_manifest_bytes_sha256"] != sha256_hex(
         manifest_path.read_bytes()
     ):

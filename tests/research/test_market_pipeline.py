@@ -18,7 +18,11 @@ from test_dataset_admission import _dimensions, _record
 from test_instrument_identity import registry_fixture, replace_revision
 
 from nirnay.contracts.provider_evidence import ProviderEvidenceEntry
-from nirnay.data.corporate_actions import load_ledger
+from nirnay.data.corporate_actions import (
+    ActionEvent,
+    event_payload,
+    load_ledger,
+)
 from nirnay.data.dataset_identity import (
     DatasetIdentityEvidence,
     _v2_digest,
@@ -1093,7 +1097,9 @@ def _entry(
     size: int,
     reference: str,
     provider: str,
+    role: str,
     *,
+    report_digest: str | None = None,
     qualified: bool = True,
 ) -> ProviderEvidenceEntry:
     return ProviderEvidenceEntry(
@@ -1113,12 +1119,16 @@ def _entry(
         decoded_bytes=size,
         validation_status="VERIFIED" if qualified else "UNVERIFIED",
         reconciliation_status="PASS" if qualified else "NOT_RUN",
-        reconciliation_report_digest=hashlib.sha256(
-            f"report:{reference}".encode()
-        ).hexdigest(),
+        reconciliation_report_digest=(
+            report_digest
+            if report_digest is not None
+            else hashlib.sha256(f"report:{reference}".encode()).hexdigest()
+        ),
         parent_artifact_digests=(),
         revision=1,
         supersedes=None,
+        dataset_scope=dict(SCOPE),
+        evidence_role=role,
     )
 
 
@@ -1128,7 +1138,11 @@ def _bundle(
     signed: bool = True,
     wrong_calendar: bool = False,
     invalid_feature: bool = False,
+    future_observation: bool = False,
+    with_action: bool = False,
+    revised_action: bool = False,
 ) -> SimpleNamespace:
+    """Build synthetic MARKET-boundary mechanics, never external evidence."""
     inputs = tmp_path / "inputs"
     captures = tmp_path / "captures"
     captures.mkdir(parents=True)
@@ -1149,14 +1163,16 @@ def _bundle(
     records = []
     for record in original_revision.records:
         document = record.as_dict()
-        if record.record_kind == "LISTING":
-            document["source_digest"] = listing_digest
+        document["source_digest"] = listing_digest
         records.append(document)
     revision = replace_revision(original_revision, records)
     registry_bytes = canonical_bytes({"revision": revision.as_dict()})
     registry_path = inputs / "registry.json"
     registry_digest = _write(registry_path, registry_bytes)
     payloads[registry_digest] = registry_bytes
+    proof = resolve_provider_instrument(
+        revision, "upstox", "TEST_KEY", SESSION, RECEIVED
+    )
 
     calendar_date = SESSION
     if wrong_calendar:
@@ -1167,8 +1183,54 @@ def _bundle(
     calendar_digest = _write(calendar_path, calendar_bytes)
     payloads[calendar_digest] = calendar_bytes
 
+    action_evidence_digest: str | None = None
+    pit_actions: list[CorporateAction] = []
+    action_events: list[ActionEvent] = []
+    if with_action:
+        action_evidence_digest = capture(
+            "action-evidence", b'{"synthetic":"two-for-one-split"}'
+        )
+        pit_actions.append(
+            CorporateAction(
+                action_id="CA1",
+                instrument_id=proof.canonical_instrument_id,
+                kind="split",
+                announced_at_ns=RECEIVED - 3,
+                effective_date=date(2026, 12, 1),
+                recorded_at_ns=RECEIVED - 1,
+                source_retrieved_at_ns=RECEIVED - 2,
+                source_id="strict-action-source",
+                source_sha256=action_evidence_digest,
+                share_ratio_numerator=2,
+                share_ratio_denominator=1,
+            )
+        )
+        action_events.append(
+            ActionEvent(
+                corporate_action_id="CA1",
+                canonical_instrument_id=proof.canonical_instrument_id,
+                action_type="SPLIT",
+                announcement_timestamp="2026-11-11T04:39:58Z",
+                record_date=None,
+                ex_date="2026-12-01",
+                effective_date="2026-12-01",
+                payment_date=None,
+                ratio=2.0,
+                cash_amount=None,
+                currency=None,
+                successor_instrument_id=None,
+                source="strict-action-source",
+                source_digest=action_evidence_digest,
+                observed_at="2026-11-11T04:39:59Z",
+                revision=2 if revised_action else 1,
+                adjustment_version="strict-actions-v1",
+                ingested_at="2026-11-11T04:40:00Z",
+            )
+        )
     action_path = inputs / "actions.json"
-    action_bytes = canonical_json({"events": []})
+    action_bytes = canonical_bytes(
+        {"events": [event_payload(item) for item in action_events]}
+    )
     action_digest = _write(action_path, action_bytes)
     payloads[action_digest] = action_bytes
     action_ledger = load_ledger(action_path)
@@ -1180,16 +1242,15 @@ def _bundle(
         "valid_from": "2026-01-01",
         "valid_to": None,
         "recorded_at_ns": RECEIVED - 1,
-        "source_id": "synthetic-universe-source",
+        "source_id": "strict-universe-source",
         "source_sha256": membership_digest,
         "supersedes_membership_id": None,
         "status": "active",
     }
-    proof = resolve_provider_instrument(
-        revision, "upstox", "TEST_KEY", SESSION, RECEIVED
-    )
     universe_record["instrument_id"] = proof.canonical_instrument_id
-    universe_bytes = canonical_bytes({"records": [universe_record]})
+    universe_bytes = canonical_bytes(
+        {"universe_version": "strict-universe-v1", "records": [universe_record]}
+    )
     universe_digest = capture("universe", universe_bytes)
 
     event = MarketEvent(
@@ -1203,7 +1264,7 @@ def _bundle(
         received_utc_ns=RECEIVED,
         received_monotonic_ns=1,
         local_sequence=1,
-        source_timestamp_ns=RECEIVED,
+        source_timestamp_ns=RECEIVED + int(future_observation),
         source_timestamp_semantics="synthetic_provider_time",
         last_trade_time_ns=RECEIVED,
         last_trade_time_semantics="synthetic_trade_time",
@@ -1240,7 +1301,7 @@ def _bundle(
         membership_digest,
     )
     reference = PITReferenceData(
-        [listing], universe_memberships=[membership]
+        [listing], actions=pit_actions, universe_memberships=[membership]
     )
     feature_lineage = None
     if invalid_feature:
@@ -1278,32 +1339,47 @@ def _bundle(
         ),
     )
 
-    for digest, payload in payloads.items():
-        _write(captures / f"{digest}.bin", payload)
-    providers = {
-        event_digest: "upstox",
-        frame_digest: "upstox",
+    providers = {event_digest: "upstox", frame_digest: "upstox"}
+    roles = {
+        event_digest: "MARKET_OBSERVATION",
+        frame_digest: "MARKET_OBSERVATION",
+        listing_digest: "REGISTRY",
+        registry_digest: "REGISTRY",
+        calendar_digest: "CALENDAR",
+        action_digest: "CORPORATE_ACTION",
+        universe_digest: "UNIVERSE",
+        membership_digest: "UNIVERSE",
     }
-    entries = [
-        _entry(
-            digest,
-            len(payload),
-            f"strict-source-{index}",
-            providers.get(digest, "NSE"),
-        )
-        for index, (digest, payload) in enumerate(payloads.items(), 1)
-    ]
-    evidence_ledger = ProviderEvidenceLedger(entries)
-    evidence_path = tmp_path / "provider-evidence.json"
-    evidence_path.write_bytes(
-        canonical_json(
+    if action_evidence_digest is not None:
+        roles[action_evidence_digest] = "CORPORATE_ACTION"
+
+    def evidence_entry(
+        digest: str, reference: str, role: str
+    ) -> ProviderEvidenceEntry:
+        report = canonical_json(
             {
-                "schema_version": 1,
-                "entries": [entry.to_dict() for entry in entries],
-                "register_digest": evidence_ledger.digest,
+                "schema_version": "synthetic-reconciliation-v1",
+                "status": "PASS",
+                "source_sha256": digest,
+                "dataset_scope": dict(SCOPE),
+                "knowledge_time_ns": RECEIVED,
             }
         )
-    )
+        report_digest = capture(f"report:{reference}", report)
+        return _entry(
+            digest,
+            len(payloads[digest]),
+            reference,
+            providers.get(digest, "NSE"),
+            role,
+            report_digest=report_digest,
+        )
+
+    entries = [
+        evidence_entry(digest, f"strict-source-{index}", roles[digest])
+        for index, digest in enumerate(list(payloads), 1)
+    ]
+    evidence_path = tmp_path / "provider-evidence.json"
     binding = bind_published_dataset(dataset_dir)
     record = _record()
     record["dataset"].update(
@@ -1330,6 +1406,7 @@ def _bundle(
         dimension["as_of_ns"] = RECEIVED
     record["release"].update(
         {
+            "publication_identity": "strict-test-publisher",
             "dataset_id": binding["dataset_id"],
             "dataset_version": binding["dataset_version"],
             "manifest_sha256": binding["dataset_manifest_sha256"],
@@ -1373,13 +1450,12 @@ def _bundle(
     )
     coverage_digest = capture("coverage-certificate", coverage_bytes)
     record["coverage"]["certificate_sha256"] = coverage_digest
-    for label, digest in (
-        ("rights-evidence", rights_digest),
-        ("coverage-evidence", coverage_digest),
-    ):
-        payload = payloads[digest]
+    entries.append(evidence_entry(rights_digest, "rights-evidence", "RIGHTS"))
+    entries.append(
+        evidence_entry(coverage_digest, "coverage-evidence", "COVERAGE")
+    )
+    for digest, payload in payloads.items():
         _write(captures / f"{digest}.bin", payload)
-        entries.append(_entry(digest, len(payload), label, "NSE"))
     evidence_ledger = ProviderEvidenceLedger(entries)
     evidence_path.write_bytes(
         canonical_json(
@@ -1403,6 +1479,7 @@ def _bundle(
         revision=revision,
         evidence_ledger=evidence_ledger,
         trusted=trusted,
+        signer=signer,
         captures=captures,
         registry_path=registry_path,
         evidence_path=evidence_path,
@@ -1457,6 +1534,21 @@ def test_signed_identity_bound_release_is_admitted_and_schema_valid(
         Resource.from_contents(registry_schema),
     )
     Draft202012Validator(schema, registry=registry).validate(sidecar)
+
+
+def test_non_revised_corporate_action_lineage_is_recomputed(
+    tmp_path: Path,
+) -> None:
+    bundle = _bundle(tmp_path, with_action=True)
+    assert bundle.rows[0].action_lineage == ("CA1",)
+    assert bundle.rows[0].split_price_factor_num == 1
+    assert bundle.rows[0].split_price_factor_den == 2
+    assert _admit(bundle)["verification_status"] == "verified_internal_integrity"
+    revised = _bundle(
+        tmp_path / "revised", with_action=True, revised_action=True
+    )
+    with pytest.raises(DatasetAdmissionError, match="coordinated producer"):
+        _admit(revised)
 
 
 def test_cli_admission_uses_the_same_strict_evidence_boundary(
@@ -1597,12 +1689,20 @@ def test_detached_declarations_duplicates_and_universe_semantics_are_checked(
     tmp_path: Path,
 ) -> None:
     tampered = _bundle(tmp_path / "declaration")
-    tampered.record["rights"]["review_date"] = "2026-11-12"
+    tampered.record["rights"]["retention_period"] = "P91D"
     tampered.admission_path.write_text(
         json.dumps(tampered.record, sort_keys=True)
     )
     with pytest.raises(DatasetAdmissionError, match="evidence document differs"):
         _admit(tampered)
+
+    future_rights = _bundle(tmp_path / "future-rights")
+    future_rights.record["rights"]["review_date"] = "2026-11-12"
+    future_rights.admission_path.write_text(
+        json.dumps(future_rights.record, sort_keys=True)
+    )
+    with pytest.raises(DatasetAdmissionError, match="rights review"):
+        _admit(future_rights)
 
     duplicate = _bundle(tmp_path / "duplicate")
     identifiers = duplicate.record["provider_evidence"]["entry_ids"]
@@ -1618,7 +1718,7 @@ def test_detached_declarations_duplicates_and_universe_semantics_are_checked(
     wrong_record = dict(
         universe.universe_record, instrument_id="NSE-CASH-substituted"
     )
-    with pytest.raises(DatasetAdmissionError, match="identity, validity or source"):
+    with pytest.raises(DatasetAdmissionError, match="unique point-in-time"):
         _verify_universe_row(row, [wrong_record], "strict-universe")
 
 
@@ -1643,3 +1743,65 @@ def test_missing_sidecar_and_missing_capture_are_rejected(tmp_path: Path) -> Non
     (capture.captures / f"{digest}.bin").unlink()
     with pytest.raises(DatasetAdmissionError, match="source capture is missing"):
         _admit(capture)
+
+
+def test_scoped_evidence_publisher_and_observation_boundaries(
+    tmp_path: Path,
+) -> None:
+    unscoped = _bundle(tmp_path / "unscoped")
+    entries = [
+        replace(
+            entry,
+            dataset_scope=None,
+            evidence_role=None,
+        )
+        for entry in unscoped.evidence_ledger.entries
+    ]
+    unscoped.evidence_ledger = ProviderEvidenceLedger(entries)
+    unscoped.record["provider_evidence"] = {
+        "register_digest": unscoped.evidence_ledger.digest,
+        "entry_ids": [entry.entry_id for entry in entries],
+    }
+    unscoped.admission_path.write_text(
+        json.dumps(unscoped.record, sort_keys=True)
+    )
+    with pytest.raises(DatasetAdmissionError, match="scope or artifact role"):
+        _admit(unscoped)
+
+    wrong_key = _bundle(tmp_path / "publisher")
+    wrong_key.record["release"]["publication_identity"] = "other-publisher"
+    wrong_key.admission_path.write_text(
+        json.dumps(wrong_key.record, sort_keys=True)
+    )
+    with pytest.raises(DatasetAdmissionError, match="publication identity"):
+        _admit(wrong_key)
+
+    future = _bundle(tmp_path / "observation", future_observation=True)
+    with pytest.raises(DatasetAdmissionError, match="observation time exceeds"):
+        _admit(future)
+
+
+def test_unrelated_identity_proof_cannot_cover_or_extend_a_release(
+    tmp_path: Path,
+) -> None:
+    bundle = _bundle(tmp_path)
+    unrelated = resolve_provider_instrument(
+        bundle.revision, "upstox", "TEST_KEY", SESSION, RECEIVED - 1
+    )
+    path = bundle.dataset_dir / "identity.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["identity_resolution_proofs"].append(unrelated.as_dict())
+    payload["identity_resolution_proofs"].sort(
+        key=lambda item: (
+            item["provider"],
+            item["provider_instrument_id"],
+            item["market_date"],
+            item["known_at_utc_ns"],
+            item["canonical_instrument_id"],
+            item["listing_id"],
+        )
+    )
+    path.write_text(json.dumps(payload, sort_keys=True) + "\n")
+    _rewrite_sidecar(bundle)
+    with pytest.raises(DatasetAdmissionError, match="unused or substituted proofs"):
+        _admit(bundle)

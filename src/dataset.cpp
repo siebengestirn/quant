@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iterator>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -240,6 +241,56 @@ std::string ReadFdAll(int fd, std::string* error) {
       return out;
     out.append(buffer, static_cast<size_t>(count));
   }
+}
+
+int OpenDatasetRoot(const std::string& path, std::string* error) {
+  const int fd =
+      open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0 && error)
+    *error = "snapshot directory is missing or redirected";
+  return fd;
+}
+
+bool ReadDatasetObject(int root_fd,
+                       const std::string& name,
+                       std::string* content,
+                       std::string* error) {
+  const int fd = OpenDatasetObject(root_fd, name.c_str(), error);
+  if (fd < 0)
+    return false;
+  std::string read_error;
+  *content = ReadFdAll(fd, &read_error);
+  close(fd);
+  if (!read_error.empty()) {
+    if (error)
+      *error = read_error;
+    return false;
+  }
+  return true;
+}
+
+bool ReadContentCapture(const std::string& root,
+                        const std::string& digest,
+                        std::string* content,
+                        std::string* error) {
+  if (!LowerHex(digest)) {
+    if (error)
+      *error = "source capture digest is malformed";
+    return false;
+  }
+  const int root_fd = OpenDatasetRoot(root, error);
+  if (root_fd < 0)
+    return false;
+  const bool ok = ReadDatasetObject(root_fd, digest + ".bin", content, error);
+  close(root_fd);
+  if (!ok)
+    return false;
+  if (Sha256Hex(*content) != digest) {
+    if (error)
+      *error = "source capture byte digest mismatch: " + digest;
+    return false;
+  }
+  return true;
 }
 
 bool WriteDatasetObject(int root_fd,
@@ -1103,6 +1154,80 @@ DatasetVerification VerifyDataset(const std::string& history_dir,
   return result;
 }
 
+DatasetVerification VerifyDatasetRawCaptures(
+    const std::string& history_dir,
+    const DatasetExpectations& expected,
+    const std::string& raw_capture_root,
+    std::string* error) {
+  DatasetVerification result = VerifyDataset(history_dir, &expected, error);
+  if (result.status != DatasetStatus::kComplete)
+    return result;
+  int root_fd = -1;
+  auto block = [&](const std::string& reason) {
+    if (root_fd >= 0)
+      close(root_fd);
+    root_fd = -1;
+    result.status = DatasetStatus::kBlocked;
+    result.errors.push_back(reason);
+    if (error)
+      *error = reason;
+    return result;
+  };
+  const std::string active_dir = ActiveHistoryDirectory(history_dir);
+  if (active_dir.empty())
+    return block("active history generation pointer is invalid");
+  root_fd = OpenDatasetRoot(active_dir, error);
+  if (root_fd < 0) {
+    const std::string reason = error == nullptr ? "" : *error;
+    return block(reason.empty() ? "cannot pin snapshot directory" : reason);
+  }
+  std::set<std::string> allowed_names = {
+      kContractFile, kManifestFile, "identity.json"};
+  for (const auto& [symbol, key] : expected.storage_keys) {
+    (void)symbol;
+    allowed_names.insert(key + ".csv");
+  }
+  std::error_code filesystem_error;
+  for (const auto& entry :
+       std::filesystem::directory_iterator(active_dir, filesystem_error)) {
+    const std::string name = entry.path().filename().string();
+    if (allowed_names.find(name) == allowed_names.end() ||
+        !std::filesystem::is_regular_file(entry.symlink_status())) {
+      return block(
+          "snapshot contains an unmanifested or redirected artifact: " + name);
+    }
+  }
+  if (filesystem_error)
+    return block("snapshot directory cannot be enumerated safely");
+  std::string manifest_bytes;
+  std::string parse_error;
+  if (!ReadDatasetObject(root_fd, kManifestFile, &manifest_bytes, &parse_error))
+    return block(parse_error);
+  Json manifest;
+  if (!Json::Parse(manifest_bytes, &manifest, &parse_error) ||
+      manifest.type() != Json::Type::kObject)
+    return block("dataset manifest invalid: " + parse_error);
+  const Json* files = manifest.Find("files");
+  if (files == nullptr || files->type() != Json::Type::kObject)
+    return block("dataset manifest files must be an object");
+  for (const std::string& symbol : expected.symbols) {
+    const Json* entry = files->Find(symbol);
+    const Json* raw = entry == nullptr ? nullptr : entry->Find("raw_digest");
+    if (raw == nullptr || raw->type() != Json::Type::kString ||
+        !LowerHex(raw->as_string()))
+      return block("required raw capture digest is missing: " + symbol);
+    std::string capture;
+    if (!ReadContentCapture(
+            raw_capture_root, raw->as_string(), &capture, &parse_error))
+      return block("raw capture rejected for " + symbol + ": " + parse_error);
+  }
+  close(root_fd);
+  root_fd = -1;
+  if (error)
+    error->clear();
+  return result;
+}
+
 namespace {
 
 constexpr const char* kIdentitySidecarFile = "identity.json";
@@ -1202,6 +1327,252 @@ bool VerifyDatasetIdentitySidecar(const std::string& history_dir,
                exception.what();
     return false;
   }
+}
+
+bool VerifyDatasetIdentitySidecarV2(
+    const std::string& history_dir,
+    const DatasetExpectations& expected,
+    const std::vector<ResolutionProof>& required_proofs,
+    const RegistryRevision& revision,
+    const std::string& raw_capture_root,
+    std::string* error) {
+  auto fail = [error](const std::string& reason) {
+    if (error)
+      *error = reason;
+    return false;
+  };
+  if (required_proofs.empty())
+    return fail("dataset identity v2 requires resolution proofs");
+  if (expected.generated_at_ms < 0 ||
+      expected.generated_at_ms > std::numeric_limits<int64_t>::max() / 1000000)
+    return fail("dataset knowledge boundary is invalid");
+  const DatasetVerification verification =
+      VerifyDataset(history_dir, &expected, error);
+  if (verification.status != DatasetStatus::kComplete)
+    return fail("dataset failed internal integrity verification");
+  if (!ValidateRegistryRevision(revision, error))
+    return false;
+  const std::string active_dir = ActiveHistoryDirectory(history_dir);
+  if (active_dir.empty())
+    return fail("active history generation pointer is invalid");
+  std::string open_error;
+  const int root_fd = OpenDatasetRoot(active_dir, &open_error);
+  if (root_fd < 0)
+    return fail(open_error);
+  std::string sidecar_bytes;
+  std::string manifest_bytes;
+  const bool read_ok =
+      ReadDatasetObject(
+          root_fd, kIdentitySidecarFile, &sidecar_bytes, &open_error) &&
+      ReadDatasetObject(root_fd, kManifestFile, &manifest_bytes, &open_error);
+  close(root_fd);
+  if (!read_ok)
+    return fail(open_error);
+  Json document;
+  if (!Json::Parse(sidecar_bytes, &document, &open_error) ||
+      document.type() != Json::Type::kObject)
+    return fail("dataset identity v2 sidecar is malformed: " + open_error);
+  static const std::set<std::string> sidecar_fields = {
+      "schema_version",
+      "dataset_manifest_bytes_sha256",
+      "identity_contract_digest",
+      "registry_revision_digest",
+      "registry_source_sha256",
+      "identity_resolution_proofs",
+      "calendar",
+      "corporate_actions",
+      "identity_sidecar_digest"};
+  if (document.object().size() != sidecar_fields.size() ||
+      std::ranges::any_of(document.object(), [](const auto& item) {
+        return sidecar_fields.find(item.first) == sidecar_fields.end();
+      }))
+    return fail("dataset identity v2 sidecar has an invalid shape");
+  const Json* schema = document.Find("schema_version");
+  const Json* manifest_digest = document.Find("dataset_manifest_bytes_sha256");
+  const Json* contract = document.Find("identity_contract_digest");
+  const Json* revision_digest = document.Find("registry_revision_digest");
+  const Json* registry_source = document.Find("registry_source_sha256");
+  const Json* sidecar_digest = document.Find("identity_sidecar_digest");
+  if (schema == nullptr || schema->as_string() != "dataset-identity-v2" ||
+      manifest_digest == nullptr || contract == nullptr ||
+      revision_digest == nullptr || registry_source == nullptr ||
+      sidecar_digest == nullptr ||
+      manifest_digest->as_string() != Sha256Hex(manifest_bytes) ||
+      contract->as_string() != InstrumentContractDigest() ||
+      revision_digest->as_string() != revision.registry_revision_digest ||
+      !LowerHex(registry_source->as_string()) ||
+      !LowerHex(sidecar_digest->as_string()))
+    return fail("dataset identity v2 manifest or registry binding mismatch");
+  Json::Object unsigned_document = document.object();
+  unsigned_document.erase("identity_sidecar_digest");
+  if (sidecar_digest->as_string() !=
+      Sha256Hex(InstrumentCanonicalJson(Json::ObjectValue(unsigned_document))))
+    return fail("dataset identity v2 sidecar digest mismatch");
+
+  const Json* calendar = document.Find("calendar");
+  const Json* actions = document.Find("corporate_actions");
+  if (calendar == nullptr || actions == nullptr ||
+      calendar->type() != Json::Type::kObject ||
+      actions->type() != Json::Type::kObject ||
+      calendar->object().size() != 4 || actions->object().size() != 3)
+    return fail("dataset identity v2 source bindings are invalid");
+  static const std::set<std::string> calendar_fields = {
+      "captured_at", "document_digest", "source_reference", "source_sha256"};
+  static const std::set<std::string> action_fields = {
+      "event_count", "ledger_digest", "source_sha256"};
+  if (std::ranges::any_of(calendar->object(),
+                          [](const auto& item) {
+                            return calendar_fields.find(item.first) ==
+                                   calendar_fields.end();
+                          }) ||
+      std::ranges::any_of(actions->object(), [](const auto& item) {
+        return action_fields.find(item.first) == action_fields.end();
+      }))
+    return fail("dataset identity v2 source bindings are invalid");
+  const Json* calendar_captured = calendar->Find("captured_at");
+  const Json* calendar_digest = calendar->Find("document_digest");
+  const Json* calendar_reference = calendar->Find("source_reference");
+  const Json* calendar_source = calendar->Find("source_sha256");
+  const Json* action_count = actions->Find("event_count");
+  const Json* action_digest = actions->Find("ledger_digest");
+  const Json* action_source = actions->Find("source_sha256");
+  int64_t event_count = -1;
+  if (calendar_captured == nullptr || calendar_digest == nullptr ||
+      calendar_reference == nullptr || calendar_source == nullptr ||
+      action_count == nullptr || action_digest == nullptr ||
+      action_source == nullptr ||
+      calendar_captured->type() != Json::Type::kString ||
+      calendar_reference->type() != Json::Type::kString ||
+      calendar_captured->as_string().empty() ||
+      calendar_reference->as_string().empty() ||
+      !LowerHex(calendar_digest->as_string()) ||
+      !LowerHex(calendar_source->as_string()) ||
+      !LowerHex(action_digest->as_string()) ||
+      !LowerHex(action_source->as_string()) ||
+      !action_count->as_integer(&event_count) || event_count < 0)
+    return fail("dataset identity v2 source binding members are invalid");
+
+  std::string registry_bytes;
+  std::string calendar_bytes;
+  std::string action_bytes;
+  if (!ReadContentCapture(raw_capture_root,
+                          registry_source->as_string(),
+                          &registry_bytes,
+                          &open_error) ||
+      !ReadContentCapture(raw_capture_root,
+                          calendar_source->as_string(),
+                          &calendar_bytes,
+                          &open_error) ||
+      !ReadContentCapture(raw_capture_root,
+                          action_source->as_string(),
+                          &action_bytes,
+                          &open_error))
+    return fail("dataset identity source capture rejected: " + open_error);
+  Json registry_envelope;
+  if (!Json::Parse(registry_bytes, &registry_envelope, &open_error) ||
+      registry_envelope.type() != Json::Type::kObject ||
+      registry_envelope.object().size() != 1)
+    return fail("registry source envelope is invalid");
+  const Json* source_revision = registry_envelope.Find("revision");
+  RegistryRevision parsed_revision;
+  if (source_revision == nullptr ||
+      !ParseRegistryRevision(*source_revision, &parsed_revision, &open_error) ||
+      !ValidateRegistryRevision(parsed_revision, &open_error) ||
+      InstrumentCanonicalJson(
+          Json::ObjectValue(RegistryRevisionJson(parsed_revision))) !=
+          InstrumentCanonicalJson(
+              Json::ObjectValue(RegistryRevisionJson(revision))))
+    return fail("registry revision differs from its source capture");
+  Json calendar_document;
+  if (!Json::Parse(calendar_bytes, &calendar_document, &open_error) ||
+      calendar_document.type() != Json::Type::kObject)
+    return fail("calendar source capture is invalid");
+  const Json* actual_captured = calendar_document.Find("captured_at");
+  const Json* actual_calendar_digest = calendar_document.Find("digest");
+  const Json* actual_calendar_reference =
+      calendar_document.Find("source_reference");
+  if (actual_captured == nullptr || actual_calendar_digest == nullptr ||
+      actual_calendar_reference == nullptr ||
+      actual_captured->as_string() != calendar_captured->as_string() ||
+      actual_calendar_digest->as_string() != calendar_digest->as_string() ||
+      actual_calendar_reference->as_string() != calendar_reference->as_string())
+    return fail("calendar revision differs from its source capture");
+  Json action_document;
+  if (!Json::Parse(action_bytes, &action_document, &open_error) ||
+      action_document.type() != Json::Type::kObject ||
+      action_document.object().size() != 1)
+    return fail("corporate-action source capture is invalid");
+  const Json* action_events = action_document.Find("events");
+  if (action_events == nullptr || action_events->type() != Json::Type::kArray ||
+      action_events->array().size() != static_cast<size_t>(event_count))
+    return fail("corporate-action event count differs from its source capture");
+
+  std::vector<ResolutionProof> ordered = required_proofs;
+  std::sort(ordered.begin(),
+            ordered.end(),
+            [](const ResolutionProof& left, const ResolutionProof& right) {
+              return std::tie(left.provider,
+                              left.provider_instrument_id,
+                              left.market_date,
+                              left.known_at_utc_ns,
+                              left.canonical_instrument_id,
+                              left.listing_id) <
+                     std::tie(right.provider,
+                              right.provider_instrument_id,
+                              right.market_date,
+                              right.known_at_utc_ns,
+                              right.canonical_instrument_id,
+                              right.listing_id);
+            });
+  std::set<std::string> unique_proofs;
+  std::set<std::pair<std::string, std::string>> expected_coverage;
+  std::set<std::string> expected_instruments;
+  for (const auto& [symbol, instrument] : expected.instrument_ids) {
+    (void)symbol;
+    expected_instruments.insert(instrument);
+    for (const std::string& session : expected.sessions)
+      expected_coverage.insert({instrument, session});
+  }
+  std::set<std::pair<std::string, std::string>> actual_coverage;
+  std::set<std::string> actual_instruments;
+  for (const ResolutionProof& proof : ordered) {
+    const std::string canonical =
+        InstrumentCanonicalJson(Json::ObjectValue(ResolutionProofJson(proof)));
+    if (!unique_proofs.insert(canonical).second)
+      return fail("duplicate dataset identity resolution proof");
+    if (!VerifyResolutionProof(proof, revision, &open_error))
+      return fail("identity resolution proof mismatch: " + open_error);
+    if (proof.registry_revision_digest != revision.registry_revision_digest ||
+        proof.known_at_utc_ns > expected.generated_at_ms * 1000000)
+      return fail("identity proof uses a foreign revision or future knowledge");
+    actual_instruments.insert(proof.canonical_instrument_id);
+    if (!actual_coverage
+             .insert({proof.canonical_instrument_id, proof.market_date})
+             .second)
+      return fail("ambiguous dataset instrument/session identity proofs");
+  }
+  if (actual_instruments != expected_instruments ||
+      actual_coverage != expected_coverage)
+    return fail(
+        "identity proofs do not cover every dataset instrument/session");
+  const Json* proof_documents = document.Find("identity_resolution_proofs");
+  if (proof_documents == nullptr ||
+      proof_documents->type() != Json::Type::kArray ||
+      proof_documents->array().size() != ordered.size())
+    return fail("dataset identity proof coverage differs from the requirement");
+  for (size_t index = 0; index < ordered.size(); ++index) {
+    ResolutionProof parsed;
+    if (!ParseResolutionProof(
+            proof_documents->array()[index], &parsed, &open_error) ||
+        InstrumentCanonicalJson(
+            Json::ObjectValue(ResolutionProofJson(parsed))) !=
+            InstrumentCanonicalJson(
+                Json::ObjectValue(ResolutionProofJson(ordered[index]))))
+      return fail("dataset identity proofs are substituted or misordered");
+  }
+  if (error)
+    error->clear();
+  return true;
 }
 
 }
