@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, localcontext
 from typing import Any
 
@@ -294,6 +294,7 @@ class RegisteredForecast:
     as_of_utc_ns: int
     decision_utc_ns: int
     receipt: dict[str, Any]
+    _receipt_sha256: str = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.instruments, tuple) or any(
@@ -345,7 +346,7 @@ class RegisteredForecast:
             or set(self.receipt) != _RECEIPT_FIELDS
         ):
             raise ValueError("forecast receipt has missing or unknown fields")
-        content_hash(self.receipt)
+        object.__setattr__(self, "_receipt_sha256", content_hash(self.receipt))
 
     def scores_by_instrument(self) -> dict[str, float]:
         """Return scores in deterministic instrument order."""
@@ -672,6 +673,8 @@ def _revalidate_forecast(
 ) -> None:
     if not isinstance(forecast, RegisteredForecast):
         raise ValueError("forecast must be a RegisteredForecast")
+    if content_hash(forecast.receipt) != forecast._receipt_sha256:
+        raise ValueError("forecast receipt digest mismatch")
     receipt = forecast.receipt
     row = _registered_record(registry, receipt["experiment_id"])
     spec, params, declaration = _strategy_declaration(row)

@@ -800,3 +800,11 @@ def test_nonfinite_forecast_values_and_infeasible_sectors_reject(tmp_path):
             forecast,
             constraints=_constraints(sector_limits=sector_limits),
         )
+
+
+def test_mutable_receipt_tampering_is_detected_before_optimization(tmp_path):
+    registry = _registry(tmp_path)
+    forecast = _forecast(registry)
+    forecast.receipt["panel_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="receipt digest mismatch"):
+        _optimize(registry, forecast)
