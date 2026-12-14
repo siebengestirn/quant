@@ -647,6 +647,53 @@ def test_decimal_targets_execute_through_unchanged_paper_runner(tmp_path):
     assert result.ending_cash == plan.residual_cash
 
 
+def test_fractional_prices_preserve_decimal_quantities_in_paper(tmp_path):
+    registry = _registry(tmp_path, alpha=2.0)
+    prices = {
+        "asset-a": Decimal("100.10"),
+        "asset-b": Decimal("99.95"),
+        "asset-c": Decimal("100.20"),
+    }
+    plan = _optimize(
+        registry,
+        _forecast(registry),
+        capital=Decimal("10000.55"),
+        prices=prices,
+    )
+    first_day = date(2026, 1, 5)
+    second_day = date(2026, 1, 6)
+    rows = [
+        DailyBar(
+            instrument_id=name,
+            trade_date=day,
+            open=prices[name],
+            high=prices[name] + Decimal("1"),
+            low=prices[name] - Decimal("1"),
+            close=prices[name],
+        )
+        for day in (first_day, second_day)
+        for name in _panel()
+    ]
+    result = run_daily_paper(
+        rows,
+        {first_day: plan.paper_targets()},
+        config=PaperConfig(
+            starting_cash=plan.capital,
+            fee_bps=Decimal("0"),
+            spread_bps=Decimal("0"),
+            impact_bps=Decimal("0"),
+        ),
+    )
+    assert result.positions == tuple(
+        sorted(
+            (item.instrument_id, item.quantity)
+            for item in plan.positions
+            if item.quantity > 0
+        )
+    )
+    assert result.ending_cash == plan.residual_cash
+
+
 def test_integration_receipt_and_position_decisions_are_complete(tmp_path):
     registry = _registry(tmp_path, alpha=100.0)
     forecast = _forecast(registry)
