@@ -80,7 +80,8 @@
         "PR #133 provider-evidence binding in dataset admission",
         "PR #134 verified calendar intake builder",
         "PR #138 daily-candle reconciliation",
-        "PR #139 corporate-action adjustment and lineage in legacy history loading; coordinated PIT-builder integration remains pending"
+        "PR #139 corporate-action adjustment and lineage in legacy history loading; coordinated PIT-builder integration remains pending",
+        "PR #146 strict signed dataset admission with v2 multi-instrument identity proofs, content-addressed evidence and calendar/action revision verification; external data qualification remains outstanding"
       ],
       "id": "NP-02",
       "implementation": [
@@ -97,9 +98,12 @@
         "python/src/nirnay/data/pit_universe.py",
         "python/src/nirnay/research/point_in_time.py",
         "python/src/nirnay/research/legacy_dataset.py",
-        "python/src/nirnay/research/reconcile.py"
+        "python/src/nirnay/research/reconcile.py",
+        "python/src/nirnay/research/cli.py",
+        "contracts/dataset-identity-v2.schema.json",
+        "tests/research/test_market_pipeline.py"
       ],
-      "next_capability": "D1/D2 strict dataset identity and manifest admission, then coordinated CA-PIT snapshots and W4 q schema v4 provenance; external evidence acquisition proceeds in parallel",
+      "next_capability": "CA-PIT coordinated identity, universe, calendar and corporate-action snapshots, then W4 q schema v4 provenance; external evidence acquisition proceeds in parallel",
       "objective": "Qualified NSE daily market-data release reproducible from authorized raw captures by release ID",
       "status": "IN_PROGRESS_LOCAL_AUTHORITATIVE_DATA_EXTERNAL"
     },
@@ -118,7 +122,8 @@
         "PR #135 feature registry and PR #137 strategy registry",
         "PR #136 grid-search acceptance integration",
         "PR #141 cross-sectional momentum scoring and PR #142 registered search",
-        "PR #144 registry-bound feature lineage"
+        "PR #144 registry-bound feature lineage",
+        "PR #146 research-job admission consumes the strict NP-02 evidence boundary; no strategy acceptance follows"
       ],
       "id": "NP-03",
       "implementation": [
@@ -323,11 +328,6 @@
     }
   ],
   "next_pr_sequence": [
-    {
-      "acceptance": "Identity-bound dataset releases with fail-closed digest, registry, provider and point-in-time checks",
-      "id": "B",
-      "objective": "D1/D2 strict dataset identity admission"
-    },
     {
       "acceptance": "Point-in-time consistent canonical datasets from one coordinated snapshot",
       "id": "C",

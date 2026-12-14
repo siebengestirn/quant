@@ -442,6 +442,10 @@ def run_job(
     admission: object = None,
     job_id: str | None = None,
     root: Path = ROOT,
+    registry_revision: object | None = None,
+    provider_evidence_ledger: object | None = None,
+    trusted_public_keys: dict[str, str] | None = None,
+    raw_capture_root: str | Path | None = None,
 ) -> JobRunResult:
     """Admit one published release, dry-run its command and append a run record.
 
@@ -470,7 +474,15 @@ def run_job(
     dataset_path = Path(dataset_dir).resolve()
     if not isinstance(admission, (str, Path)):
         raise DatasetAdmissionError("admission record must be a filesystem path")
-    admission_receipt = admit_published_dataset(dataset_path, admission)
+    admission_receipt = admit_published_dataset(
+        dataset_path,
+        admission,
+        provider_evidence_ledger=provider_evidence_ledger,
+        require_provider_evidence=True,
+        registry_revision=registry_revision,
+        trusted_public_keys=trusted_public_keys,
+        raw_capture_root=raw_capture_root,
+    )
     binding = bind_published_dataset(dataset_path)
     assert_dataset_binding(job, binding)
 

@@ -193,7 +193,11 @@ def test_run_job_registers_before_execution(monkeypatch, tmp_path) -> None:
             "constraint_sha256": "b" * 64,
         },
     )
-    monkeypatch.setattr(jobs, "admit_published_dataset", lambda dataset, record: admission)
+    monkeypatch.setattr(
+        jobs,
+        "admit_published_dataset",
+        lambda dataset, record, **kwargs: admission,
+    )
     monkeypatch.setattr(jobs, "bind_published_dataset", lambda dataset: binding)
     monkeypatch.setattr(jobs, "ExperimentRegistry", FakeRegistry)
     monkeypatch.setattr(jobs, "_execute", fake_execute)

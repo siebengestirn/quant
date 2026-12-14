@@ -20,6 +20,7 @@ from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 from nirnay.contracts.canonical_json import strict_json_loads
+from nirnay.data.dataset_identity import DatasetIdentityEvidence
 from nirnay.errors import ValidationError
 from nirnay.research.features.lineage import (
     FeatureLineage,
@@ -849,6 +850,7 @@ def write_dataset(
     parquet: bool = False,
     signer: DatasetSigner | None = None,
     signing_key_id: str | None = None,
+    identity_evidence: DatasetIdentityEvidence | None = None,
 ) -> Path:
     """Atomically publish one immutable dataset directory.
 
@@ -939,6 +941,21 @@ def write_dataset(
             stream.write(canonical_bytes(manifest_payload) + b"\n")
             stream.flush()
             os.fsync(stream.fileno())
+        if identity_evidence is not None:
+            from nirnay.data.dataset_identity import write_identity_sidecar_v2
+
+            identity_path = write_identity_sidecar_v2(
+                manifest_path,
+                identity_evidence.proofs,
+                identity_evidence.revision,
+                registry_source_path=identity_evidence.registry_source_path,
+                calendar_source_path=identity_evidence.calendar_source_path,
+                corporate_action_source_path=(
+                    identity_evidence.corporate_action_source_path
+                ),
+            )
+            with identity_path.open("rb") as stream:
+                os.fsync(stream.fileno())
         if signer is not None and signing_key_id is not None:
             manifest_bytes = canonical_bytes(manifest_payload)
             manifest_digest = hashlib.sha256(manifest_bytes).digest()
@@ -1075,9 +1092,13 @@ def verify_published_dataset(
     if signature_path.is_symlink():
         raise ValueError("dataset signature sidecar must not be a symlink")
     has_signature = signature_path.exists()
+    identity_path = root / "identity.json"
+    if identity_path.is_symlink():
+        raise ValueError("dataset identity sidecar must not be a symlink")
+    has_identity = identity_path.exists()
     expected_names = {"manifest.json", *artifacts.keys()} | (
         {"signature.json"} if has_signature else set()
-    )
+    ) | ({"identity.json"} if has_identity else set())
     if actual_names != expected_names:
         raise ValueError("dataset directory contains missing or unmanifested artifacts")
     allowed_names = {"events.jsonl", "events.parquet"}
@@ -1271,5 +1292,6 @@ def verify_published_dataset(
         "cryptographic_signature": signature_verified,
         "cryptographic_signature_verified": signature_verified,
         "signature_key_id": signature_key_id,
+        "identity_sidecar_present": has_identity,
         "quality_or_entitlement_certified": False,
     }

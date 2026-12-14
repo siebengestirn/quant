@@ -73,6 +73,13 @@
     {
       "class": "policy",
       "owner": "maintainer",
+      "path": "contracts/dataset-identity-v2.schema.json",
+      "purpose": "Multi-instrument dataset identity, registry, calendar and corporate-action revision contract",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
       "path": "contracts/executable-inventory-2026-11-29.json",
       "purpose": "Machine-readable project record at contracts/executable-inventory-2026-11-29.json",
       "retention": "current"
