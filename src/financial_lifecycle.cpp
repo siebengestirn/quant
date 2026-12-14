@@ -96,6 +96,21 @@ bool ValidateShape(const Reservation& reservation,
 
 }
 
+bool InitialEstimatedBuyReservation(int64_t order_quantity,
+                                    quant::Money authorized_turnover,
+                                    const quant::CostBreakdown& costs,
+                                    Reservation* out,
+                                    std::string* error) {
+  quant::Money required;
+  if (!quant::FeeInclusiveBuyCash(authorized_turnover, costs, &required, error))
+    return false;
+  int64_t required_paise = 0;
+  if (!required.TryPaise(&required_paise))
+    return Reject(error, "fee-inclusive BUY reservation is invalid");
+  return InitialReservation(
+      Side::kBuy, order_quantity, required_paise, 0, out, error);
+}
+
 bool InitialReservation(Side side,
                         int64_t order_quantity,
                         int64_t authorized_cash_paise,

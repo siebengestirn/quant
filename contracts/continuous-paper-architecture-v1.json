@@ -230,7 +230,7 @@
       "id": "NEG-ARCH-005"
     },
     {
-      "case": "accept a partial fill",
+      "case": "treat an unresolved or unaccounted partial fill as terminal",
       "expected_rejection": "FC-006",
       "id": "NEG-ARCH-006"
     },

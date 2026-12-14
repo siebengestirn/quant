@@ -191,7 +191,8 @@
     },
     {
       "blockers": [
-        "NP-02 authoritative calendar/data for session operation"
+        "NP-02 authoritative calendar/data for session operation",
+        "Qualified settlement calendar for actual DP settlement dates"
       ],
       "business_outcome": "Daily decision lifecycle rehearsed locally with independent ledger; no broker writes",
       "depends_on": [
@@ -200,15 +201,19 @@
         "NP-04"
       ],
       "evidence": [
-        "PR #126 daily paper runner: next-open target execution, Decimal accounting, schema-validated run records"
+        "PR #126 daily paper runner: next-open target execution, Decimal accounting, schema-validated run records",
+        "Local PR F: exact-integer scheduled charges, participation caps, partial fills, residual orders, opening price bands and deterministic replay; no broker qualification"
       ],
       "id": "NP-05",
       "implementation": [
         "python/src/nirnay/research/paper.py",
         "contracts/continuous-paper-architecture-v1.json",
-        "python/src/nirnay/resources/schemas/research/simulation-run-record.v1.schema.json"
+        "python/src/nirnay/resources/schemas/research/simulation-run-record.v1.schema.json",
+        "python/src/nirnay/finance/charges.py",
+        "contracts/broker-charge-schedule-v1.schema.json",
+        "docs/engineering/charge-model.md"
       ],
-      "next_capability": "Execution-realistic participation caps, partial fills, price/liquidity constraints, shared exact costs and restart/replay before continuous predeclared-session operation",
+      "next_capability": "Resume/restart verification, persistent multi-session operation and independent daily reconciliation across predeclared exchange sessions",
       "objective": "Continuous isolated paper/shadow operation across predeclared sessions with zero unexplained differences",
       "status": "IN_PROGRESS_LOCAL_DAILY_CORE"
     },
@@ -218,23 +223,29 @@
         "TD-045 authenticated snapshots",
         "TD-046 production verifier/transport",
         "TD-047 recovery/reconciliation",
-        "G9 broker approval"
+        "G9 broker approval",
+        "Qualified broker charge evidence and schedule-bound production order/risk envelopes"
       ],
       "business_outcome": "Every order traceable end-to-end with fee-inclusive accounting",
       "depends_on": [
         "NP-05"
       ],
       "evidence": [
-        "370 local execution checks historically; production broker qualification absent"
+        "370 local execution checks historically; production broker qualification absent",
+        "Local PR F: shared Python/C++ exact charge vectors, verifier-gated assessed boundary, fee-inclusive reservations and journal metadata replay; no real broker evidence"
       ],
       "id": "NP-06",
       "implementation": [
         "src/execution.cpp",
         "src/admission.cpp",
         "src/risk_authority.cpp",
-        "python/src/nirnay/research/paper.py"
+        "python/src/nirnay/research/paper.py",
+        "src/engine.cpp",
+        "src/financial_lifecycle.cpp",
+        "python/src/nirnay/finance/charges.py",
+        "docs/engineering/charge-model.md"
       ],
-      "next_capability": "Versioned exact-integer charge engine, then contract-note model/reconciliation and settlement evidence before external broker qualification",
+      "next_capability": "Contract-note model/reconciliation, settlement evidence and schedule-bound production order/risk envelopes before external broker qualification",
       "objective": "Production broker execution and reconciliation: authorization to ack to fills to fees to ledger to reconciliation, zero unexplained",
       "status": "BLOCKED_EXTERNAL_SUBSTRATE_LOCAL"
     },
@@ -348,11 +359,6 @@
     }
   ],
   "next_pr_sequence": [
-    {
-      "acceptance": "Consistent exact research, paper and financial costs with explicit estimated/assessed boundaries",
-      "id": "F",
-      "objective": "Shared exact-integer charge model"
-    },
     {
       "acceptance": "Independent trade-level and statement-level financial evidence comparison",
       "id": "G",

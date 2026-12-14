@@ -1,6 +1,7 @@
 #include "quant.hpp"
 
 #include "quant/instrument_identity.hpp"
+#include "financial_lifecycle.hpp"
 #include "upstox_readonly.hpp"
 
 #include <zlib.h>
@@ -510,7 +511,7 @@ void TestAccountingReplayIntegrity() {
   Journal journal;
   Check(journal.Open(path, &error), "replay journal opens");
   CostBreakdown costs;
-  costs.status = CalculationStatus::kCalculated;
+  costs.status = CalculationStatus::kEstimated;
   costs.brokerage = Money::FromPaise(0);
   costs.stt = Money::FromPaise(100);
   costs.exchange_fee = Money::FromPaise(31);
@@ -2104,7 +2105,7 @@ void TestExchangeCalendarAndPnlRecovery() {
   (void)engine.Evaluate(signal, quote, portfolio, now);
   Check(state->journal_sequence == 1, "initial risk session is durable");
   CostBreakdown costs;
-  costs.status = CalculationStatus::kCalculated;
+  costs.status = CalculationStatus::kEstimated;
   costs.brokerage = Money::FromPaise(0);
   costs.stt = Money::FromPaise(0);
   costs.exchange_fee = Money::FromPaise(0);
@@ -3150,6 +3151,299 @@ void TestCosts() {
         "status names are stable");
 }
 
+ChargeSchedule LoadSyntheticChargeSchedule() {
+  const std::string text = ReadBinaryFile(
+      "contracts/fixtures/"
+      "charge-schedule-upstox-nse-delivery-synthetic-v1.json");
+  ChargeSchedule schedule;
+  std::string error;
+  Check(LoadChargeSchedule(
+            text,
+            "95d76bee7282a2818caf0edf93346c58f3a6834567137258dac7ba1af22909ad",
+            &schedule,
+            &error),
+        "synthetic charge schedule loads with pinned digest: " + error);
+  return schedule;
+}
+
+ChargeContext SyntheticChargeContext(OrderSide side) {
+  ChargeContext context;
+  context.broker = "UPSTOX";
+  context.exchange = "NSE";
+  context.segment = "CASH_EQUITY";
+  context.product = "DELIVERY";
+  context.side = side;
+  context.trade_date = "2026-06-01";
+  context.settlement_date = "2026-06-01";
+  context.turnover = Money::FromPaise(1000000);
+  context.instrument_id = "NSE-CASH-TEST";
+  context.expected_schedule_version = 1;
+  context.expected_schedule_digest =
+      "95d76bee7282a2818caf0edf93346c58f3a6834567137258dac7ba1af22909ad";
+  return context;
+}
+
+int64_t GoldenComponent(const CostBreakdown& costs, const std::string& type) {
+  if (type == "BROKERAGE")
+    return costs.brokerage.paise();
+  if (type == "STT")
+    return costs.stt.paise();
+  if (type == "EXCHANGE")
+    return costs.exchange_fee.paise();
+  if (type == "SEBI")
+    return costs.sebi.paise();
+  if (type == "GST")
+    return costs.gst.paise();
+  if (type == "STAMP")
+    return costs.stamp.paise();
+  if (type == "DP")
+    return costs.dp.paise();
+  if (type == "SLIPPAGE")
+    return costs.slippage.paise();
+  return -1;
+}
+
+void TestSharedGoldenChargeVectors(const ChargeSchedule& schedule) {
+  Json golden;
+  std::string error;
+  Check(Json::Parse(ReadBinaryFile("contracts/fixtures/charge-golden-v1.json"),
+                    &golden,
+                    &error),
+        "shared charge golden JSON parses");
+  for (const Json& row : golden.Find("cases")->array()) {
+    const Json* input = row.Find("context");
+    ChargeContext context;
+    context.broker = input->Find("broker")->as_string();
+    context.exchange = input->Find("exchange")->as_string();
+    context.segment = input->Find("segment")->as_string();
+    context.product = input->Find("product")->as_string();
+    context.side = input->Find("side")->as_string() == "BUY" ? OrderSide::kBuy
+                                                             : OrderSide::kSell;
+    context.trade_date = input->Find("tradeDate")->as_string();
+    context.settlement_date = input->Find("settlementDate")->as_string();
+    context.turnover = Money::FromPaise(input->Find("turnoverPaise")->as_int());
+    context.instrument_id = input->Find("instrumentId")->as_string();
+    context.dp_already_charged = input->Find("dpAlreadyCharged")->as_bool();
+    context.expected_schedule_version = schedule.schedule_version;
+    context.expected_schedule_digest = schedule.schedule_digest;
+    const CostBreakdown actual = EstimateExactCharges(schedule, context);
+    const Json* expected = row.Find("expected");
+    const std::string case_id = row.Find("caseId")->as_string();
+    Check(actual.status == CalculationStatus::kEstimated &&
+              actual.total.paise() == expected->Find("totalPaise")->as_int() &&
+              actual.version ==
+                  expected->Find("scheduleId")->as_string() + "@" +
+                      std::to_string(
+                          expected->Find("scheduleVersion")->as_int()) &&
+              actual.schedule_digest ==
+                  expected->Find("scheduleDigest")->as_string(),
+          "shared golden identity and total: " + case_id);
+    const Json* components = expected->Find("componentsPaise");
+    for (const std::string& type : {"BROKERAGE",
+                                    "STT",
+                                    "EXCHANGE",
+                                    "SEBI",
+                                    "GST",
+                                    "STAMP",
+                                    "DP",
+                                    "SLIPPAGE"}) {
+      Check(GoldenComponent(actual, type) == components->Find(type)->as_int(),
+            "shared golden component " + type + ": " + case_id);
+    }
+    const Json* settlement = expected->Find("settlementKey");
+    Check(actual.settlement_key ==
+              (settlement->is_null() ? "" : settlement->as_string()),
+          "shared golden settlement key: " + case_id);
+  }
+}
+
+class SyntheticChargeEvidenceVerifier final
+    : public QualifiedBrokerChargeEvidenceVerifier {
+ public:
+  explicit SyntheticChargeEvidenceVerifier(bool accept) : accept_(accept) {
+  }
+  bool Verify(const ChargeSchedule& schedule,
+              const ChargeContext& context,
+              const BrokerChargeEvidence& evidence,
+              std::string* error) const override {
+    (void)schedule;
+    (void)context;
+    (void)evidence;
+    called = true;
+    if (!accept_ && error != nullptr)
+      *error = "synthetic evidence is not qualified";
+    return accept_;
+  }
+
+  mutable bool called = false;
+
+ private:
+  bool accept_;
+};
+
+void TestVersionedCharges() {
+  const ChargeSchedule schedule = LoadSyntheticChargeSchedule();
+  Check(schedule.synthetic(), "schedule remains explicitly synthetic");
+  TestSharedGoldenChargeVectors(schedule);
+  const ChargeContext buy_context = SyntheticChargeContext(OrderSide::kBuy);
+  const CostBreakdown buy = EstimateExactCharges(schedule, buy_context);
+  Check(buy.status == CalculationStatus::kEstimated &&
+            buy.schedule_digest == schedule.schedule_digest &&
+            buy.brokerage.paise() == 0 && buy.stt.paise() == 1000 &&
+            buy.exchange_fee.paise() == 30 && buy.gst.paise() == 5 &&
+            buy.sebi.paise() == 1 && buy.stamp.paise() == 150 &&
+            buy.dp.paise() == 0 && buy.slippage.paise() == 1000 &&
+            buy.total.paise() == 2186,
+        "exact BUY golden vector");
+  const ChargeContext sell_context = SyntheticChargeContext(OrderSide::kSell);
+  const CostBreakdown sell = EstimateExactCharges(schedule, sell_context);
+  Check(sell.total.paise() == 3570 && sell.dp.paise() == 1534 &&
+            sell.settlement_key == "2026-06-01|NSE-CASH-TEST",
+        "exact SELL golden vector with first-settlement DP");
+  ChargeContext subsequent = sell_context;
+  subsequent.dp_already_charged = true;
+  const CostBreakdown no_dp = EstimateExactCharges(schedule, subsequent);
+  Check(no_dp.total.paise() == 2036 && no_dp.dp.paise() == 0 &&
+            no_dp.settlement_key.empty(),
+        "recognized DP settlement is not charged twice");
+  ChargeContext expired = buy_context;
+  expired.trade_date = "2027-01-01";
+  expired.settlement_date = "2027-01-01";
+  Check(EstimateExactCharges(schedule, expired).status ==
+            CalculationStatus::kInvalidInput,
+        "schedule effective date fails closed");
+  ChargeContext zero = buy_context;
+  zero.turnover = Money::FromPaise(0);
+  Check(EstimateExactCharges(schedule, zero).total.paise() == 0,
+        "zero turnover has no fixed DP charge");
+  ChargeContext overflow = buy_context;
+  overflow.turnover = Money::FromPaise(std::numeric_limits<int64_t>::max());
+  Check(EstimateExactCharges(schedule, overflow).status ==
+            CalculationStatus::kOverflow,
+        "exact arithmetic overflow is reported");
+  ChargeSchedule wrong = schedule;
+  wrong.schedule_digest = std::string(64, '0');
+  Check(EstimateExactCharges(wrong, buy_context).status ==
+            CalculationStatus::kInvalidInput,
+        "schedule digest substitution fails closed");
+
+  ChargeContext small = buy_context;
+  small.turnover = Money::FromPaise(50000);
+  const CostBreakdown small_buy = EstimateExactCharges(schedule, small);
+  Check(small_buy.stt.paise() == 100 && small_buy.total.paise() == 158,
+        "STT exact half-rupee rounds up and matches the golden vector");
+  small.turnover = Money::FromPaise(150000);
+  Check(EstimateExactCharges(schedule, small).stt.paise() == 200,
+        "STT one-and-a-half rupees rounds up");
+  ChargeContext zero_sell = sell_context;
+  zero_sell.turnover = Money::FromPaise(0);
+  const CostBreakdown zero_sell_cost =
+      EstimateExactCharges(schedule, zero_sell);
+  Check(zero_sell_cost.total.paise() == 0 && zero_sell_cost.dp.paise() == 0 &&
+            zero_sell_cost.settlement_key.empty(),
+        "zero SELL turnover cannot create a DP charge");
+  ChargeContext missing_pin = buy_context;
+  missing_pin.expected_schedule_version = 0;
+  missing_pin.expected_schedule_digest.clear();
+  Check(EstimateExactCharges(schedule, missing_pin).status ==
+            CalculationStatus::kInvalidInput,
+        "exact estimates require version and digest pins");
+  ChargeContext wrong_product = buy_context;
+  wrong_product.product = "INTRADAY";
+  Check(EstimateExactCharges(schedule, wrong_product).status ==
+            CalculationStatus::kInvalidInput,
+        "wrong product fails closed");
+  ChargeContext wrong_side = buy_context;
+  wrong_side.side = static_cast<OrderSide>(99);
+  Check(EstimateExactCharges(schedule, wrong_side).status ==
+            CalculationStatus::kInvalidInput,
+        "unknown side fails closed");
+  Money required;
+  std::string reservation_error;
+  Check(FeeInclusiveBuyCash(
+            buy_context.turnover, buy, &required, &reservation_error) &&
+            required.paise() == 1002186,
+        "BUY reservation includes exact scheduled charges");
+  nirnay::financial_lifecycle::Reservation reservation;
+  Check(nirnay::financial_lifecycle::InitialEstimatedBuyReservation(
+            7, buy_context.turnover, buy, &reservation, &reservation_error) &&
+            reservation.original_cash_paise == 1002186 &&
+            reservation.remaining_cash_paise == 1002186,
+        "financial lifecycle uses the same fee-inclusive reservation");
+  const CostBreakdown legacy =
+      EstimateCosts(buy_context.turnover, true, true, 0.0);
+  Check(!FeeInclusiveBuyCash(
+            buy_context.turnover, legacy, &required, &reservation_error),
+        "legacy unversioned costs cannot authorize exact reservations");
+
+  const std::string journal_path = TempPath("exact-charge-replay.jnl");
+  std::filesystem::remove(journal_path);
+  Journal exact_journal;
+  std::string journal_error;
+  Check(exact_journal.Open(journal_path, &journal_error),
+        "exact charge replay journal opens");
+  AccountingPosting exact_posting;
+  exact_posting.schema_version = 2;
+  exact_posting.posting_id = "exact-charge-posting";
+  exact_posting.order_id = "exact-charge-order";
+  exact_posting.action = "BUY";
+  exact_posting.symbol = "NSE-CASH-TEST";
+  exact_posting.quantity = 100;
+  exact_posting.price_paise = 10000;
+  exact_posting.notional_paise = 1000000;
+  exact_posting.costs = buy;
+  Check(AppendAccountingPosting(&exact_journal, exact_posting, &journal_error),
+        "exact charge posting appends");
+  const std::vector<Event> exact_events = exact_journal.Replay(&journal_error);
+  AccountingPosting replayed_posting;
+  Check(
+      exact_events.size() == 1 &&
+          ParseAccountingPosting(
+              exact_events.front(), &replayed_posting, &journal_error) &&
+          replayed_posting.costs.status == CalculationStatus::kEstimated &&
+          replayed_posting.costs.schedule_digest == schedule.schedule_digest &&
+          replayed_posting.costs.version == buy.version &&
+          AccountingPayloadDigest(replayed_posting) ==
+              AccountingPayloadDigest(exact_posting),
+      "exact charge replay preserves metadata and deterministic digest");
+  exact_posting.schema_version = 1;
+  Check(!ValidateAccountingPosting(exact_posting, &journal_error),
+        "schedule-bound postings cannot downgrade to accounting schema v1");
+  exact_journal.Close();
+  std::filesystem::remove(journal_path);
+
+  BrokerChargeEvidence evidence;
+  evidence.schedule_id = schedule.schedule_id;
+  evidence.schedule_version = schedule.schedule_version;
+  evidence.schedule_digest = schedule.schedule_digest;
+  evidence.raw_evidence_sha256 = std::string(64, 'b');
+  for (const auto& [type, amount] :
+       std::map<std::string, int64_t>{{"BROKERAGE", 0},
+                                      {"STT", 1000},
+                                      {"EXCHANGE", 30},
+                                      {"GST", 5},
+                                      {"SEBI", 1},
+                                      {"STAMP", 0},
+                                      {"DP", 1534}}) {
+    evidence.lines.push_back(
+        {type, Money::FromPaise(amount), std::string(64, 'b')});
+  }
+  const SyntheticChargeEvidenceVerifier accept(true);
+  Check(AssessBrokerCharges(schedule, sell_context, evidence, accept).status ==
+                CalculationStatus::kInvalidInput &&
+            !accept.called,
+        "synthetic schedules cannot manufacture assessed charges");
+  const SyntheticChargeEvidenceVerifier reject(false);
+  Check(AssessBrokerCharges(schedule, sell_context, evidence, reject).status ==
+            CalculationStatus::kInvalidInput,
+        "unqualified verifier rejects assessed evidence");
+  evidence.lines.push_back(
+      {"SLIPPAGE", Money::FromPaise(1), std::string(64, 'b')});
+  Check(AssessBrokerCharges(schedule, sell_context, evidence, accept).status ==
+            CalculationStatus::kInvalidInput,
+        "assessed evidence cannot include estimated slippage");
+}
+
 void TestAccounting() {
   Portfolio portfolio(Money::FromRupees(500.0));
   std::string error;
@@ -3833,7 +4127,7 @@ void TestMarkedSaleAndCostBoundaries() {
   Portfolio portfolio(Money::FromRupees(500.0));
   std::string error;
   CostBreakdown zero;
-  zero.status = CalculationStatus::kCalculated;
+  zero.status = CalculationStatus::kEstimated;
   Check(portfolio.Buy("Z", 1, Money::FromRupees(100.0), zero, &error),
         "zero-cost buy");
   Check(portfolio.MarkToMarket("Z", Money::FromRupees(120.0), &error),
@@ -5453,7 +5747,7 @@ void TestPortfolioProperty() {
     return state;
   };
   CostBreakdown zero_costs;
-  zero_costs.status = CalculationStatus::kCalculated;
+  zero_costs.status = CalculationStatus::kEstimated;
   const std::vector<std::string> symbols = {"AAA", "BBB", "CCC"};
   for (int run = 0; run < 40; ++run) {
     Portfolio portfolio(Money::FromRupees(100000.0));
@@ -6439,6 +6733,7 @@ int main() {
   TestUpstoxReadOnlyContracts();
   TestConfigParsing();
   TestCosts();
+  TestVersionedCharges();
   TestAccounting();
   TestPortfolioProperty();
   TestRisk();

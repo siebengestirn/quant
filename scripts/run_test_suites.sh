@@ -28,6 +28,7 @@ run_pytest research tests/research
 run_pytest data-contracts \
   tests/test_calendar_intake.py \
   tests/test_capture_reconciliation.py \
+  tests/test_charges.py \
   tests/test_corporate_actions.py \
   tests/test_daily_reconciliation.py \
   tests/test_data_provenance.py \

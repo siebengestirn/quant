@@ -10,10 +10,18 @@ This module contacts no provider or broker and grants no execution authority.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 
+from nirnay.finance.charges import (
+    ESTIMATED,
+    MAX_INT64,
+    ChargeBreakdown,
+    ChargeContext,
+    ChargeSchedule,
+    dp_settlement_key,
+)
 from nirnay.research.experiments.schema import content_hash
 
 _EPOCH = date(1970, 1, 1)
@@ -44,19 +52,28 @@ class DailyBar:
     volume: int | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.instrument_id, str) or not self.instrument_id.strip():
+        if (
+            not isinstance(self.instrument_id, str)
+            or not self.instrument_id.strip()
+        ):
             raise ValueError("instrument_id must be a non-empty string")
-        if isinstance(self.trade_date, datetime) or not isinstance(self.trade_date, date):
+        if isinstance(self.trade_date, datetime) or not isinstance(
+            self.trade_date, date
+        ):
             raise ValueError("trade_date must be a calendar date")
         for name in ("open", "high", "low", "close"):
             price = _decimal(getattr(self, name), name)
             if not price.is_finite() or price <= 0:
                 raise ValueError(f"{name} must be positive and finite")
             object.__setattr__(self, name, price)
-        if self.high < max(self.open, self.close) or self.low > min(self.open, self.close):
+        if self.high < max(self.open, self.close) or self.low > min(
+            self.open, self.close
+        ):
             raise ValueError("high and low must bracket open and close")
         if self.volume is not None and (
-            isinstance(self.volume, bool) or not isinstance(self.volume, int) or self.volume < 0
+            isinstance(self.volume, bool)
+            or not isinstance(self.volume, int)
+            or self.volume < 0
         ):
             raise ValueError("volume must be a non-negative integer or None")
 
@@ -69,6 +86,9 @@ class PaperConfig:
     fee_bps: Decimal = Decimal("2")
     spread_bps: Decimal = Decimal("1")
     impact_bps: Decimal = Decimal("1")
+    charge_schedule: ChargeSchedule | None = None
+    expected_schedule_version: int | None = None
+    expected_schedule_digest: str | None = None
 
     def __post_init__(self) -> None:
         cash = _decimal(self.starting_cash, "starting_cash")
@@ -80,6 +100,32 @@ class PaperConfig:
             if not rate.is_finite() or rate < 0:
                 raise ValueError(f"{name} must be finite and non-negative")
             object.__setattr__(self, name, rate)
+        scheduled = self.charge_schedule is not None
+        pinned = (
+            self.expected_schedule_version is not None
+            or self.expected_schedule_digest is not None
+        )
+        if scheduled != pinned or (
+            scheduled
+            and (
+                self.expected_schedule_version is None
+                or self.expected_schedule_digest is None
+            )
+        ):
+            raise ValueError(
+                "scheduled paper costs require a version and digest pin"
+            )
+        if scheduled:
+            if not isinstance(self.charge_schedule, ChargeSchedule):
+                raise ValueError("charge_schedule must be a ChargeSchedule")
+            if any(
+                getattr(self, name) != _ZERO
+                for name in ("fee_bps", "spread_bps", "impact_bps")
+            ):
+                raise ValueError(
+                    "legacy basis-point costs cannot mix with a schedule"
+                )
+            _integer_paise(cash, "starting_cash")
 
     @property
     def total_cost_bps(self) -> Decimal:
@@ -101,20 +147,33 @@ class PaperFill:
     fees: Decimal
     spread_cost: Decimal
     impact_cost: Decimal
+    charges: ChargeBreakdown | None = None
+    notional_paise: int | None = None
 
     @property
     def notional(self) -> Decimal:
         """Return traded notional before costs."""
+        if self.notional_paise is not None:
+            return _rupees(self.notional_paise)
         return self.price * self.quantity
 
     @property
     def total_cost(self) -> Decimal:
         """Return all per-side costs charged on this fill."""
+        if self.charges is not None:
+            return _rupees(self.charges.total_paise)
         return self.fees + self.spread_cost + self.impact_cost
 
     @property
     def cash_delta(self) -> Decimal:
         """Return the signed cash effect of this fill."""
+        if self.notional_paise is not None and self.charges is not None:
+            if self.side == "buy":
+                required = self.notional_paise + self.charges.total_paise
+                if required > MAX_INT64:
+                    raise ValueError("signed 64-bit buy cash overflow")
+                return -_rupees(required)
+            return _rupees(self.notional_paise - self.charges.total_paise)
         if self.side == "buy":
             return -(self.notional + self.total_cost)
         return self.notional - self.total_cost
@@ -154,20 +213,28 @@ def _validate_targets(
     normalized: dict[date, dict[str, Decimal]] = {}
     known_dates = set(bar_dates)
     for decision_date, weights in targets.items():
-        if isinstance(decision_date, datetime) or not isinstance(decision_date, date):
+        if isinstance(decision_date, datetime) or not isinstance(
+            decision_date, date
+        ):
             raise ValueError("target dates must be calendar dates")
         if decision_date not in known_dates:
             raise ValueError(f"target date {decision_date} has no bars")
         if not isinstance(weights, Mapping) or not weights:
-            raise ValueError("each target date must declare a non-empty weight mapping")
+            raise ValueError(
+                "each target date must declare a non-empty weight mapping"
+            )
         cleaned: dict[str, Decimal] = {}
         total = _ZERO
         for instrument_id, weight in weights.items():
             if not isinstance(instrument_id, str) or not instrument_id.strip():
-                raise ValueError("target instrument_id must be a non-empty string")
+                raise ValueError(
+                    "target instrument_id must be a non-empty string"
+                )
             value = _decimal(weight, f"weight[{instrument_id}]")
             if not value.is_finite() or value < 0:
-                raise ValueError("target weights must be finite and non-negative")
+                raise ValueError(
+                    "target weights must be finite and non-negative"
+                )
             cleaned[instrument_id] = value
             total += value
         if total > Decimal("1"):
@@ -178,7 +245,11 @@ def _validate_targets(
 
 def _bar_maps(
     bars: Sequence[DailyBar],
-) -> tuple[list[date], dict[tuple[str, date], DailyBar], dict[date, dict[str, DailyBar]]]:
+) -> tuple[
+    list[date],
+    dict[tuple[str, date], DailyBar],
+    dict[date, dict[str, DailyBar]],
+]:
     if not bars:
         raise ValueError("bars must be non-empty")
     by_key: dict[tuple[str, date], DailyBar] = {}
@@ -188,16 +259,113 @@ def _bar_maps(
             raise ValueError("bars must be DailyBar instances")
         key = (bar.instrument_id, bar.trade_date)
         if key in by_key:
-            raise ValueError(f"duplicate daily bar for {bar.instrument_id} on {bar.trade_date}")
+            raise ValueError(
+                f"duplicate daily bar for {bar.instrument_id} on {bar.trade_date}"
+            )
         by_key[key] = bar
         by_date.setdefault(bar.trade_date, {})[bar.instrument_id] = bar
     return sorted(by_date), by_key, by_date
 
 
-def _affordable_quantity(cash: Decimal, price: Decimal, total_rate: Decimal) -> int:
+def _integer_paise(value: Decimal, field: str) -> int:
+    numerator, denominator = value.as_integer_ratio()
+    scaled = numerator * 100
+    if scaled % denominator:
+        raise ValueError(f"{field} must be an exact integer number of paise")
+    result = scaled // denominator
+    if result < 0 or result > MAX_INT64:
+        raise ValueError(f"{field} is outside the signed 64-bit paise domain")
+    return result
+
+
+def _rupees(paise: int) -> Decimal:
+    return Decimal(paise) / 100
+
+
+def _affordable_quantity(
+    cash: Decimal, price: Decimal, total_rate: Decimal
+) -> int:
     if cash <= 0:
         return 0
     return int(cash // (price * (Decimal("1") + total_rate)))
+
+
+def _charge_fill(
+    config: PaperConfig,
+    *,
+    trade_date: date,
+    instrument_id: str,
+    side: str,
+    quantity: int,
+    price: Decimal,
+    dp_already_charged: bool,
+) -> PaperFill:
+    schedule = config.charge_schedule
+    if schedule is None:
+        raise ValueError("an exact charge fill requires a schedule")
+    turnover = _integer_paise(price, "price") * quantity
+    context = ChargeContext(
+        broker="UPSTOX",
+        exchange="NSE",
+        segment="CASH_EQUITY",
+        product="DELIVERY",
+        side=side.upper(),
+        trade_date=trade_date,
+        turnover_paise=turnover,
+        instrument_id=instrument_id,
+        dp_already_charged=dp_already_charged,
+    )
+    charges = schedule.estimate(
+        context,
+        expected_schedule_version=config.expected_schedule_version,
+        expected_schedule_digest=config.expected_schedule_digest,
+    )
+    return PaperFill(
+        event_id="",
+        client_order_id="",
+        trade_date=trade_date,
+        instrument_id=instrument_id,
+        side=side,
+        quantity=quantity,
+        price=price,
+        fees=_rupees(charges.broker_total_paise),
+        spread_cost=_ZERO,
+        impact_cost=_rupees(charges.amount("SLIPPAGE")),
+        charges=charges,
+        notional_paise=turnover,
+    )
+
+
+def _affordable_scheduled_quantity(
+    config: PaperConfig,
+    *,
+    cash: Decimal,
+    price: Decimal,
+    trade_date: date,
+    instrument_id: str,
+    maximum: int,
+) -> int:
+    cash_paise = _integer_paise(cash, "cash")
+    price_paise = _integer_paise(price, "price")
+    upper = min(maximum, cash_paise // price_paise, MAX_INT64 // price_paise)
+    lower = 0
+    while lower < upper:
+        candidate = (lower + upper + 1) // 2
+        fill = _charge_fill(
+            config,
+            trade_date=trade_date,
+            instrument_id=instrument_id,
+            side="buy",
+            quantity=candidate,
+            price=price,
+            dp_already_charged=False,
+        )
+        required = _integer_paise(-fill.cash_delta, "required cash")
+        if required <= cash_paise:
+            lower = candidate
+        else:
+            upper = candidate - 1
+    return lower
 
 
 def run_daily_paper(
@@ -207,23 +375,32 @@ def run_daily_paper(
     config: PaperConfig,
     run_id: str = "daily-paper-v1",
 ) -> PaperRunResult:
-    """Execute dated target weights at next-open prices with Decimal accounting."""
+    """Execute dated target weights at next-open prices with exact accounting."""
     if not isinstance(config, PaperConfig):
         raise ValueError("config must be a PaperConfig")
     if not isinstance(run_id, str) or not run_id.strip():
         raise ValueError("run_id must be a non-empty string")
     bar_dates, _by_key, by_date = _bar_maps(bars)
+    if config.charge_schedule is not None:
+        for bar in bars:
+            for name in ("open", "high", "low", "close"):
+                _integer_paise(
+                    getattr(bar, name), f"{bar.instrument_id}.{name}"
+                )
     normalized_targets = _validate_targets(targets, bar_dates)
     executions: dict[date, dict[str, Decimal]] = {}
     for decision_date, weights in normalized_targets.items():
         position = bar_dates.index(decision_date)
         if position + 1 >= len(bar_dates):
-            raise ValueError(f"target date {decision_date} has no subsequent bar date")
+            raise ValueError(
+                f"target date {decision_date} has no subsequent bar date"
+            )
         executions[bar_dates[position + 1]] = weights
 
     cash = config.starting_cash
     positions: dict[str, int] = {}
     fills: list[PaperFill] = []
+    charged_settlements: set[str] = set()
     daily_states: list[PaperDailyState] = []
     total_rate = config.total_cost_bps / Decimal("10000")
     fee_rate = config.fee_bps / Decimal("10000")
@@ -243,64 +420,118 @@ def run_daily_paper(
             equity_at_open = cash
             for instrument_id, quantity in positions.items():
                 equity_at_open += day_bars[instrument_id].open * quantity
-            desired: dict[str, int] = {}
-            for instrument_id in universe:
-                target_value = equity_at_open * weights.get(instrument_id, _ZERO)
-                desired[instrument_id] = int(target_value // day_bars[instrument_id].open)
-            for instrument_id in universe:
-                delta = desired[instrument_id] - positions.get(instrument_id, 0)
-                if delta >= 0:
-                    continue
+            desired = {
+                instrument_id: int(
+                    (equity_at_open * weights.get(instrument_id, _ZERO))
+                    // day_bars[instrument_id].open
+                )
+                for instrument_id in universe
+            }
+
+            def make_fill(
+                instrument_id: str,
+                side: str,
+                quantity: int,
+                *,
+                day_bars=day_bars,
+                trade_date=trade_date,
+            ) -> PaperFill:
                 bar = day_bars[instrument_id]
-                quantity = min(-delta, positions[instrument_id])
                 notional = bar.open * quantity
-                fill = PaperFill(
+                if config.charge_schedule is not None:
+                    settlement_key = None
+                    if side == "sell":
+                        settlement_context = ChargeContext(
+                            broker="UPSTOX",
+                            exchange="NSE",
+                            segment="CASH_EQUITY",
+                            product="DELIVERY",
+                            side="SELL",
+                            trade_date=trade_date,
+                            turnover_paise=(
+                                _integer_paise(bar.open, "price") * quantity
+                            ),
+                            instrument_id=instrument_id,
+                        )
+                        settlement_key = dp_settlement_key(settlement_context)
+                    return _charge_fill(
+                        config,
+                        trade_date=trade_date,
+                        instrument_id=instrument_id,
+                        side=side,
+                        quantity=quantity,
+                        price=bar.open,
+                        dp_already_charged=(
+                            settlement_key in charged_settlements
+                        ),
+                    )
+                return PaperFill(
                     event_id="",
                     client_order_id="",
                     trade_date=trade_date,
                     instrument_id=instrument_id,
-                    side="sell",
+                    side=side,
                     quantity=quantity,
                     price=bar.open,
                     fees=notional * fee_rate,
                     spread_cost=notional * spread_rate,
                     impact_cost=notional * impact_rate,
                 )
+
+            def execute(
+                instrument_id: str,
+                side: str,
+                quantity: int,
+                *,
+                make_fill=make_fill,
+            ) -> None:
+                nonlocal cash
+                fill = make_fill(instrument_id, side, quantity)
                 cash += fill.cash_delta
-                remaining = positions[instrument_id] - quantity
-                if remaining:
-                    positions[instrument_id] = remaining
+                if fill.charges is not None and fill.charges.settlement_key:
+                    charged_settlements.add(fill.charges.settlement_key)
+                if side == "sell":
+                    remaining = positions[instrument_id] - quantity
+                    if remaining:
+                        positions[instrument_id] = remaining
+                    else:
+                        del positions[instrument_id]
                 else:
-                    del positions[instrument_id]
+                    positions[instrument_id] = (
+                        positions.get(instrument_id, 0) + quantity
+                    )
                 fills.append(fill)
+
+            for instrument_id in universe:
+                delta = desired[instrument_id] - positions.get(instrument_id, 0)
+                if delta < 0:
+                    execute(instrument_id, "sell", -delta)
             for instrument_id in universe:
                 delta = desired[instrument_id] - positions.get(instrument_id, 0)
                 if delta <= 0:
                     continue
                 bar = day_bars[instrument_id]
-                affordable = _affordable_quantity(cash, bar.open, total_rate)
-                quantity = min(delta, affordable)
-                if quantity <= 0:
-                    continue
-                notional = bar.open * quantity
-                fill = PaperFill(
-                    event_id="",
-                    client_order_id="",
-                    trade_date=trade_date,
-                    instrument_id=instrument_id,
-                    side="buy",
-                    quantity=quantity,
-                    price=bar.open,
-                    fees=notional * fee_rate,
-                    spread_cost=notional * spread_rate,
-                    impact_cost=notional * impact_rate,
-                )
-                cash += fill.cash_delta
-                positions[instrument_id] = positions.get(instrument_id, 0) + quantity
-                fills.append(fill)
+                if config.charge_schedule is not None:
+                    quantity = _affordable_scheduled_quantity(
+                        config,
+                        cash=cash,
+                        price=bar.open,
+                        trade_date=trade_date,
+                        instrument_id=instrument_id,
+                        maximum=delta,
+                    )
+                else:
+                    affordable = _affordable_quantity(
+                        cash, bar.open, total_rate
+                    )
+                    quantity = min(delta, affordable)
+                if quantity > 0:
+                    execute(instrument_id, "buy", quantity)
         for instrument_id in positions:
             if instrument_id not in day_bars:
-                raise ValueError(f"missing close mark for {instrument_id} on {trade_date}")
+                raise ValueError(
+                    f"missing close mark for {instrument_id} on {trade_date}"
+                )
         equity = cash
         for instrument_id, quantity in positions.items():
             equity += day_bars[instrument_id].close * quantity
@@ -313,23 +544,14 @@ def run_daily_paper(
             )
         )
 
-    numbered: list[PaperFill] = []
-    for index, fill in enumerate(fills, 1):
-        numbered.append(
-            PaperFill(
-                event_id=f"{run_id}:{index:06d}",
-                client_order_id=f"{run_id}:order:{index:06d}",
-                trade_date=fill.trade_date,
-                instrument_id=fill.instrument_id,
-                side=fill.side,
-                quantity=fill.quantity,
-                price=fill.price,
-                fees=fill.fees,
-                spread_cost=fill.spread_cost,
-                impact_cost=fill.impact_cost,
-            )
+    fills = [
+        replace(
+            fill,
+            event_id=f"{run_id}:{index:06d}",
+            client_order_id=f"{run_id}:order:{index:06d}",
         )
-    fills = numbered
+        for index, fill in enumerate(fills, 1)
+    ]
     fees = sum((fill.fees for fill in fills), _ZERO)
     spread_cost = sum((fill.spread_cost for fill in fills), _ZERO)
     impact_cost = sum((fill.impact_cost for fill in fills), _ZERO)
@@ -350,19 +572,7 @@ def run_daily_paper(
         record={},
     )
     record = build_run_record(result, bars=bars, config=config)
-    return PaperRunResult(
-        run_id=result.run_id,
-        fills=result.fills,
-        daily_states=result.daily_states,
-        ending_cash=result.ending_cash,
-        net_pnl=result.net_pnl,
-        gross_pnl=result.gross_pnl,
-        fees=result.fees,
-        spread_cost=result.spread_cost,
-        impact_cost=result.impact_cost,
-        positions=result.positions,
-        record=record,
-    )
+    return replace(result, record=record)
 
 
 def build_run_record(
@@ -382,17 +592,33 @@ def build_run_record(
             "close": str(bar.close),
             "volume": bar.volume,
         }
-        for bar in sorted(bars, key=lambda item: (item.trade_date, item.instrument_id))
+        for bar in sorted(
+            bars, key=lambda item: (item.trade_date, item.instrument_id)
+        )
     ]
+    schedule = config.charge_schedule
     engine_config = {
         "starting_cash": str(config.starting_cash),
         "fee_bps": str(config.fee_bps),
         "spread_bps": str(config.spread_bps),
         "impact_bps": str(config.impact_bps),
+        "charge_schedule_id": schedule.schedule_id if schedule else None,
+        "charge_schedule_version": (
+            schedule.schedule_version if schedule else None
+        ),
+        "charge_schedule_digest": schedule.digest if schedule else None,
     }
     model_config = {
         "execution": "next_open",
-        "accounting": "decimal_long_only",
+        "accounting": (
+            "integer_paise_long_only" if schedule else "decimal_long_only"
+        ),
+        "cost_status": ESTIMATED,
+        "cost_model": (
+            "BROKER_CHARGE_SCHEDULE_V1"
+            if schedule
+            else "LEGACY_ESTIMATED_DECIMAL_BPS"
+        ),
         "sells_before_buys": True,
     }
     seeds: dict = {}
@@ -405,6 +631,9 @@ def build_run_record(
             "fees": str(fill.fees),
             "impact_cost": str(fill.impact_cost),
             "spread_cost": str(fill.spread_cost),
+            "broker_charges": (
+                fill.charges.as_dict() if fill.charges is not None else None
+            ),
             "liquidity": "taker",
             "logical_time_ns": _logical_time_ns(fill.trade_date),
             "side": fill.side,
@@ -421,12 +650,17 @@ def build_run_record(
         for fill in result.fills
     ]
     final_day = result.daily_states[-1].trade_date
-    final_bars = {bar.instrument_id: bar for bar in bars if bar.trade_date == final_day}
+    final_bars = {
+        bar.instrument_id: bar for bar in bars if bar.trade_date == final_day
+    }
     marks = {
         instrument_id: str(final_bars[instrument_id].close)
         for instrument_id, _quantity in result.positions
     }
-    positions = [[instrument_id, quantity] for instrument_id, quantity in result.positions]
+    positions = [
+        [instrument_id, quantity]
+        for instrument_id, quantity in result.positions
+    ]
     record: dict = {
         "schema_version": 1,
         "run_id": result.run_id,
@@ -445,9 +679,15 @@ def build_run_record(
             {"cash": str(config.starting_cash), "positions": []}
         ),
         "final_state_hash": content_hash(
-            {"cash": str(result.ending_cash), "positions": positions, "marks": marks}
+            {
+                "cash": str(result.ending_cash),
+                "positions": positions,
+                "marks": marks,
+            }
         ),
-        "emitted_digest": content_hash({"fills": fill_rows, "cash_rows": cash_rows}),
+        "emitted_digest": content_hash(
+            {"fills": fill_rows, "cash_rows": cash_rows}
+        ),
         "fills_digest": content_hash(fill_rows),
         "fill_rows": fill_rows,
         "cash_rows": cash_rows,

@@ -52,6 +52,13 @@
     {
       "class": "policy",
       "owner": "maintainer",
+      "path": "contracts/broker-charge-schedule-v1.schema.json",
+      "purpose": "Versioned exact-integer broker charge schedule contract",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
       "path": "contracts/continuous-paper-architecture-v1.json",
       "purpose": "Machine-readable project record at contracts/continuous-paper-architecture-v1.json",
       "retention": "current"
@@ -131,6 +138,20 @@
       "owner": "QA",
       "path": "contracts/fixtures/accept-escaped-unicode-canonical.json",
       "purpose": "Machine-readable project record at contracts/fixtures/accept-escaped-unicode-canonical.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/charge-golden-v1.json",
+      "purpose": "Cross-language exact charge and rounding golden vectors",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/charge-schedule-upstox-nse-delivery-synthetic-v1.json",
+      "purpose": "Explicitly synthetic unqualified Upstox delivery charge schedule",
       "retention": "current"
     },
     {
@@ -656,6 +677,13 @@
       "owner": "architecture lead",
       "path": "docs/architecture/repository-layout.md",
       "purpose": "Canonical repository ownership, dependency and generated-artifact boundaries",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "maintainer",
+      "path": "docs/engineering/charge-model.md",
+      "purpose": "Shared exact charge, evidence, reservation and replay contract",
       "retention": "current"
     },
     {

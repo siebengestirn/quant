@@ -1,5 +1,93 @@
 {
   "$defs": {
+    "brokerCharges": {
+      "additionalProperties": false,
+      "properties": {
+        "componentsPaise": {
+          "additionalProperties": false,
+          "properties": {
+            "BROKERAGE": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "DP": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "EXCHANGE": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "GST": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "SEBI": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "SLIPPAGE": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "STAMP": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "STT": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "BROKERAGE",
+            "STT",
+            "EXCHANGE",
+            "SEBI",
+            "GST",
+            "STAMP",
+            "DP",
+            "SLIPPAGE"
+          ],
+          "type": "object"
+        },
+        "scheduleDigest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "scheduleId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "scheduleVersion": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "settlementKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "const": "ESTIMATED"
+        },
+        "totalPaise": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "componentsPaise",
+        "scheduleDigest",
+        "scheduleId",
+        "scheduleVersion",
+        "settlementKey",
+        "status",
+        "totalPaise"
+      ],
+      "type": "object"
+    },
     "cashRow": {
       "additionalProperties": false,
       "properties": {
@@ -86,6 +174,16 @@
     "fillRow": {
       "additionalProperties": false,
       "properties": {
+        "broker_charges": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/brokerCharges"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "client_order_id": {
           "type": "string"
         },
@@ -131,6 +229,7 @@
         "event_id",
         "client_order_id",
         "quantity",
+        "broker_charges",
         "price",
         "fees",
         "impact_cost",
