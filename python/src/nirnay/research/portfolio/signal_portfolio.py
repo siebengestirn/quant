@@ -352,7 +352,7 @@ class RegisteredForecast:
         return dict(zip(self.instruments, self.scores, strict=True))
 
     def alpha_by_instrument(self) -> dict[str, float]:
-        """Return registered expected alpha in deterministic instrument order."""
+        """Return registered alpha in deterministic instrument order."""
         return dict(zip(self.instruments, self.expected_alpha, strict=True))
 
 
@@ -585,7 +585,7 @@ def build_registered_xs_forecast(
     decision_utc_ns: int,
     dataset_feature_receipt: Mapping,
 ) -> RegisteredForecast:
-    """Build alpha from the latest registered scores and covariance from returns."""
+    """Build registered alpha and covariance from the latest panel."""
     decision = _positive_timestamp(decision_utc_ns, "decision_utc_ns")
     row = _registered_record(registry, experiment_id)
     spec, params, declaration = _strategy_declaration(row)
