@@ -1,11 +1,35 @@
 {
   "allocation_next_cycle": {
-    "market_data_qualification": 35,
-    "portfolio_and_end_to_end_integration": 20,
-    "research_and_alpha_validation": 35,
-    "sustaining_security_ci_governance": 10
+    "alpha_research_and_strategy_validation": 25,
+    "data_foundation_and_provenance": 30,
+    "financial_integrity_and_runtime": 20,
+    "portfolio_and_paper_execution": 20,
+    "sustaining_security_and_governance": 5
   },
+  "dashboard_freshness": {
+    "historical_records": "Preserve the historical capture and imported pins in governance/release-state.json; fresh current_development measurements require separate labelled evidence and must never imitate a product release",
+    "pr_rule": "Before merge, every PR must identify its affected NP milestones and reconcile their implementation, evidence, blockers and next_capability fields; a documentation-only PR must state why no milestone field changes are needed",
+    "required_milestone_fields": [
+      "implementation",
+      "evidence",
+      "blockers",
+      "next_capability"
+    ]
+  },
+  "development_restrictions": [
+    "No new strategy families until the first strategy completes the declared research acceptance process",
+    "No new provider integrations until Upstox v1.0 data requirements are qualified or a documented deficiency justifies another source",
+    "No TradingView feature expansion until licensing and the primary datafeed contract are resolved",
+    "No repeated security, style or formatting enhancements unless a new finding, dependency or acceptance criterion requires them",
+    "No PR counts as product progress merely because tests pass; it must demonstrate an end-to-end capability or safety improvement"
+  ],
   "governing_question": "Shortest evidence-driven path from market data to a validated investment decision, a correctly constructed portfolio, reliable execution, and independently reconciled financial results",
+  "immediate_milestone": {
+    "exit_evidence": "One immutable NSE cash-equity release with authorized captures, verified entitlements, bitemporal instrument eligibility, calendar and corporate-action revisions, exact digests, cross-language provenance, reconstruction instructions and a passing admission certificate",
+    "id": "NP-02",
+    "name": "Qualified Data Release v1",
+    "software_boundary": "Strict identity/manifest admission, coordinated point-in-time snapshots and provenance-preserving q schema v4; software completion does not manufacture authoritative data or rights"
+  },
   "live_controls": {
     "execution_mode": "DISABLED",
     "live_trading_enabled": false,
@@ -51,7 +75,12 @@
       ],
       "evidence": [
         "Provider evidence register generated from pinned snapshots; entries honestly UNVERIFIED/NOT_RUN",
-        "PR #123 merged"
+        "PR #123 provider evidence register",
+        "PR #131 capture reconciliation and qualification-gate wiring",
+        "PR #133 provider-evidence binding in dataset admission",
+        "PR #134 verified calendar intake builder",
+        "PR #138 daily-candle reconciliation",
+        "PR #139 corporate-action adjustment and lineage in legacy history loading; coordinated PIT-builder integration remains pending"
       ],
       "id": "NP-02",
       "implementation": [
@@ -59,11 +88,18 @@
         "python/src/nirnay/data/provider_evidence.py",
         "governance/provider-evidence-register.json",
         "python/src/nirnay/data/dataset_contract.py",
+        "python/src/nirnay/data/dataset_identity.py",
         "python/src/nirnay/research/dataset_admission.py",
+        "python/src/nirnay/data/capture_reconciliation.py",
+        "python/src/nirnay/data/calendar_intake.py",
         "python/src/nirnay/data/verified_calendar.py",
-        "python/src/nirnay/data/corporate_actions.py"
+        "python/src/nirnay/data/corporate_actions.py",
+        "python/src/nirnay/data/pit_universe.py",
+        "python/src/nirnay/research/point_in_time.py",
+        "python/src/nirnay/research/legacy_dataset.py",
+        "python/src/nirnay/research/reconcile.py"
       ],
-      "next_capability": "Reconciliation and qualification-gate wiring consumable by dataset admission; calendar intake",
+      "next_capability": "D1/D2 strict dataset identity and manifest admission, then coordinated CA-PIT snapshots and W4 q schema v4 provenance; external evidence acquisition proceeds in parallel",
       "objective": "Qualified NSE daily market-data release reproducible from authorized raw captures by release ID",
       "status": "IN_PROGRESS_LOCAL_AUTHORITATIVE_DATA_EXTERNAL"
     },
@@ -78,18 +114,29 @@
       ],
       "evidence": [
         "PR #125 structured criteria, registered authority, one-time holdout consumption",
-        "PR #128 PBO/deflated-Sharpe diagnostic gates"
+        "PR #128 PBO/deflated-Sharpe diagnostic gates",
+        "PR #135 feature registry and PR #137 strategy registry",
+        "PR #136 grid-search acceptance integration",
+        "PR #141 cross-sectional momentum scoring and PR #142 registered search",
+        "PR #144 registry-bound feature lineage"
       ],
       "id": "NP-03",
       "implementation": [
         "python/src/nirnay/research/experiments/schema.py",
         "python/src/nirnay/research/experiments/search_adapter.py",
         "python/src/nirnay/research/experiments/store.py",
+        "python/src/nirnay/research/experiments/xs_search.py",
+        "python/src/nirnay/research/experiments/parameter_search.py",
         "python/src/nirnay/research/research_jobs.py",
         "python/src/nirnay/research/alpha_search.py",
+        "python/src/nirnay/research/features/registry.py",
+        "python/src/nirnay/research/features/lineage.py",
+        "python/src/nirnay/research/features/_common.py",
+        "python/src/nirnay/research/strategies/registry.py",
+        "python/src/nirnay/research/strategies/cross_sectional.py",
         "python/src/nirnay/research/validation/__init__.py"
       ],
-      "next_capability": "Feature registry and strategy registry (R5); first preregistered cross-sectional momentum campaign on qualified data",
+      "next_capability": "Preregister and run the first cross-sectional momentum acceptance campaign on an NP-02 qualified release; do not consume the sealed holdout early or add strategy families",
       "objective": "Research and alpha acceptance engine: one strategy with reproducible out-of-sample edge net of costs, all trials accounted",
       "status": "IN_PROGRESS_LOCAL_NO_STRATEGY_ACCEPTED"
     },
@@ -97,22 +144,25 @@
       "blockers": [
         "NP-03 qualifying strategy output"
       ],
-      "business_outcome": "Target holdings derivable from return history under explicit vol/turnover controls",
+      "business_outcome": "Target holdings derived from registered strategy forecasts under explicit risk, liquidity, concentration and turnover controls",
       "depends_on": [
         "NP-03"
       ],
       "evidence": [
-        "PR #124 estimators (EWMA mean, shrinkage/PSD covariance) plus volatility and turnover constraints"
+        "PR #124 estimators (EWMA mean, shrinkage/PSD covariance) plus volatility and turnover constraints",
+        "PR #143 estimator/optimizer integration with Decimal paper targets; historical-return input is not yet registered-strategy alpha integration"
       ],
       "id": "NP-04",
       "implementation": [
         "python/src/nirnay/research/portfolio/mean_variance.py",
+        "python/src/nirnay/research/portfolio/integration.py",
         "python/src/nirnay/research/portfolio/__init__.py",
-        "tests/research/test_portfolio_optimizer.py"
+        "tests/research/test_portfolio_optimizer.py",
+        "tests/research/test_portfolio_integration.py"
       ],
-      "next_capability": "Signal-to-weights integration with liquidity/concentration constraints",
+      "next_capability": "Signal-to-portfolio integration consuming strategy forecasts, previous holdings, capital, liquidity, sector and concentration limits with explainable holdings",
       "objective": "Portfolio construction: fixed inputs reproduce identical constraint-compliant target holdings",
-      "status": "IN_PROGRESS_LOCAL_INTEGRATION_PENDING"
+      "status": "IN_PROGRESS_LOCAL_ALPHA_PORTFOLIO_PENDING"
     },
     {
       "blockers": [
@@ -133,7 +183,7 @@
         "contracts/continuous-paper-architecture-v1.json",
         "python/src/nirnay/resources/schemas/research/simulation-run-record.v1.schema.json"
       ],
-      "next_capability": "Session/paper operation report with independent daily reconciliation",
+      "next_capability": "Execution-realistic participation caps, partial fills, price/liquidity constraints, shared exact costs and restart/replay before continuous predeclared-session operation",
       "objective": "Continuous isolated paper/shadow operation across predeclared sessions with zero unexplained differences",
       "status": "IN_PROGRESS_LOCAL_DAILY_CORE"
     },
@@ -159,7 +209,7 @@
         "src/risk_authority.cpp",
         "python/src/nirnay/research/paper.py"
       ],
-      "next_capability": "Contract-note reconciliation module (local), then external broker qualification",
+      "next_capability": "Versioned exact-integer charge engine, then contract-note model/reconciliation and settlement evidence before external broker qualification",
       "objective": "Production broker execution and reconciliation: authorization to ack to fills to fees to ledger to reconciliation, zero unexplained",
       "status": "BLOCKED_EXTERNAL_SUBSTRATE_LOCAL"
     },
@@ -180,7 +230,7 @@
       "implementation": [
         "governance/production-architecture.md"
       ],
-      "next_capability": "NirnayRuntime composition root skeleton with fail-closed defaults",
+      "next_capability": "Build the NirnayRuntime interface and fail-closed skeleton early; progressively integrate database time, migration boundaries, signed checkpoints and recovery drills",
       "objective": "Production infrastructure and DR: backup/restore and recovery drills on the production composition",
       "status": "PENDING_RUNTIME_NOT_IMPLEMENTED"
     },
@@ -198,7 +248,8 @@
         "NP-07"
       ],
       "evidence": [
-        "No independent acceptance recorded; self-approval prohibited"
+        "No independent acceptance recorded; self-approval prohibited",
+        "PR #145 exact-commit baseline and hosted-runner evidence boundaries corrected; independent assessment remains outstanding"
       ],
       "id": "NP-08",
       "implementation": [
@@ -223,7 +274,8 @@
       ],
       "id": "NP-09",
       "implementation": [
-        "docs/execution-compliance.md"
+        "docs/engineering/product-scope.md",
+        "docs/engineering/compliance-map.md"
       ],
       "next_capability": "Approval evidence register entries only when documents exist",
       "objective": "G9 broker and regulatory authorization on file",
@@ -265,11 +317,55 @@
         "python/src/nirnay/data/tradingview_datafeed.py",
         "tests/test_tradingview_datafeed.py"
       ],
-      "next_capability": "Lightweight Charts self-hosted frontend evaluation if Advanced Charts rights are unsuitable",
+      "next_capability": "Resolve licensing and the primary datafeed contract before frontend evaluation; keep visualization optional and downstream of NP-02",
       "objective": "TradingView visualization fed by Nirnay canonical data; no TradingView data enters decisions",
       "status": "IN_PROGRESS_LOCAL_BACKEND_LICENSING_EXTERNAL"
     }
   ],
+  "next_pr_sequence": [
+    {
+      "acceptance": "Identity-bound dataset releases with fail-closed digest, registry, provider and point-in-time checks",
+      "id": "B",
+      "objective": "D1/D2 strict dataset identity admission"
+    },
+    {
+      "acceptance": "Point-in-time consistent canonical datasets from one coordinated snapshot",
+      "id": "C",
+      "objective": "PIT corporate-action integration"
+    },
+    {
+      "acceptance": "Complete bar lineage across capture, dataset, journal, ingestion, persistence and replay",
+      "id": "D",
+      "objective": "q schema v4 provenance contract"
+    },
+    {
+      "acceptance": "Strategy-derived, explainable and constraint-compliant holdings",
+      "id": "E",
+      "objective": "Signal-to-portfolio integration"
+    },
+    {
+      "acceptance": "Consistent exact research, paper and financial costs with explicit estimated/assessed boundaries",
+      "id": "F",
+      "objective": "Shared exact-integer charge model"
+    },
+    {
+      "acceptance": "Independent trade-level and statement-level financial evidence comparison",
+      "id": "G",
+      "objective": "Contract-note and settlement reconciliation"
+    },
+    {
+      "acceptance": "Integrated fail-closed application foundation with authoritative time and separated schema authority",
+      "id": "H",
+      "objective": "Runtime, database time and migration boundary"
+    }
+  ],
+  "parallel_external_work": {
+    "authoritative_nse_data": "REQUIRED",
+    "broker_and_regulatory_approval": "BLOCKED_UNTIL_EVIDENCE",
+    "independent_g3_g8_assessment": "PREPARE",
+    "licensed_native_q_runner": "REQUIRED_FOR_NATIVE_Q_QUALIFICATION_ONLY",
+    "provider_entitlements": "REQUIRED"
+  },
   "programme": "NP-01 to NP-11",
   "schema_version": 1,
   "status_basis": "merged main snapshot; historical release records preserved separately and do not authorize any route",

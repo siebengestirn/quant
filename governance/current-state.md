@@ -1,4 +1,4 @@
-# Current engineering state — 12 December 2026
+# Current engineering state — 14 December 2026
 
 Baseline ancestry: `7cb246cc06cc8640b290f494cccc70d84346b997`. Exact current
 source identity is read from Git, and the worktree must be clean for G0 closure.
@@ -169,12 +169,16 @@ below; production and independent acceptance remain absent.
 - Scoped governance closures: **58 scoped closures**;
   `production_qualified=false`.
   These are scoped local engineering records, not independent acceptance.
-- ThreadSanitizer local lane (`-DQUANT_THREAD_SANITIZER=ON`, KDB-X off):
-  all 14 runnable CTest targets pass with zero ThreadSanitizer warnings
-  (destructive PostgreSQL lane skipped; no disposable database authorized).
-  Logs are under `logs/tests/tsan-lane/`. No hosted ThreadSanitizer result
-  is claimed. All 30 local
-  isolated native-q tests passed; hosted qualification remains gated.
+- HISTORICAL local ThreadSanitizer lane before PR #117
+  (`-DQUANT_THREAD_SANITIZER=ON`, KDB-X off): all 14 runnable CTest targets
+  passed with zero ThreadSanitizer warnings (destructive PostgreSQL lane
+  skipped; no disposable database authorized). Logs are under
+  `logs/tests/tsan-lane/`; that local-lane record did not claim hosted TSan
+  evidence. All 30 local isolated native-q tests passed; hosted native-q
+  qualification remains gated.
+- HISTORICAL merged PR #117 exact-head hosted CI passed core, ASan/UBSan,
+  ThreadSanitizer, and clang-tidy. This records that head's workflow evidence,
+  not independent acceptance or an expansion of the two required branch checks.
 
 ## Phase A baseline reconciliation — 13 December 2026
 
@@ -344,11 +348,11 @@ its human-readable mirror. Milestone status against that contract:
 | ID | Status |
 | --- | --- |
 | NP-01 scope lock | This section and the scope document |
-| NP-02 qualified daily data release | Provider evidence register implemented locally (entries honestly UNVERIFIED); authoritative captures external |
-| NP-03 research acceptance engine | Structured acceptance criteria with PBO/deflated-Sharpe diagnostic gates, registered-cost/threshold authority, research-job register-before-execute and one-time sealed-holdout consumption implemented locally; TD-004 remains open and no strategy accepted |
-| NP-04 portfolio construction | Estimators plus volatility/turnover constraints implemented locally; integration pending NP-03 |
-| NP-05 paper/shadow operation | Daily paper runner implemented locally (next-open target-weight execution, Decimal accounting, schema-validated run records); continuous/session operation pending NP-02 authoritative data |
-| NP-06 production broker execution | Blocked on NP-05 and external gates (TD-044–049) |
+| NP-02 qualified daily data release | Capture reconciliation, provider-evidence admission, verified calendar intake, daily-candle reconciliation and corporate-action adjustment/lineage in legacy history loading implemented locally; strict identity/manifest admission and coordinated PIT snapshots remain, with authoritative captures and rights external |
+| NP-03 research acceptance engine | Acceptance gates, feature/strategy registries, cross-sectional scoring, registered search and registry-bound feature lineage implemented locally; no strategy accepted and the first campaign awaits an NP-02 qualified release |
+| NP-04 portfolio construction | Estimators, constrained optimization and Decimal paper-target integration implemented locally; registered-alpha inputs, liquidity/concentration limits and explainable signal-to-holdings integration remain |
+| NP-05 paper/shadow operation | Daily paper runner implemented locally (next-open target execution, Decimal accounting, schema-validated run records); participation-capped partial fills, realistic execution, shared exact costs and continuous/session operation remain |
+| NP-06 production broker execution | Local charge, contract-note, settlement and runtime prerequisites remain; production qualification is blocked on NP-05 and external gates (TD-044–049) |
 | NP-07 production infrastructure/DR | Pending NP-06; `NirnayRuntime` not implemented |
 | NP-08 independent G3/G8 | External; NOT ACCEPTED |
 | NP-09 G9 authorization | External; BLOCKED |
@@ -357,6 +361,26 @@ its human-readable mirror. Milestone status against that contract:
 
 Every PR must name its NP milestone and the capability it completes;
 infrastructure polishing without a product or safety reason is deferred.
+Before merge, the PR must reconcile the affected milestone's implementation,
+evidence, blockers, and next capability in the dashboard. The checklist in
+`.github/pull_request_template.md` makes this an explicit review gate. The
+historical `governance/release-state.json` baseline is intentionally preserved.
+
+The immediate engineering milestone is **NP-02: Qualified Data Release v1**.
+The next-cycle allocation is 30% data foundation and provenance, 25% alpha
+research and strategy validation, 20% portfolio and paper execution, 20%
+financial integrity and runtime, and 5% sustaining security and governance.
+Provider entitlements, authoritative NSE evidence, and the licensed native-q
+runner remain parallel external work. Native-q unavailability gates q
+qualification, not unrelated Python dataset contracts.
+
+The next coherent PR sequence is strict dataset identity; coordinated PIT
+corporate actions; q provenance v4; signal-to-portfolio
+integration; shared exact-integer charges; contract-note and settlement
+reconciliation; then runtime, database time, and migration boundaries. No new
+strategy families, provider integrations, TradingView expansion, or repeated
+security/style work is planned without a new acceptance need. Passing tests
+alone are not product progress.
 
 ## Remaining production blockers
 
@@ -375,7 +399,7 @@ infrastructure polishing without a product or safety reason is deferred.
 7. Migration/runtime role separation, verified TLS, backup/restore, and failover
    drills. Concurrent constructor and populated previous-release qualification
    are not a substitute for deployment acceptance.
-8. Exact-current full CI, hosted ThreadSanitizer/native-q qualification,
-   and independent technical/security acceptance.
+8. Exact-current full CI, licensed hosted native-q qualification, and
+   independent technical/security acceptance.
 9. Written Upstox-primary and Zerodha-backup broker/account/compliance approval,
    plus a separate real-money release decision.

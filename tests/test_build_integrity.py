@@ -75,6 +75,21 @@ def test_test_runner_uses_one_selected_interpreter_for_every_suite(
     assert nested_environment.is_file()
 
 
+def test_required_runner_selects_every_top_level_test_module() -> None:
+    listed = set(
+        re.findall(
+            r"tests/test_[A-Za-z0-9_]+\.py",
+            RUNNER.read_text(encoding="utf-8"),
+        )
+    )
+    actual = {
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "tests").glob("test_*.py")
+        if path.name != "test_loader_support.py"
+    }
+    assert listed == actual
+
+
 def test_lower_layers_never_import_research() -> None:
     """Shared, data, identity, and provider packages cannot depend on research."""
     package_root = ROOT / "python" / "src" / "nirnay"

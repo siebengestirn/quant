@@ -26,7 +26,10 @@ run_pytest() {
 
 run_pytest research tests/research
 run_pytest data-contracts \
+  tests/test_calendar_intake.py \
+  tests/test_capture_reconciliation.py \
   tests/test_corporate_actions.py \
+  tests/test_daily_reconciliation.py \
   tests/test_data_provenance.py \
   tests/test_dataset_adversarial.py \
   tests/test_dataset_contract.py \
@@ -58,6 +61,7 @@ run_pytest research-and-runtime \
   tests/test_upstox_v3.py \
   tests/test_upstox_live_qualification.py \
   tests/test_upstox_sandbox_orders.py \
+  tests/test_tradingview_datafeed.py \
   tests/test_verified_calendar.py
 run_pytest ci-security \
   tests/test_audit_disposition.py \
@@ -71,6 +75,7 @@ run_pytest ci-security \
 run_pytest clean-room tests/test_clean_room.py
 run_pytest release-bundle tests/test_release_bundle.py
 run_pytest release-state \
+  tests/test_programme_dashboard.py \
   tests/test_release_state.py \
   tests/test_style_contract.py \
   tests/test_runner_attestation.py \
