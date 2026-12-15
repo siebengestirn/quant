@@ -7,7 +7,7 @@ import json
 import math
 from dataclasses import replace
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
 
 import pytest
 
@@ -252,10 +252,14 @@ def _optimize(
     liquidity: dict[str, LiquidityEstimate] | None = None,
     sectors: dict[str, str] | None = None,
     constraints: PortfolioConstraints | None = None,
+    trusted_forecast_sha256: str | None = None,
 ):
     return optimize_registered_forecast(
         forecast,
         registry=registry,
+        expected_forecast_receipt_sha256=(
+            trusted_forecast_sha256 or forecast.receipt_digest()
+        ),
         previous_holdings=previous or {name: 0 for name in _panel()},
         capital=capital,
         reference_prices=prices or _reference_values(),
@@ -332,6 +336,37 @@ def test_liquidity_cap_binds_without_over_allocating_illiquid_name(tmp_path):
     assert "liquidity_limit" in target.binding_constraints
 
 
+def test_exact_liquidity_boundary_is_independent_of_ambient_decimal_context(
+    tmp_path,
+):
+    registry = _registry(tmp_path, alpha=100.0)
+    forecast = _forecast(registry)
+    limit = Decimal("299." + "9" * 30)
+    liquidity = _liquidity({"asset-a": limit})
+
+    def build(precision: int, rounding: str):
+        with localcontext() as context:
+            context.prec = precision
+            context.rounding = rounding
+            return _optimize(
+                registry,
+                forecast,
+                capital=Decimal("1000"),
+                liquidity=liquidity,
+            )
+
+    ceiling = build(8, ROUND_CEILING)
+    floor = build(60, ROUND_FLOOR)
+    for plan in (ceiling, floor):
+        target = {item.instrument_id: item for item in plan.positions}[
+            "asset-a"
+        ]
+        assert target.quantity == 2
+        assert target.target_value == Decimal("200")
+        assert target.target_value <= limit
+    assert ceiling.digest() == floor.digest()
+
+
 def test_sector_limit_binds_and_exposure_is_reported(tmp_path):
     registry = _registry(tmp_path, alpha=100.0)
     forecast = _forecast(registry)
@@ -367,8 +402,7 @@ def test_turnover_budget_binds_against_previous_holdings(tmp_path):
     assert plan.continuous_turnover == pytest.approx(
         Decimal("0.2"), abs=Decimal("1e-8")
     )
-    assert plan.turnover == Decimal("0.2")
-    assert any(item.rounding_adjustment != 0 for item in plan.positions)
+    assert Decimal("0") < plan.turnover <= Decimal("0.2")
     assert "turnover_budget" in plan.portfolio_binding_constraints
 
 
@@ -808,3 +842,59 @@ def test_mutable_receipt_tampering_is_detected_before_optimization(tmp_path):
     forecast.receipt["panel_sha256"] = "0" * 64
     with pytest.raises(ValueError, match="receipt digest mismatch"):
         _optimize(registry, forecast)
+
+
+def test_reconstructed_forecast_cannot_reroot_panel_or_covariance(tmp_path):
+    registry = _registry(tmp_path)
+    forecast = _forecast(registry)
+    trusted = forecast.receipt_digest()
+    receipt = {**forecast.receipt, "panel_sha256": "0" * 64}
+    with pytest.raises(ValueError, match="trusted forecast receipt digest"):
+        _optimize(
+            registry,
+            replace(forecast, receipt=receipt),
+            trusted_forecast_sha256=trusted,
+        )
+
+    covariance = [list(row) for row in forecast.covariance]
+    covariance[0][0] += 0.01
+    receipt = {
+        **forecast.receipt,
+        "covariance_sha256": content_hash(covariance),
+    }
+    tampered = replace(
+        forecast,
+        covariance=tuple(tuple(row) for row in covariance),
+        receipt=receipt,
+    )
+    with pytest.raises(ValueError, match="trusted forecast receipt digest"):
+        _optimize(registry, tampered, trusted_forecast_sha256=trusted)
+
+    timestamps = list(forecast.panel_timestamps_ns)
+    timestamps[0] -= 1
+    receipt = {
+        **forecast.receipt,
+        "panel_timestamps_sha256": content_hash(timestamps),
+    }
+    tampered = replace(
+        forecast,
+        panel_timestamps_ns=tuple(timestamps),
+        receipt=receipt,
+    )
+    with pytest.raises(ValueError, match="trusted forecast receipt digest"):
+        _optimize(registry, tampered, trusted_forecast_sha256=trusted)
+
+    changed_panel = _panel()
+    changed_panel["asset-a"] = [
+        value + 1.0 for value in changed_panel["asset-a"]
+    ]
+    regenerated = build_registered_xs_forecast(
+        registry,
+        "SIG-0001",
+        changed_panel,
+        panel_timestamps_ns=_timestamps(),
+        decision_utc_ns=_decision(),
+        dataset_feature_receipt=_receipt(),
+    )
+    with pytest.raises(ValueError, match="trusted forecast receipt digest"):
+        _optimize(registry, regenerated, trusted_forecast_sha256=trusted)

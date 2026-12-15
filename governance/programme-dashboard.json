@@ -172,7 +172,8 @@
       "evidence": [
         "PR #124 estimators (EWMA mean, shrinkage/PSD covariance) plus volatility and turnover constraints",
         "PR #143 estimator/optimizer integration with Decimal paper targets; historical-return integration retained explicitly as legacy",
-        "Local PR E registered cross-sectional score calibration, lineage-bound forecasts, hard risk/liquidity/sector/name/turnover controls and deterministic Decimal targets; tests prove alpha sensitivity, binding constraints, replay and fail-closed rejection without strategy acceptance"
+        "Local PR E registered cross-sectional score calibration, lineage-bound forecasts, hard risk/liquidity/sector/name/turnover controls and deterministic Decimal targets; tests prove alpha sensitivity, binding constraints, replay and fail-closed rejection without strategy acceptance",
+        "Corrective E follow-up requires an independently retained forecast-receipt trust pin, recomputes score/alpha/covariance from immutable panel evidence, pins Decimal precision/rounding and exact value caps, and tests full-evidence replacement plus ambient-context adversarial cases"
       ],
       "id": "NP-04",
       "implementation": [
