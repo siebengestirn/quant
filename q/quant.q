@@ -271,9 +271,15 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
     (d`lastTradeNs); (d`recvNs); (d`last); (d`bid); (d`ask);
     (d`volume); .quant.jsonSymbol[d;`quality])]}
 
+.quant.barJsonKeys:raze(
+  `date`canonicalInstrumentId`symbol`source`open`high;
+  `low`close`volume`dataVintage`journalSequence`journalEventId;
+  `captureSha256`entitlementRef`datasetManifestBytesSha256)
 .quant.ingestBarJson:{[s]
   d:.quant.parseJson[s];
   if[99h<>type d; :d];
+  if[not all (key d) in .quant.barJsonKeys;
+    :.quant.countBarRejection[`rejected_shape]];
   .quant.ingestBar[((d`date); .quant.jsonSymbol[d;`canonicalInstrumentId];
     .quant.jsonSymbol[d;`symbol]; .quant.jsonSymbol[d;`source];
     (d`open); (d`high); (d`low); (d`close); (d`volume);
@@ -588,6 +594,22 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   if[.quant.lockState[p]<>`orphan; :0b];
   :.quant.checkedRemoveLock p}
 
+.quant.testBars:{[]
+  if[not .quant.isolatedInstance; '`test_only];
+  select from bars}
+.quant.testSetCheckpointSchemaVersion:{[p;version]
+  if[not .quant.isolatedInstance; '`test_only];
+  if[not .quant.pathAllowed[p]; '`unsafe_path];
+  if[not .quant.positiveInteger[version]; '`invalid_schema_version];
+  gen:.quant.currentGeneration[p];
+  if[gen<=0; '`invalid_checkpoint];
+  root:hsym .quant.generationDir[p;gen];
+  manifestPath:.quant.filePath[root;`manifest];
+  if[0=count key manifestPath; '`invalid_checkpoint];
+  manifest:get manifestPath;
+  manifest[`schemaVersion]:"j"$version;
+  manifestPath set manifest;
+  `ok}
 .quant.testSetOwner:{[owner;record]
   if[not .quant.isolatedInstance; '`test_only];
   if[not .quant.pathAllowed[owner]; '`unsafe_path];
@@ -820,8 +842,8 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 .quant.productionIpcCalls:raze (
   `.quant.instanceJson`.quant.countsJson`.quant.stateJson`.quant.featuresJson;
   `.quant.dbStatusJson`.quant.historicalJson`.quant.recoverJson;
-  `.quant.ingest`.quant.ingestBar`.quant.persist`.quant.recoverOrphans;
-  `.quant.setJournalIdentity)
+  `.quant.ingest`.quant.ingestBar`.quant.ingestBarJson`.quant.persist;
+  `.quant.recoverOrphans`.quant.setJournalIdentity)
 .quant.isolatedIpcCalls:raze (
   `.quant.instanceId`.quant.testMode`.quant.commandPath`.quant.selfTest;
   `.quant.reset`.quant.setTestMode`.quant.clearTestMode`.quant.recover;
@@ -832,7 +854,9 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   `.quant.featureTable`.quant.featureHistory`.quant.asofFeatures;
   `.quant.quoteColumnsJson`.quant.barColumnsJson;
   `.quant.firstQuoteCanonicalIdJson`.quant.firstBarCanonicalIdJson;
-  `.quant.counts`.quant.state`.quant.testSetOwner`.quant.testMakeLock)
+  `.quant.counts`.quant.state`.quant.testBars;
+  `.quant.testSetCheckpointSchemaVersion`.quant.testSetOwner;
+  `.quant.testMakeLock)
 .quant.pykxContextFn:raze(
   "k){x:. x;$[99h<@x;:`$\"_pykx_fn_marker\";99h~@x;";
   "if[` in!x;if[(::)~x`;:`$\"_pykx_ctx_marker\"]]]x}")

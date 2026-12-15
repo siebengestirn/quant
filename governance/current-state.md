@@ -380,8 +380,11 @@ lineage is rejected, while coordinated snapshots preserve and recompute exact
 revision chains and adjustment factors. Q schema v4 carries the complete
 15-field bar lineage, rejects legacy eight-field bars and v3 checkpoints,
 preserves the bar replay index across recovery, and refuses mixed dataset
-manifests in one feature series. Its local C++ and offline contract evidence
-does not replace the licensed native-q runner or qualify any external dataset.
+manifests in one feature series. JSON v4 ingestion is closed to unknown fields
+and explicitly allowlisted; raw bar reads and checkpoint mutation are isolated
+test helpers. Native-q certification requires the v4 lineage/recovery tests.
+Local C++ and offline contract evidence does not replace the licensed native-q
+runner or qualify any external dataset.
 
 The next coherent PR sequence is signal-to-portfolio integration; shared
 exact-integer charges; contract-note and settlement reconciliation; then

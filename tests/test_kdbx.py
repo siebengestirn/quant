@@ -82,6 +82,10 @@ def test_q_schema_v4_carries_complete_bar_provenance() -> None:
     )
     assert ".quant.generationDir" in source
     assert "`generation_conflict" in source
+    assert ".quant.ingestBar`.quant.ingestBarJson`.quant.persist" in source
+    assert ".quant.testBars" in source
+    assert ".quant.testSetCheckpointSchemaVersion" in source
+    assert "if[not all (key d) in .quant.barJsonKeys;" in source
 
 
 def test_cpp_ipc_payloads_match_schema_v4() -> None:
@@ -136,6 +140,10 @@ def test_q_bar_v4_fixture_matches_language_neutral_schema() -> None:
         del invalid[field]
         with pytest.raises(ValidationError, match="required"):
             Draft202012Validator(schema).validate(invalid)
+    unknown = dict(fixture)
+    unknown["unexpected"] = True
+    with pytest.raises(ValidationError, match="unexpected"):
+        Draft202012Validator(schema).validate(unknown)
 
 
 def run(args: list[str], timeout: int = 90) -> tuple[int, str]:
@@ -455,7 +463,10 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=
         "entitlementRef": "TEST-ENTITLEMENT",
         "datasetManifestBytesSha256": "d" * 64,
     }
-    assert text(q(".quant.ingestBarJson", json.dumps(payload))) == "ok"
+    assert text(q(".quant.ingestBarJson", json.dumps(payload).encode())) == "ok"
+    unknown = dict(payload)
+    unknown["unexpected"] = True
+    assert text(q(".quant.ingestBarJson", json.dumps(unknown).encode())) == "rejected_shape"
     rejection_by_missing_field = {
         "source": "rejected_source",
         "dataVintage": "rejected_vintage",
@@ -468,8 +479,8 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=
     for field, reason in rejection_by_missing_field.items():
         partial = dict(payload)
         del partial[field]
-        assert text(q(".quant.ingestBarJson", json.dumps(partial))) == reason
-    rows = q("select from bars").py()
+        assert text(q(".quant.ingestBarJson", json.dumps(partial).encode())) == reason
+    rows = q(".quant.testBars[]").py()
     assert [text(x) for x in rows["captureSha256"]] == ["c" * 64, "c" * 64]
     assert [text(x) for x in rows["entitlementRef"]] == ["TEST-ENTITLEMENT", "TEST-ENTITLEMENT"]
     assert [text(x) for x in rows["datasetManifestBytesSha256"]] == ["d" * 64, "d" * 64]
@@ -478,7 +489,7 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=
     assert text(q(".quant.persist", "RECOVERY")) == "persisted"
     q(".quant.reset[]")
     assert text(q(".quant.recover", "RECOVERY")) == "recovered"
-    restored = q("select from bars").py()
+    restored = q(".quant.testBars[]").py()
     assert [text(x) for x in restored["captureSha256"]] == ["c" * 64, "c" * 64]
     assert [text(x) for x in restored["datasetManifestBytesSha256"]] == ["d" * 64, "d" * 64]
     assert text(q(".quant.ingestBar", first)) == "duplicate_identical"
@@ -963,8 +974,7 @@ def text(value):
 with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
     assert text(q(".quant.persist", str(HDB))) == "persisted"
-    manifest_path = str(HDB) + "/gen-1/manifest"
-    q("{manifestPath:hsym `$x;manifest:get manifestPath;manifest[`schemaVersion]:3;manifestPath set manifest}", manifest_path)
+    assert text(q(".quant.testSetCheckpointSchemaVersion", str(HDB), 3)) == "ok"
     status = text(q(".quant.recover", str(HDB)))
     print(json.dumps({"status": status}))
 """.replace("PORT", str(isolated_q.port)).replace("HDB", json.dumps(str(hdb)))

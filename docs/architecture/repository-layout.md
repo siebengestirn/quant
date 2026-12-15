@@ -83,7 +83,9 @@ Status: APPROVED FOR INCREMENTAL IMPLEMENTATION, not production acceptance.
 - Legacy eight-field bars and schema-v3 checkpoints are rejected. There is no
   implicit migration that could assign fictitious provenance. Exact duplicate
   replay is idempotent; journal-sequence conflicts and conflicting bars for the
-  same date/canonical instrument are rejected.
+  same date/canonical instrument are rejected. JSON ingestion accepts character
+  data through the explicit IPC allowlist and rejects unknown object members.
+  Raw bar reads and checkpoint-schema mutation helpers are isolated-test only.
 - Feature construction fails with `mixed_dataset_vintage` when one instrument
   series contains multiple dataset-manifest byte digests. Persistence refuses
   that state before creating a staging generation. Checkpoints include both
