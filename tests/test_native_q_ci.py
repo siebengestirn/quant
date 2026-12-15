@@ -15,6 +15,16 @@ SPEC = importlib.util.spec_from_file_location("check_native_q_results", CHECKER)
 checker = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(checker)
 
+
+def test_v4_lineage_and_checkpoint_tests_are_mandatory() -> None:
+    required = set(checker.REQUIRED_INTEGRATION_TESTS)
+    assert {
+        "test_q_schema_v4_ingest_carries_canonical_id",
+        "test_q_v4_duplicate_conflicts_json_and_recovery",
+        "test_v3_checkpoint_is_rejected_without_migration",
+    } <= required
+
+
 EVIDENCE = {
     "q_runtime_version": "4.1.0",
     "pykx_version": "4.2.0",
