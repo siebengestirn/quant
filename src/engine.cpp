@@ -1132,9 +1132,11 @@ bool ValidateChargeDocument(const Json& document, std::string* error) {
     if (side != "BUY" && side != "SELL" && side != "BOTH")
       return ChargeFailure("charge side is invalid", error);
     const std::string basis = rule.Find("basis")->as_string();
-    const std::string expected_basis =
-        type == "GST" ? "CHARGE_SUM"
-                      : (type == "DP" ? "SETTLEMENT_EVENT" : "TURNOVER");
+    std::string expected_basis = "TURNOVER";
+    if (type == "GST")
+      expected_basis = "CHARGE_SUM";
+    if (type == "DP")
+      expected_basis = "SETTLEMENT_EVENT";
     if (basis != expected_basis)
       return ChargeFailure("charge basis is invalid", error);
     const Json* bases = rule.Find("baseChargeTypes");
