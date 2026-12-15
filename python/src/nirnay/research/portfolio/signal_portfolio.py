@@ -390,6 +390,10 @@ class RegisteredForecast:
         """Return registered alpha in deterministic instrument order."""
         return dict(zip(self.instruments, self.expected_alpha, strict=True))
 
+    def receipt_digest(self) -> str:
+        """Return the trust pin a caller must retain independently for replay."""
+        return content_hash(self.receipt)
+
 
 @dataclass(frozen=True, slots=True)
 class LiquidityEstimate:
@@ -707,10 +711,23 @@ def build_registered_xs_forecast(
 
 
 def _revalidate_forecast(
-    registry: ExperimentRegistry, forecast: RegisteredForecast
+    registry: ExperimentRegistry,
+    forecast: RegisteredForecast,
+    expected_forecast_receipt_sha256: str,
 ) -> None:
     if not isinstance(forecast, RegisteredForecast):
         raise ValueError("forecast must be a RegisteredForecast")
+    if (
+        not isinstance(expected_forecast_receipt_sha256, str)
+        or len(expected_forecast_receipt_sha256) != 64
+        or any(
+            character not in "0123456789abcdef"
+            for character in expected_forecast_receipt_sha256
+        )
+    ):
+        raise ValueError("expected forecast receipt digest must be SHA-256")
+    if content_hash(forecast.receipt) != expected_forecast_receipt_sha256:
+        raise ValueError("trusted forecast receipt digest mismatch")
     if content_hash(forecast.receipt) != forecast._receipt_sha256:
         raise ValueError("forecast receipt digest mismatch")
     receipt = forecast.receipt
@@ -814,6 +831,7 @@ def optimize_registered_forecast(
     forecast: RegisteredForecast,
     *,
     registry: ExperimentRegistry,
+    expected_forecast_receipt_sha256: str,
     previous_holdings: Mapping[str, int],
     capital: Decimal,
     reference_prices: Mapping[str, Decimal],
@@ -821,8 +839,13 @@ def optimize_registered_forecast(
     sectors: Mapping[str, str],
     constraints: PortfolioConstraints,
 ) -> SignalPortfolioPlan:
-    """Optimize registered alpha and return exact, revalidated paper targets."""
-    _revalidate_forecast(registry, forecast)
+    """Optimize with an independently retained forecast-receipt trust pin.
+
+    ``expected_forecast_receipt_sha256`` must come from
+    ``RegisteredForecast.receipt_digest()`` at the trusted build boundary and
+    be retained outside any reconstructed or deserialized forecast object.
+    """
+    _revalidate_forecast(registry, forecast, expected_forecast_receipt_sha256)
     if not isinstance(constraints, PortfolioConstraints):
         raise ValueError("constraints must be PortfolioConstraints")
     instruments = forecast.instruments
@@ -1310,6 +1333,7 @@ def build_signal_portfolio(
     return optimize_registered_forecast(
         forecast,
         registry=registry,
+        expected_forecast_receipt_sha256=forecast.receipt_digest(),
         previous_holdings=previous_holdings,
         capital=capital,
         reference_prices=reference_prices,

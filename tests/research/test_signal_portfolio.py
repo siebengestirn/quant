@@ -252,10 +252,14 @@ def _optimize(
     liquidity: dict[str, LiquidityEstimate] | None = None,
     sectors: dict[str, str] | None = None,
     constraints: PortfolioConstraints | None = None,
+    trusted_forecast_sha256: str | None = None,
 ):
     return optimize_registered_forecast(
         forecast,
         registry=registry,
+        expected_forecast_receipt_sha256=(
+            trusted_forecast_sha256 or forecast.receipt_digest()
+        ),
         previous_holdings=previous or {name: 0 for name in _panel()},
         capital=capital,
         reference_prices=prices or _reference_values(),
@@ -843,9 +847,14 @@ def test_mutable_receipt_tampering_is_detected_before_optimization(tmp_path):
 def test_reconstructed_forecast_cannot_reroot_panel_or_covariance(tmp_path):
     registry = _registry(tmp_path)
     forecast = _forecast(registry)
+    trusted = forecast.receipt_digest()
     receipt = {**forecast.receipt, "panel_sha256": "0" * 64}
-    with pytest.raises(ValueError, match="panel_sha256 digest mismatch"):
-        _optimize(registry, replace(forecast, receipt=receipt))
+    with pytest.raises(ValueError, match="trusted forecast receipt digest"):
+        _optimize(
+            registry,
+            replace(forecast, receipt=receipt),
+            trusted_forecast_sha256=trusted,
+        )
 
     covariance = [list(row) for row in forecast.covariance]
     covariance[0][0] += 0.01
@@ -858,5 +867,34 @@ def test_reconstructed_forecast_cannot_reroot_panel_or_covariance(tmp_path):
         covariance=tuple(tuple(row) for row in covariance),
         receipt=receipt,
     )
-    with pytest.raises(ValueError, match="covariance does not match panel"):
-        _optimize(registry, tampered)
+    with pytest.raises(ValueError, match="trusted forecast receipt digest"):
+        _optimize(registry, tampered, trusted_forecast_sha256=trusted)
+
+    timestamps = list(forecast.panel_timestamps_ns)
+    timestamps[0] -= 1
+    receipt = {
+        **forecast.receipt,
+        "panel_timestamps_sha256": content_hash(timestamps),
+    }
+    tampered = replace(
+        forecast,
+        panel_timestamps_ns=tuple(timestamps),
+        receipt=receipt,
+    )
+    with pytest.raises(ValueError, match="trusted forecast receipt digest"):
+        _optimize(registry, tampered, trusted_forecast_sha256=trusted)
+
+    changed_panel = _panel()
+    changed_panel["asset-a"] = [
+        value + 1.0 for value in changed_panel["asset-a"]
+    ]
+    regenerated = build_registered_xs_forecast(
+        registry,
+        "SIG-0001",
+        changed_panel,
+        panel_timestamps_ns=_timestamps(),
+        decision_utc_ns=_decision(),
+        dataset_feature_receipt=_receipt(),
+    )
+    with pytest.raises(ValueError, match="trusted forecast receipt digest"):
+        _optimize(registry, regenerated, trusted_forecast_sha256=trusted)
