@@ -423,19 +423,21 @@ def v4bar(date, cid, symbol, o, h, l, c, v, seq=None):
             kx.SymbolAtom("d" * 64)]
 
 def text(value):
+    if hasattr(value, "py"):
+        value = value.py()
     return value.decode() if isinstance(value, bytes) else value
 
 with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
     first = v4bar(9845, "NSE-CASH-DUP", "DUP", 100.0, 101.0, 99.0, 100.5, 1000.0, 3)
-    assert q(".quant.ingestBar", first[:8]) == "rejected_shape"
-    assert q(".quant.ingestBar", first) == "ok"
-    assert q(".quant.ingestBar", first) == "duplicate_identical"
+    assert text(q(".quant.ingestBar", first[:8])) == "rejected_shape"
+    assert text(q(".quant.ingestBar", first)) == "ok"
+    assert text(q(".quant.ingestBar", first)) == "duplicate_identical"
     conflict = v4bar(9845, "NSE-CASH-DUP", "DUP", 101.0, 102.0, 100.0, 101.0, 1000.0, 3)
-    assert q(".quant.ingestBar", conflict) == "sequence_conflict"
+    assert text(q(".quant.ingestBar", conflict)) == "sequence_conflict"
     vintage = v4bar(9845, "NSE-CASH-DUP", "DUP", 100.0, 101.0, 99.0, 100.0, 1000.0, 4)
     vintage[-1] = kx.SymbolAtom("e" * 64)
-    assert q(".quant.ingestBar", vintage) == "bar_vintage_conflict"
+    assert text(q(".quant.ingestBar", vintage)) == "bar_vintage_conflict"
     payload = {
         "date": 9847,
         "canonicalInstrumentId": "NSE-CASH-JSON",
@@ -453,7 +455,7 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=
         "entitlementRef": "TEST-ENTITLEMENT",
         "datasetManifestBytesSha256": "d" * 64,
     }
-    assert q(".quant.ingestBarJson", json.dumps(payload)) == "ok"
+    assert text(q(".quant.ingestBarJson", json.dumps(payload))) == "ok"
     rejection_by_missing_field = {
         "source": "rejected_source",
         "dataVintage": "rejected_vintage",
@@ -466,30 +468,30 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=
     for field, reason in rejection_by_missing_field.items():
         partial = dict(payload)
         del partial[field]
-        assert q(".quant.ingestBarJson", json.dumps(partial)) == reason
+        assert text(q(".quant.ingestBarJson", json.dumps(partial))) == reason
     rows = q("select from bars").py()
     assert [text(x) for x in rows["captureSha256"]] == ["c" * 64, "c" * 64]
     assert [text(x) for x in rows["entitlementRef"]] == ["TEST-ENTITLEMENT", "TEST-ENTITLEMENT"]
     assert [text(x) for x in rows["datasetManifestBytesSha256"]] == ["d" * 64, "d" * 64]
     assert rows["journalSequence"] == [3, 9]
     assert [text(x) for x in rows["journalEventId"]] == ["evt-3", "evt-json-9"]
-    q(".quant.persist", "RECOVERY")
+    assert text(q(".quant.persist", "RECOVERY")) == "persisted"
     q(".quant.reset[]")
-    assert q(".quant.recover", "RECOVERY") == "recovered"
+    assert text(q(".quant.recover", "RECOVERY")) == "recovered"
     restored = q("select from bars").py()
     assert [text(x) for x in restored["captureSha256"]] == ["c" * 64, "c" * 64]
     assert [text(x) for x in restored["datasetManifestBytesSha256"]] == ["d" * 64, "d" * 64]
-    assert q(".quant.ingestBar", first) == "duplicate_identical"
+    assert text(q(".quant.ingestBar", first)) == "duplicate_identical"
     cross_date = v4bar(9848, "NSE-CASH-OTHER", "OTHER", 100.0, 101.0, 99.0, 100.0, 1000.0, 3)
-    assert q(".quant.ingestBar", cross_date) == "sequence_conflict"
+    assert text(q(".quant.ingestBar", cross_date)) == "sequence_conflict"
     mixed_a = v4bar(9850, "NSE-CASH-MIX", "MIX", 100.0, 101.0, 99.0, 100.0, 1000.0, 10)
     mixed_b = v4bar(9851, "NSE-CASH-MIX", "MIX", 101.0, 102.0, 100.0, 101.0, 1000.0, 11)
     mixed_b[-1] = kx.SymbolAtom("e" * 64)
-    assert q(".quant.ingestBar", mixed_a) == "ok"
-    assert q(".quant.ingestBar", mixed_b) == "ok"
-    assert q(".quant.featureHistory[]") == "mixed_dataset_vintage"
-    assert q(".quant.featureTable[]") == "mixed_dataset_vintage"
-    assert q(".quant.persist", "RECOVERY") == "mixed_dataset_vintage"
+    assert text(q(".quant.ingestBar", mixed_a)) == "ok"
+    assert text(q(".quant.ingestBar", mixed_b)) == "ok"
+    assert text(q(".quant.featureHistory[]")) == "mixed_dataset_vintage"
+    assert text(q(".quant.featureTable[]")) == "mixed_dataset_vintage"
+    assert text(q(".quant.persist", "RECOVERY")) == "mixed_dataset_vintage"
     print(json.dumps({"v4": True}))
 """.replace("PORT", str(isolated_q.port)).replace(
         "RECOVERY", str(isolated_q.directory / "hdb")
@@ -953,14 +955,17 @@ def test_v3_checkpoint_is_rejected_without_migration(isolated_q):
 import json
 import pykx as kx
 
+def text(value):
+    if hasattr(value, "py"):
+        value = value.py()
+    return value.decode() if isinstance(value, bytes) else value
+
 with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
-    assert q(".quant.persist", str(HDB)) == "persisted"
+    assert text(q(".quant.persist", str(HDB))) == "persisted"
     manifest_path = str(HDB) + "/gen-1/manifest"
     q("{manifestPath:hsym `$x;manifest:get manifestPath;manifest[`schemaVersion]:3;manifestPath set manifest}", manifest_path)
-    status = q(".quant.recover", str(HDB))
-    if isinstance(status, bytes):
-        status = status.decode()
+    status = text(q(".quant.recover", str(HDB)))
     print(json.dumps({"status": status}))
 """.replace("PORT", str(isolated_q.port)).replace("HDB", json.dumps(str(hdb)))
     code, out = run([str(PYKX_PYTHON), "-c", script])
