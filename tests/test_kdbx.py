@@ -86,6 +86,8 @@ def test_q_schema_v4_carries_complete_bar_provenance() -> None:
     assert ".quant.testBars" in source
     assert ".quant.testSetCheckpointSchemaVersion" in source
     assert "if[not all (key d) in .quant.barJsonKeys;" in source
+    assert "d`journalSequence>9007199254740991" in source
+    assert "d`dataVintage>9007199254740991" in source
 
 
 def test_cpp_ipc_payloads_match_schema_v4() -> None:
@@ -144,6 +146,11 @@ def test_q_bar_v4_fixture_matches_language_neutral_schema() -> None:
     unknown["unexpected"] = True
     with pytest.raises(ValidationError, match="unexpected"):
         Draft202012Validator(schema).validate(unknown)
+    for field in ("dataVintage", "journalSequence"):
+        unsafe = dict(fixture)
+        unsafe[field] = 9007199254740992
+        with pytest.raises(ValidationError, match="maximum"):
+            Draft202012Validator(schema).validate(unsafe)
 
 
 def run(args: list[str], timeout: int = 90) -> tuple[int, str]:
@@ -457,13 +464,20 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=
         "close": 101.0,
         "volume": 1000,
         "dataVintage": 1795754730000,
-        "journalSequence": 9,
-        "journalEventId": "evt-json-9",
+        "journalSequence": 9007199254740991,
+        "journalEventId": "evt-json-max",
         "captureSha256": "c" * 64,
         "entitlementRef": "TEST-ENTITLEMENT",
         "datasetManifestBytesSha256": "d" * 64,
     }
     assert text(q(".quant.ingestBarJson", json.dumps(payload).encode())) == "ok"
+    for sequence in (9007199254740992, 9007199254740993):
+        unsafe = dict(payload)
+        unsafe["journalSequence"] = sequence
+        assert text(q(".quant.ingestBarJson", json.dumps(unsafe).encode())) == "rejected_seq"
+    unsafe = dict(payload)
+    unsafe["dataVintage"] = 9007199254740992
+    assert text(q(".quant.ingestBarJson", json.dumps(unsafe).encode())) == "rejected_vintage"
     unknown = dict(payload)
     unknown["unexpected"] = True
     assert text(q(".quant.ingestBarJson", json.dumps(unknown).encode())) == "rejected_shape"
@@ -484,8 +498,8 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=
     assert [text(x) for x in rows["captureSha256"]] == ["c" * 64, "c" * 64]
     assert [text(x) for x in rows["entitlementRef"]] == ["TEST-ENTITLEMENT", "TEST-ENTITLEMENT"]
     assert [text(x) for x in rows["datasetManifestBytesSha256"]] == ["d" * 64, "d" * 64]
-    assert rows["journalSequence"] == [3, 9]
-    assert [text(x) for x in rows["journalEventId"]] == ["evt-3", "evt-json-9"]
+    assert rows["journalSequence"] == [3, 9007199254740991]
+    assert [text(x) for x in rows["journalEventId"]] == ["evt-3", "evt-json-max"]
     assert text(q(".quant.persist", "RECOVERY")) == "persisted"
     q(".quant.reset[]")
     assert text(q(".quant.recover", "RECOVERY")) == "recovered"

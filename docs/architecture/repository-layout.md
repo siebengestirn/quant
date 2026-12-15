@@ -85,7 +85,9 @@ Status: APPROVED FOR INCREMENTAL IMPLEMENTATION, not production acceptance.
   replay is idempotent; journal-sequence conflicts and conflicting bars for the
   same date/canonical instrument are rejected. JSON ingestion accepts character
   data through the explicit IPC allowlist and rejects unknown object members.
-  Raw bar reads and checkpoint-schema mutation helpers are isolated-test only.
+  JSON journal sequences and observation vintages above `2^53-1` are rejected
+  before float conversion can alias them; typed C++ IPC retains native `long`
+  values. Raw bar reads and checkpoint-schema mutation helpers are test-only.
 - Feature construction fails with `mixed_dataset_vintage` when one instrument
   series contains multiple dataset-manifest byte digests. Persistence refuses
   that state before creating a staging generation. Checkpoints include both

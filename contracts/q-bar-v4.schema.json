@@ -21,7 +21,8 @@
       "type": "number"
     },
     "dataVintage": {
-      "description": "Capture observation/knowledge time in Unix milliseconds; never the exchange bar timestamp",
+      "description": "Capture observation/knowledge time in Unix milliseconds; never the exchange bar timestamp; bounded to exact JSON integer representation",
+      "maximum": 9007199254740991,
       "minimum": 1,
       "type": "integer"
     },
@@ -45,6 +46,8 @@
       "type": "string"
     },
     "journalSequence": {
+      "description": "Positive journal sequence bounded to exact JSON integer representation; typed IPC retains the native long domain",
+      "maximum": 9007199254740991,
       "minimum": 1,
       "type": "integer"
     },
