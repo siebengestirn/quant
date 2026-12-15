@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from decimal import Decimal, localcontext
+from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from typing import Any
 
 from nirnay.research.experiments.schema import (
@@ -37,6 +37,7 @@ from nirnay.research.strategies.registry import (
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
 _BINDING_TOLERANCE = Decimal("0.00000001")
+_CONTINUOUS_WEIGHT_QUANTUM = Decimal("0.000000000001")
 _DATASET_FIELDS = frozenset(
     {
         "dataset_id",
@@ -294,6 +295,8 @@ class RegisteredForecast:
     as_of_utc_ns: int
     decision_utc_ns: int
     receipt: dict[str, Any]
+    panel: tuple[tuple[str, tuple[float, ...]], ...]
+    panel_timestamps_ns: tuple[int, ...]
     _receipt_sha256: str = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -341,6 +344,37 @@ class RegisteredForecast:
         _positive_timestamp(self.decision_utc_ns, "forecast decision_utc_ns")
         if self.decision_utc_ns < self.as_of_utc_ns:
             raise ValueError("forecast decision time precedes its observations")
+        if not isinstance(self.panel, tuple) or len(self.panel) != size:
+            raise ValueError("forecast panel evidence must be immutable")
+        canonical_panel: list[tuple[str, tuple[float, ...]]] = []
+        expected_size: int | None = None
+        for item in self.panel:
+            if not isinstance(item, tuple) or len(item) != 2:
+                raise ValueError("forecast panel rows have an invalid shape")
+            name, values = item
+            if not isinstance(values, tuple) or not values:
+                raise ValueError("forecast panel rows must be non-empty tuples")
+            converted = tuple(
+                _number(value, "forecast panel price") for value in values
+            )
+            if any(value <= 0.0 for value in converted):
+                raise ValueError("forecast panel prices must be positive")
+            if expected_size is None:
+                expected_size = len(converted)
+            if len(converted) != expected_size:
+                raise ValueError("forecast panel rows must have equal lengths")
+            canonical_panel.append((name, converted))
+        if tuple(name for name, _ in canonical_panel) != self.instruments:
+            raise ValueError(
+                "forecast panel evidence does not match instruments"
+            )
+        object.__setattr__(self, "panel", tuple(canonical_panel))
+        timestamps = _panel_timestamps(
+            self.panel_timestamps_ns,
+            expected_size or 0,
+            self.decision_utc_ns,
+        )
+        object.__setattr__(self, "panel_timestamps_ns", timestamps)
         if (
             not isinstance(self.receipt, dict)
             or set(self.receipt) != _RECEIPT_FIELDS
@@ -665,6 +699,10 @@ def build_registered_xs_forecast(
         as_of_utc_ns=as_of,
         decision_utc_ns=decision,
         receipt=receipt,
+        panel=tuple(
+            (name, tuple(canonical_panel[name])) for name in instruments
+        ),
+        panel_timestamps_ns=timestamps,
     )
 
 
@@ -698,13 +736,49 @@ def _revalidate_forecast(
         > declaration["max_age_ns"]
     ):
         raise ValueError("stale forecast exceeds registered max_age_ns")
+    canonical_panel = {name: list(values) for name, values in forecast.panel}
+    if receipt["panel_sha256"] != content_hash(canonical_panel):
+        raise ValueError("forecast receipt panel_sha256 digest mismatch")
+    if receipt["panel_timestamps_sha256"] != content_hash(
+        list(forecast.panel_timestamps_ns)
+    ):
+        raise ValueError("forecast receipt panel timestamps digest mismatch")
+    if forecast.as_of_utc_ns != forecast.panel_timestamps_ns[-1]:
+        raise ValueError("forecast observation time does not match its panel")
+    latest = xs_scores(canonical_panel, lookback=params["lookback"])[-1]
+    expected_scores = tuple(
+        float(latest[name]) for name in forecast.instruments
+    )
+    if forecast.scores != expected_scores:
+        raise ValueError("forecast scores do not match panel evidence")
     expected_alpha = _expected_alphas(
-        forecast.scores, float(declaration["alpha_per_score"])
+        expected_scores, float(declaration["alpha_per_score"])
     )
     if forecast.expected_alpha != expected_alpha:
         raise ValueError(
             "forecast alpha does not match registered score calibration"
         )
+    covariance_window = declaration["covariance_window"]
+    expected_size = len(forecast.panel_timestamps_ns)
+    if covariance_window > expected_size - 1:
+        raise ValueError("covariance_window exceeds available panel returns")
+    matrix = [
+        [
+            canonical_panel[name][index] / canonical_panel[name][index - 1]
+            - 1.0
+            for name in forecast.instruments
+        ]
+        for index in range(expected_size - covariance_window, expected_size)
+    ]
+    expected_covariance = estimate_covariance(
+        matrix, shrinkage=float(declaration["covariance_shrinkage"])
+    )
+    covariance_rows = tuple(
+        tuple(float(value) for value in row_values)
+        for row_values in expected_covariance.tolist()
+    )
+    if forecast.covariance != covariance_rows:
+        raise ValueError("forecast covariance does not match panel evidence")
     digests = {
         "scores_sha256": forecast.scores_by_instrument(),
         "expected_alpha_sha256": forecast.alpha_by_instrument(),
@@ -802,11 +876,6 @@ def optimize_registered_forecast(
             raise ValueError(
                 "stale liquidity estimate exceeds registered max_age_ns"
             )
-        clean_liquidity_caps[name] = (
-            estimate.average_daily_value
-            * estimate.participation_limit
-            / capital_value
-        )
     sector_names = set(clean_sectors.values())
     if set(constraints.sector_weight_limits) != sector_names:
         raise ValueError(
@@ -826,7 +895,14 @@ def optimize_registered_forecast(
         constraints.turnover_budget,
         *clean_prices.values(),
         *clean_names.values(),
-        *clean_liquidity_caps.values(),
+        *(
+            value
+            for name in instruments
+            for value in (
+                liquidity[name].average_daily_value,
+                liquidity[name].participation_limit,
+            )
+        ),
         *clean_sector_limits.values(),
     ]
     precision = 80 + sum(
@@ -835,6 +911,25 @@ def optimize_registered_forecast(
     )
     with localcontext() as context:
         context.prec = precision
+        context.rounding = ROUND_HALF_EVEN
+        clean_liquidity_values = {
+            name: (
+                liquidity[name].average_daily_value
+                * liquidity[name].participation_limit
+            )
+            for name in instruments
+        }
+        clean_liquidity_caps = {
+            name: clean_liquidity_values[name] / capital_value
+            for name in instruments
+        }
+        clean_name_value_caps = {
+            name: capital_value * clean_names[name] for name in instruments
+        }
+        effective_value_caps = {
+            name: min(clean_name_value_caps[name], clean_liquidity_values[name])
+            for name in instruments
+        }
         previous_values = {
             name: clean_prices[name] * clean_previous[name]
             for name in instruments
@@ -891,8 +986,10 @@ def optimize_registered_forecast(
                 "tolerance": constraints.tolerance,
             },
             "rounding_policy": (
-                "floor_then_deterministic_one_quantity_turnover_repair_v1"
+                "continuous_weight_quantum_1e-12_then_"
+                "floor_then_deterministic_one_quantity_turnover_repair_v2"
             ),
+            "continuous_weight_quantum": str(_CONTINUOUS_WEIGHT_QUANTUM),
             "residual_cash_policy": "retain_nonnegative_uninvested_cash",
         }
         content_hash(integration_receipt)
@@ -924,7 +1021,9 @@ def optimize_registered_forecast(
         )
         continuous_weights: dict[str, Decimal] = {}
         for index, name in enumerate(instruments):
-            value = Decimal(str(float(result.weights[index])))
+            value = Decimal(str(float(result.weights[index]))).quantize(
+                _CONTINUOUS_WEIGHT_QUANTUM, rounding=ROUND_HALF_EVEN
+            )
             if -numerical_tolerance <= value < 0:
                 value = _ZERO
             cap = effective_caps[name]
@@ -962,7 +1061,10 @@ def optimize_registered_forecast(
                     "continuous weights violate a sector limit"
                 )
         quantities = {
-            name: int(continuous_values[name] // clean_prices[name])
+            name: min(
+                int(continuous_values[name] // clean_prices[name]),
+                int(effective_value_caps[name] // clean_prices[name]),
+            )
             for name in instruments
         }
         floor_quantities = dict(quantities)
@@ -995,10 +1097,7 @@ def optimize_registered_forecast(
                 }
                 if sum(candidate_values.values(), _ZERO) > capital_value:
                     continue
-                if (
-                    candidate_values[name] / capital_value
-                    > effective_caps[name]
-                ):
+                if candidate_values[name] > effective_value_caps[name]:
                     continue
                 candidate_exposures = _sector_exposures(
                     instruments, clean_sectors, candidate_values, capital_value
@@ -1027,6 +1126,10 @@ def optimize_registered_forecast(
             name: target_values[name] / capital_value for name in instruments
         }
         for name in instruments:
+            if target_values[name] > effective_value_caps[name]:
+                raise ArithmeticError(
+                    "rounded target values violate exact name or liquidity limits"
+                )
             if target_weights[name] > effective_caps[name]:
                 raise ArithmeticError(
                     "rounded targets violate name or liquidity limits"
