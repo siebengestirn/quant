@@ -659,6 +659,7 @@ def test_decimal_targets_execute_through_unchanged_paper_runner(tmp_path):
             high=Decimal("101"),
             low=Decimal("99"),
             close=Decimal("100"),
+            volume=1_000_000,
         )
         for day in (first_day, second_day)
         for name in _panel()
@@ -708,6 +709,7 @@ def test_fractional_prices_preserve_decimal_quantities_in_paper(tmp_path):
             high=prices[name] + Decimal("1"),
             low=prices[name] - Decimal("1"),
             close=prices[name],
+            volume=1_000_000,
         )
         for day in (first_day, second_day)
         for name in _panel()

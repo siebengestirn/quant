@@ -84,7 +84,8 @@
         "PR #139 corporate-action adjustment and lineage in legacy history loading; coordinated PIT-builder integration remains pending",
         "PR #146 strict signed dataset admission with v2 multi-instrument identity proofs, content-addressed evidence and calendar/action revision verification; external data qualification remains outstanding",
         "Coordinated PIT reference/snapshot artifacts with identity-bound signature v2, revised action-chain reconstruction and scoped evidence; authoritative external data qualification remains outstanding",
-        "q schema v4 carries capture, entitlement, observation vintage, journal event/sequence, provider and exact dataset-manifest-byte identity through journal projection, ingestion, checkpoints and replay; JSON IPC is closed and explicitly allowlisted, v4 tests are mandatory in native-q JUnit certification, and licensed native-q verification remains pending"
+        "q schema v4 carries capture, entitlement, observation vintage, journal event/sequence, provider and exact dataset-manifest-byte identity through journal projection, ingestion, checkpoints and replay; JSON IPC is closed and explicitly allowlisted, v4 tests are mandatory in native-q JUnit certification, and licensed native-q verification remains pending",
+        "F integration preserves the q v4 boundary while extending shared native charge scheduling and fee-inclusive lifecycle machinery; no dataset or entitlement qualification follows"
       ],
       "id": "NP-02",
       "implementation": [
@@ -173,7 +174,8 @@
         "PR #124 estimators (EWMA mean, shrinkage/PSD covariance) plus volatility and turnover constraints",
         "PR #143 estimator/optimizer integration with Decimal paper targets; historical-return integration retained explicitly as legacy",
         "Local PR E registered cross-sectional score calibration, lineage-bound forecasts, hard risk/liquidity/sector/name/turnover controls and deterministic Decimal targets; tests prove alpha sensitivity, binding constraints, replay and fail-closed rejection without strategy acceptance",
-        "Corrective E follow-up requires an independently retained forecast-receipt trust pin, recomputes score/alpha/covariance from immutable panel evidence, pins Decimal precision/rounding and exact value caps, and tests full-evidence replacement plus ambient-context adversarial cases"
+        "Corrective E follow-up requires an independently retained forecast-receipt trust pin, recomputes score/alpha/covariance from immutable panel evidence, pins Decimal precision/rounding and exact value caps, and tests full-evidence replacement plus ambient-context adversarial cases",
+        "F execution-realism integration updates portfolio paper fixtures to declare sufficient explicit volume; registered forecast trust and optimizer behavior remain unchanged"
       ],
       "id": "NP-04",
       "implementation": [
@@ -202,13 +204,14 @@
       ],
       "evidence": [
         "PR #126 daily paper runner: next-open target execution, Decimal accounting, schema-validated run records",
-        "Local PR F: exact-integer scheduled charges, participation caps, partial fills, residual orders, opening price bands and deterministic replay; no broker qualification"
+        "Local PR F: exact-integer scheduled charges, exact volume participation, partial fills with position/negative-equity guards, typed residuals, exact opening price bands and schema-v2 deterministic replay; no broker qualification"
       ],
       "id": "NP-05",
       "implementation": [
         "python/src/nirnay/research/paper.py",
         "contracts/continuous-paper-architecture-v1.json",
         "python/src/nirnay/resources/schemas/research/simulation-run-record.v1.schema.json",
+        "python/src/nirnay/resources/schemas/research/simulation-run-record.v2.schema.json",
         "python/src/nirnay/finance/charges.py",
         "contracts/broker-charge-schedule-v1.schema.json",
         "docs/engineering/charge-model.md"

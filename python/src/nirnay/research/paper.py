@@ -86,6 +86,9 @@ class PaperConfig:
     fee_bps: Decimal = Decimal("2")
     spread_bps: Decimal = Decimal("1")
     impact_bps: Decimal = Decimal("1")
+    participation_numerator: int = 1
+    participation_denominator: int = 1
+    max_open_gap_bps: int | None = None
     charge_schedule: ChargeSchedule | None = None
     expected_schedule_version: int | None = None
     expected_schedule_digest: str | None = None
@@ -100,6 +103,22 @@ class PaperConfig:
             if not rate.is_finite() or rate < 0:
                 raise ValueError(f"{name} must be finite and non-negative")
             object.__setattr__(self, name, rate)
+        for name in ("participation_numerator", "participation_denominator"):
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value <= 0
+            ):
+                raise ValueError(f"{name} must be a positive integer")
+        if self.participation_numerator > self.participation_denominator:
+            raise ValueError("participation must be within [0, 1]")
+        if self.max_open_gap_bps is not None and (
+            isinstance(self.max_open_gap_bps, bool)
+            or not isinstance(self.max_open_gap_bps, int)
+            or self.max_open_gap_bps < 0
+        ):
+            raise ValueError("max_open_gap_bps must be a non-negative integer")
         scheduled = self.charge_schedule is not None
         pinned = (
             self.expected_schedule_version is not None
@@ -190,6 +209,39 @@ class PaperDailyState:
 
 
 @dataclass(frozen=True, slots=True)
+class PaperResidualOrder:
+    """Unfilled target quantity retained as explicit non-completion evidence."""
+
+    order_id: str
+    decision_date: date
+    execution_date: date
+    instrument_id: str
+    side: str
+    requested_quantity: int
+    filled_quantity: int
+    unfilled_quantity: int
+    volume: int | None
+    participation_capacity: int
+    reason: str
+
+    def as_dict(self) -> dict:
+        """Return the schema-shaped residual order."""
+        return {
+            "order_id": self.order_id,
+            "decision_date": self.decision_date.isoformat(),
+            "execution_date": self.execution_date.isoformat(),
+            "instrument_id": self.instrument_id,
+            "side": self.side,
+            "requested_quantity": self.requested_quantity,
+            "filled_quantity": self.filled_quantity,
+            "unfilled_quantity": self.unfilled_quantity,
+            "volume": self.volume,
+            "participation_capacity": self.participation_capacity,
+            "reason": self.reason,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class PaperRunResult:
     """Typed paper-run outcome plus its schema-shaped run record."""
 
@@ -203,6 +255,8 @@ class PaperRunResult:
     spread_cost: Decimal
     impact_cost: Decimal
     positions: tuple[tuple[str, int], ...]
+    residual_orders: tuple[PaperResidualOrder, ...]
+    completion_status: str
     record: dict
 
 
@@ -368,6 +422,30 @@ def _affordable_scheduled_quantity(
     return lower
 
 
+def _participation_capacity(config: PaperConfig, bar: DailyBar) -> int:
+    if bar.volume is None:
+        return 0
+    return (
+        bar.volume * config.participation_numerator
+    ) // config.participation_denominator
+
+
+def _open_gap_exceeds(
+    config: PaperConfig, *, open_price: Decimal, previous_close: Decimal
+) -> bool:
+    if config.max_open_gap_bps is None:
+        return False
+    open_numerator, open_denominator = open_price.as_integer_ratio()
+    close_numerator, close_denominator = previous_close.as_integer_ratio()
+    difference = abs(
+        open_numerator * close_denominator - close_numerator * open_denominator
+    )
+    return (
+        difference * 10000
+        > close_numerator * config.max_open_gap_bps * open_denominator
+    )
+
+
 def run_daily_paper(
     bars: Sequence[DailyBar],
     targets: Mapping[date, Mapping[str, Decimal]],
@@ -389,17 +467,21 @@ def run_daily_paper(
                 )
     normalized_targets = _validate_targets(targets, bar_dates)
     executions: dict[date, dict[str, Decimal]] = {}
+    execution_decisions: dict[date, date] = {}
     for decision_date, weights in normalized_targets.items():
         position = bar_dates.index(decision_date)
         if position + 1 >= len(bar_dates):
             raise ValueError(
                 f"target date {decision_date} has no subsequent bar date"
             )
-        executions[bar_dates[position + 1]] = weights
+        execution_date = bar_dates[position + 1]
+        executions[execution_date] = weights
+        execution_decisions[execution_date] = decision_date
 
     cash = config.starting_cash
     positions: dict[str, int] = {}
     fills: list[PaperFill] = []
+    residual_orders: list[PaperResidualOrder] = []
     charged_settlements: set[str] = set()
     daily_states: list[PaperDailyState] = []
     total_rate = config.total_cost_bps / Decimal("10000")
@@ -420,6 +502,10 @@ def run_daily_paper(
             equity_at_open = cash
             for instrument_id, quantity in positions.items():
                 equity_at_open += day_bars[instrument_id].open * quantity
+            if equity_at_open < 0:
+                raise ValueError(
+                    "negative equity cannot create new paper orders"
+                )
             desired = {
                 instrument_id: int(
                     (equity_at_open * weights.get(instrument_id, _ZERO))
@@ -486,12 +572,20 @@ def run_daily_paper(
                 make_fill=make_fill,
             ) -> None:
                 nonlocal cash
+                if side == "sell" and quantity > positions.get(
+                    instrument_id, 0
+                ):
+                    raise ArithmeticError("paper sell exceeds current position")
                 fill = make_fill(instrument_id, side, quantity)
                 cash += fill.cash_delta
                 if fill.charges is not None and fill.charges.settlement_key:
                     charged_settlements.add(fill.charges.settlement_key)
                 if side == "sell":
                     remaining = positions[instrument_id] - quantity
+                    if remaining < 0:
+                        raise ArithmeticError(
+                            "paper sell exceeds current position"
+                        )
                     if remaining:
                         positions[instrument_id] = remaining
                     else:
@@ -502,31 +596,140 @@ def run_daily_paper(
                     )
                 fills.append(fill)
 
+            def restriction(
+                instrument_id: str, *, day_bars=day_bars, trade_date=trade_date
+            ) -> str | None:
+                if config.max_open_gap_bps is None:
+                    return None
+                position = bar_dates.index(trade_date)
+                if position == 0:
+                    return "MISSING_OPEN_REFERENCE"
+                previous = _by_key.get((instrument_id, bar_dates[position - 1]))
+                if previous is None:
+                    return "MISSING_OPEN_REFERENCE"
+                if _open_gap_exceeds(
+                    config,
+                    open_price=day_bars[instrument_id].open,
+                    previous_close=previous.close,
+                ):
+                    return "OPEN_PRICE_BAND"
+                return None
+
+            def record_residual(
+                instrument_id: str,
+                side: str,
+                requested: int,
+                filled: int,
+                capacity: int,
+                reason: str | None,
+                *,
+                day_bars=day_bars,
+                trade_date=trade_date,
+            ) -> None:
+                if not 0 <= filled <= requested:
+                    raise ArithmeticError(
+                        "fill quantity exceeds requested quantity"
+                    )
+                unfilled = requested - filled
+                if unfilled == 0:
+                    return
+                if reason is None:
+                    raise ArithmeticError(
+                        "unfilled order lacks a residual reason"
+                    )
+                residual_orders.append(
+                    PaperResidualOrder(
+                        order_id=(
+                            f"{run_id}:residual:{execution_decisions[trade_date]}:"
+                            f"{trade_date}:{instrument_id}:{side}"
+                        ),
+                        decision_date=execution_decisions[trade_date],
+                        execution_date=trade_date,
+                        instrument_id=instrument_id,
+                        side=side,
+                        requested_quantity=requested,
+                        filled_quantity=filled,
+                        unfilled_quantity=unfilled,
+                        volume=day_bars[instrument_id].volume,
+                        participation_capacity=capacity,
+                        reason=reason,
+                    )
+                )
+
             for instrument_id in universe:
                 delta = desired[instrument_id] - positions.get(instrument_id, 0)
-                if delta < 0:
-                    execute(instrument_id, "sell", -delta)
+                if delta >= 0:
+                    continue
+                requested = min(-delta, positions.get(instrument_id, 0))
+                capacity = _participation_capacity(
+                    config, day_bars[instrument_id]
+                )
+                blocked = restriction(instrument_id)
+                quantity = 0 if blocked else min(requested, capacity)
+                if quantity > 0:
+                    execute(instrument_id, "sell", quantity)
+                reason = blocked
+                if reason is None and day_bars[instrument_id].volume is None:
+                    reason = "MISSING_VOLUME"
+                if reason is None and capacity == 0:
+                    reason = "ZERO_PARTICIPATION_CAPACITY"
+                if reason is None and quantity < requested:
+                    reason = "PARTICIPATION_CAP"
+                record_residual(
+                    instrument_id,
+                    "sell",
+                    requested,
+                    quantity,
+                    capacity,
+                    reason,
+                )
             for instrument_id in universe:
                 delta = desired[instrument_id] - positions.get(instrument_id, 0)
                 if delta <= 0:
                     continue
+                requested = delta
                 bar = day_bars[instrument_id]
-                if config.charge_schedule is not None:
-                    quantity = _affordable_scheduled_quantity(
-                        config,
-                        cash=cash,
-                        price=bar.open,
-                        trade_date=trade_date,
-                        instrument_id=instrument_id,
-                        maximum=delta,
-                    )
+                capacity = _participation_capacity(config, bar)
+                blocked = restriction(instrument_id)
+                if blocked:
+                    quantity = 0
                 else:
-                    affordable = _affordable_quantity(
-                        cash, bar.open, total_rate
-                    )
-                    quantity = min(delta, affordable)
+                    quantity = min(requested, capacity)
+                    if config.charge_schedule is not None:
+                        quantity = _affordable_scheduled_quantity(
+                            config,
+                            cash=cash,
+                            price=bar.open,
+                            trade_date=trade_date,
+                            instrument_id=instrument_id,
+                            maximum=quantity,
+                        )
+                    else:
+                        affordable = _affordable_quantity(
+                            cash, bar.open, total_rate
+                        )
+                        quantity = min(quantity, affordable)
                 if quantity > 0:
                     execute(instrument_id, "buy", quantity)
+                reason = blocked
+                if reason is None and bar.volume is None:
+                    reason = "MISSING_VOLUME"
+                if reason is None and capacity == 0:
+                    reason = "ZERO_PARTICIPATION_CAPACITY"
+                if reason is None and quantity < requested:
+                    reason = (
+                        "PARTICIPATION_CAP"
+                        if quantity == capacity < requested
+                        else "INSUFFICIENT_CASH"
+                    )
+                record_residual(
+                    instrument_id,
+                    "buy",
+                    requested,
+                    quantity,
+                    capacity,
+                    reason,
+                )
         for instrument_id in positions:
             if instrument_id not in day_bars:
                 raise ValueError(
@@ -569,6 +772,10 @@ def run_daily_paper(
         spread_cost=spread_cost,
         impact_cost=impact_cost,
         positions=final_state.positions,
+        residual_orders=tuple(residual_orders),
+        completion_status=(
+            "PARTIAL_UNFILLED" if residual_orders else "COMPLETE"
+        ),
         record={},
     )
     record = build_run_record(result, bars=bars, config=config)
@@ -602,6 +809,9 @@ def build_run_record(
         "fee_bps": str(config.fee_bps),
         "spread_bps": str(config.spread_bps),
         "impact_bps": str(config.impact_bps),
+        "participation_numerator": config.participation_numerator,
+        "participation_denominator": config.participation_denominator,
+        "max_open_gap_bps": config.max_open_gap_bps,
         "charge_schedule_id": schedule.schedule_id if schedule else None,
         "charge_schedule_version": (
             schedule.schedule_version if schedule else None
@@ -620,6 +830,8 @@ def build_run_record(
             else "LEGACY_ESTIMATED_DECIMAL_BPS"
         ),
         "sells_before_buys": True,
+        "participation": "exact_volume_rational_floor",
+        "price_band": "previous_close_to_open_gap_bps",
     }
     seeds: dict = {}
     fill_rows = [
@@ -661,8 +873,13 @@ def build_run_record(
         [instrument_id, quantity]
         for instrument_id, quantity in result.positions
     ]
+    residual_rows = [order.as_dict() for order in result.residual_orders]
+    filled_quantity = sum(fill.quantity for fill in result.fills)
+    unfilled_quantity = sum(
+        order.unfilled_quantity for order in result.residual_orders
+    )
     record: dict = {
-        "schema_version": 1,
+        "schema_version": 2,
         "run_id": result.run_id,
         "input_events": input_events,
         "engine_config": engine_config,
@@ -686,7 +903,11 @@ def build_run_record(
             }
         ),
         "emitted_digest": content_hash(
-            {"fills": fill_rows, "cash_rows": cash_rows}
+            {
+                "fills": fill_rows,
+                "cash_rows": cash_rows,
+                "residual_orders": residual_rows,
+            }
         ),
         "fills_digest": content_hash(fill_rows),
         "fill_rows": fill_rows,
@@ -701,6 +922,11 @@ def build_run_record(
         "fees": str(result.fees),
         "impact_cost": str(result.impact_cost),
         "spread_cost": str(result.spread_cost),
+        "completion_status": result.completion_status,
+        "residual_orders": residual_rows,
+        "filled_quantity": filled_quantity,
+        "unfilled_quantity": unfilled_quantity,
+        "requested_quantity": filled_quantity + unfilled_quantity,
         "unmarked_residual": False,
         "strategy_id": "daily-paper-target-weights-v1",
     }

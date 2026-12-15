@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -23,7 +24,7 @@ SCHEMA_PATH = (
     / "resources"
     / "schemas"
     / "research"
-    / "simulation-run-record.v1.schema.json"
+    / "simulation-run-record.v2.schema.json"
 )
 CHARGE_SCHEDULE_PATH = (
     ROOT
@@ -34,6 +35,7 @@ CHARGE_SCHEDULE_PATH = (
 D1 = date(2026, 1, 5)
 D2 = date(2026, 1, 6)
 D3 = date(2026, 1, 7)
+D4 = date(2026, 1, 8)
 
 
 def _row(
@@ -301,3 +303,213 @@ def test_legacy_paper_model_is_explicitly_estimated() -> None:
     )
     assert result.record["fill_rows"][0]["broker_charges"] is None
     _validate_record(result.record)
+
+
+def _execution_config(**kwargs) -> PaperConfig:
+    return PaperConfig(
+        starting_cash=Decimal("1000"),
+        fee_bps=Decimal("0"),
+        spread_bps=Decimal("0"),
+        impact_bps=Decimal("0"),
+        **kwargs,
+    )
+
+
+def test_participation_cap_partial_fill_and_replay_metrics() -> None:
+    rows = [replace(_row("A", day, "10", "10"), volume=100) for day in (D1, D2)]
+    config = _execution_config(
+        participation_numerator=1,
+        participation_denominator=10,
+    )
+    result = run_daily_paper(
+        rows, {D1: {"A": Decimal("1")}}, config=config, run_id="cap"
+    )
+    assert [(fill.side, fill.quantity) for fill in result.fills] == [
+        ("buy", 10)
+    ]
+    assert result.completion_status == "PARTIAL_UNFILLED"
+    assert len(result.residual_orders) == 1
+    residual = result.residual_orders[0]
+    assert residual.requested_quantity == 100
+    assert residual.filled_quantity == 10
+    assert residual.unfilled_quantity == 90
+    assert residual.participation_capacity == 10
+    assert residual.reason == "PARTICIPATION_CAP"
+    assert result.record["requested_quantity"] == 100
+    assert result.record["filled_quantity"] == 10
+    assert result.record["unfilled_quantity"] == 90
+    replay = run_daily_paper(
+        rows, {D1: {"A": Decimal("1")}}, config=config, run_id="cap"
+    )
+    assert replay.record == result.record
+    _validate_record(result.record)
+
+
+def test_missing_and_zero_volume_never_create_a_one_share_fill() -> None:
+    for volume, reason in (
+        (None, "MISSING_VOLUME"),
+        (0, "ZERO_PARTICIPATION_CAPACITY"),
+    ):
+        rows = [
+            replace(_row("A", day, "10", "10"), volume=volume)
+            for day in (D1, D2)
+        ]
+        result = run_daily_paper(
+            rows,
+            {D1: {"A": Decimal("0.5")}},
+            config=_execution_config(),
+        )
+        assert result.fills == ()
+        assert result.positions == ()
+        assert result.ending_cash == Decimal("1000")
+        assert result.residual_orders[0].requested_quantity == 50
+        assert result.residual_orders[0].unfilled_quantity == 50
+        assert result.residual_orders[0].reason == reason
+        assert result.completion_status == "PARTIAL_UNFILLED"
+        _validate_record(result.record)
+
+
+def test_open_gap_band_is_exact_and_rejects_without_a_fill() -> None:
+    accepted = run_daily_paper(
+        [_row("A", D1, "100", "100"), _row("A", D2, "110", "100")],
+        {D1: {"A": Decimal("1")}},
+        config=_execution_config(max_open_gap_bps=1000),
+    )
+    assert accepted.fills[0].quantity == 9
+    assert accepted.completion_status == "COMPLETE"
+
+    rejected = run_daily_paper(
+        [_row("A", D1, "100", "100"), _row("A", D2, "111", "100")],
+        {D1: {"A": Decimal("1")}},
+        config=_execution_config(max_open_gap_bps=1000),
+    )
+    assert rejected.fills == ()
+    assert rejected.ending_cash == Decimal("1000")
+    assert rejected.residual_orders[0].reason == "OPEN_PRICE_BAND"
+    assert rejected.residual_orders[0].unfilled_quantity == 9
+    _validate_record(rejected.record)
+
+
+def test_open_gap_band_requires_an_instrument_specific_previous_close() -> None:
+    rows = [
+        _row("A", D1, "100", "100"),
+        _row("A", D2, "100", "100"),
+        _row("B", D2, "100", "100"),
+    ]
+    result = run_daily_paper(
+        rows,
+        {D1: {"B": Decimal("1")}},
+        config=_execution_config(max_open_gap_bps=1000),
+    )
+    assert result.fills == ()
+    assert result.residual_orders[0].reason == "MISSING_OPEN_REFERENCE"
+    assert result.residual_orders[0].unfilled_quantity == 10
+
+
+def test_sell_partial_fill_retains_position_and_residual() -> None:
+    rows = [
+        _row("A", D1, "10", "10"),
+        _row("A", D2, "10", "10"),
+        replace(_row("A", D3, "10", "10"), volume=10),
+    ]
+    result = run_daily_paper(
+        rows,
+        {D1: {"A": Decimal("1")}, D2: {"A": Decimal("0")}},
+        config=_execution_config(),
+    )
+    assert [(fill.side, fill.quantity) for fill in result.fills] == [
+        ("buy", 100),
+        ("sell", 10),
+    ]
+    assert result.positions == (("A", 90),)
+    residual = result.residual_orders[0]
+    assert residual.side == "sell"
+    assert residual.requested_quantity == 100
+    assert residual.filled_quantity == 10
+    assert residual.unfilled_quantity == 90
+    assert residual.reason == "PARTICIPATION_CAP"
+    assert result.record["requested_quantity"] == 200
+    assert result.record["filled_quantity"] == 110
+    assert result.record["unfilled_quantity"] == 90
+    _validate_record(result.record)
+
+
+def test_negative_equity_fails_before_an_oversell() -> None:
+    rows = [_row("A", day, "0.01", "0.01") for day in (D1, D2, D3, D4)]
+    with pytest.raises(ValueError, match="negative equity"):
+        run_daily_paper(
+            rows,
+            {
+                D1: {"A": Decimal("1")},
+                D2: {"A": Decimal("0.99")},
+                D3: {"A": Decimal("0")},
+            },
+            config=_scheduled_config("1"),
+        )
+
+
+def test_open_gap_comparison_avoids_decimal_subtraction_rounding() -> None:
+    rows = [
+        _row("A", D1, "1", "1"),
+        _row("A", D2, "1.110000000000000000000000000001", "1"),
+    ]
+    result = run_daily_paper(
+        rows,
+        {D1: {"A": Decimal("1")}},
+        config=_execution_config(max_open_gap_bps=1100),
+    )
+    assert result.fills == ()
+    assert result.residual_orders[0].reason == "OPEN_PRICE_BAND"
+
+
+def test_v1_schema_remains_compatible_with_legacy_projection() -> None:
+    result = run_daily_paper(
+        [_row("A", D1, "10", "10"), _row("A", D2, "10", "10")],
+        {D1: {"A": Decimal("0.5")}},
+        config=_execution_config(),
+    )
+    assert result.record["schema_version"] == 2
+    legacy = {
+        key: value
+        for key, value in result.record.items()
+        if key
+        not in {
+            "completion_status",
+            "residual_orders",
+            "filled_quantity",
+            "unfilled_quantity",
+            "requested_quantity",
+        }
+    }
+    legacy["schema_version"] = 1
+    legacy["fill_rows"] = [
+        {key: value for key, value in row.items() if key != "broker_charges"}
+        for row in legacy["fill_rows"]
+    ]
+    legacy["emitted_digest"] = content_hash(
+        {"fills": legacy["fill_rows"], "cash_rows": legacy["cash_rows"]}
+    )
+    legacy["record_sha256"] = content_hash(
+        {key: value for key, value in legacy.items() if key != "record_sha256"}
+    )
+    schema = json.loads(
+        SCHEMA_PATH.with_name(
+            "simulation-run-record.v1.schema.json"
+        ).read_text()
+    )
+    Draft202012Validator(schema).validate(legacy)
+
+
+def test_execution_config_rejects_invalid_participation_and_gap_domains() -> (
+    None
+):
+    for kwargs in (
+        {"participation_numerator": 0},
+        {"participation_denominator": 0},
+        {"participation_numerator": 2, "participation_denominator": 1},
+        {"participation_numerator": True},
+        {"max_open_gap_bps": -1},
+        {"max_open_gap_bps": True},
+    ):
+        with pytest.raises(ValueError):
+            _execution_config(**kwargs)

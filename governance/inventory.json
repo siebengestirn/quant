@@ -913,6 +913,13 @@
     {
       "class": "tooling-config",
       "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/research/simulation-run-record.v2.schema.json",
+      "purpose": "Exact charge, residual order and execution quantity replay record v2",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
       "path": "python/src/nirnay/resources/schemas/research/strategy-artifact.v1.json",
       "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/research/strategy-artifact.v1.json",
       "retention": "current"

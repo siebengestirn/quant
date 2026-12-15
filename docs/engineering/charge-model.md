@@ -78,16 +78,23 @@ affordability evaluates fee-inclusive cash using the schedule rather than a
 linear approximation. Each fill stores its integer components and schedule
 identity in the schema-validated run record, and those fields participate in
 replay hashes. Repeating a run from the same inputs recreates component amounts,
-cash, positions, DP decisions, and record bytes deterministically.
+cash, positions, DP decisions, and record bytes deterministically. New runs use
+`simulation-run-record.v2.schema.json` for itemized charges, residual orders and
+quantity totals. The v1 schema and its fill/cash-only emitted-digest projection
+remain unchanged for legacy replay; v2 is not a silent v1-compatible claim.
 
 Daily execution uses `floor(volume * participation_numerator /
 participation_denominator)` as the eligible quantity for each instrument.
 Sells consume capacity before buys. Missing or zero volume produces no fill;
-there is no one-share override. Unfilled targets remain residual orders in the
-run model, with opening-gap price-band checks and exact fee-inclusive cash.
-Residuals are explicit non-completion evidence, not marks of successful flat
-positions. Continuous operation and a separate resume/replay loader remain
-outside this local implementation.
+there is no one-share override. `max_open_gap_bps` compares each execution open
+with that instrument's previous close using exact rational arithmetic; a missing
+reference or an excessive gap produces no fill. Unfilled targets remain typed
+residual orders with requested, filled and unfilled quantities, volume,
+participation capacity and a reason. `PARTIAL_UNFILLED` is non-completion
+evidence that blocks continuous admission, not an accepted transition or a mark
+of successful flat positions. Residuals and quantity totals participate in
+replay hashes. Automatic residual retry, continuous operation and a separate
+resume/replay loader remain outside this local implementation.
 
 C++ `Portfolio::Buy` and `Portfolio::Sell` continue to consume `CostBreakdown`.
 `FeeInclusiveBuyCash` accepts only a digest-bound estimated breakdown with
