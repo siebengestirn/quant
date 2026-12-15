@@ -166,6 +166,8 @@ def superseding_entry(
         parent_artifact_digests=tuple(parents),
         revision=entry.revision + 1,
         supersedes=entry.entry_id,
+        dataset_scope=entry.dataset_scope,
+        evidence_role=entry.evidence_role,
     )
     errors = validate_entry(successor.to_dict())
     if errors:

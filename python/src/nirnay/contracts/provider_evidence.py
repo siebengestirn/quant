@@ -1,8 +1,13 @@
-"""Provider evidence entry schema for market-data qualification."""
+"""Provider evidence entry schema for market-data qualification.
+
+Unscoped entries remain readable for legacy registers. Qualified MARKET release
+admission requires the content-bound dataset scope and artifact role fields.
+"""
 
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
@@ -26,6 +31,18 @@ class ValidationStatus(StrEnum):
 
 _PLACEHOLDER_TOKENS = frozenset(
     {"", "UNKNOWN", "NONE", "NA", "N/A", "TBD", "DENIED", "PENDING", "PLACEHOLDER", "UNSPECIFIED"}
+)
+DATASET_SCOPE_FIELDS = frozenset({"provider", "product", "venue", "segment"})
+DATASET_EVIDENCE_ROLES = frozenset(
+    {
+        "MARKET_OBSERVATION",
+        "REGISTRY",
+        "CALENDAR",
+        "CORPORATE_ACTION",
+        "UNIVERSE",
+        "RIGHTS",
+        "COVERAGE",
+    }
 )
 
 
@@ -76,10 +93,12 @@ class ProviderEvidenceEntry:
     parent_artifact_digests: tuple[str, ...]
     revision: int
     supersedes: str | None
+    dataset_scope: Mapping[str, str] | None = None
+    evidence_role: str | None = None
 
     def _payload(self) -> dict:
         """Return the entry mapping without its derived identifier."""
-        return {
+        payload = {
             "provider_or_exchange": self.provider_or_exchange,
             "source_url": self.source_url,
             "source_reference": self.source_reference,
@@ -103,6 +122,11 @@ class ProviderEvidenceEntry:
             "revision": self.revision,
             "supersedes": self.supersedes,
         }
+        if self.dataset_scope is not None:
+            payload["dataset_scope"] = dict(self.dataset_scope)
+        if self.evidence_role is not None:
+            payload["evidence_role"] = self.evidence_role
+        return payload
 
     def to_dict(self) -> dict:
         """Return the canonical JSON-shaped mapping for this entry."""
@@ -199,6 +223,23 @@ def validate_entry(document: object) -> list[str]:
     supersedes = document.get("supersedes")
     if supersedes is not None and not is_sha256_hex(supersedes):
         errors.append("supersedes must be a SHA-256 digest or null")
+    scope = document.get("dataset_scope")
+    role = document.get("evidence_role")
+    if (scope is None) != (role is None):
+        errors.append("dataset_scope and evidence_role must be supplied together")
+    if scope is not None:
+        if not isinstance(scope, Mapping) or set(scope) != DATASET_SCOPE_FIELDS:
+            errors.append("dataset_scope must contain exactly four scope fields")
+        elif any(
+            not isinstance(scope.get(name), str)
+            or not _known_token(scope[name])
+            for name in DATASET_SCOPE_FIELDS
+        ):
+            errors.append("dataset_scope values must be known non-empty strings")
+    if role is not None and (
+        not isinstance(role, str) or role not in DATASET_EVIDENCE_ROLES
+    ):
+        errors.append("evidence_role is not supported")
     if errors:
         return sorted(errors)
     entry = entry_from_dict(document)
@@ -233,4 +274,6 @@ def entry_from_dict(document: dict) -> ProviderEvidenceEntry:
         parent_artifact_digests=tuple(document["parent_artifact_digests"]),
         revision=document["revision"],
         supersedes=document["supersedes"],
+        dataset_scope=document.get("dataset_scope"),
+        evidence_role=document.get("evidence_role"),
     )

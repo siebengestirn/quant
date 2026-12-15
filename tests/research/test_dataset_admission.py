@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -743,8 +744,8 @@ def _qualified_ledger(*, qualified: bool = True) -> ProviderEvidenceLedger:
         source_url="https://example.invalid/feed.json",
         source_reference="abstract-feed-2026",
         data_classification="EXCHANGE_OFFICIAL_CAPTURE",
-        capture_timestamp_utc="2026-12-10T09:00:00Z",
-        market_date="2026-12-10",
+        capture_timestamp_utc="2023-11-14T09:00:00Z",
+        market_date="2023-11-14",
         entitlement_ref="ENTITLEMENT-1",
         licensing_and_retention_status="RETAIN_OK",
         raw_sha256=hashlib.sha256(b"raw").hexdigest(),
@@ -809,6 +810,21 @@ def test_provider_evidence_binding_failures() -> None:
         validate_dataset_admission(
             _record_with_evidence(unqualified),
             provider_evidence_ledger=unqualified,
+            require_provider_evidence=True,
+        )
+
+
+def test_provider_evidence_must_be_known_at_the_dataset_boundary() -> None:
+    ledger = _qualified_ledger()
+    future = replace(
+        ledger.entries[0],
+        capture_timestamp_utc="2026-12-10T09:00:00Z",
+    )
+    future_ledger = ProviderEvidenceLedger([future])
+    with pytest.raises(DatasetAdmissionError, match="not qualified latest-known"):
+        validate_dataset_admission(
+            _record_with_evidence(future_ledger),
+            provider_evidence_ledger=future_ledger,
             require_provider_evidence=True,
         )
 

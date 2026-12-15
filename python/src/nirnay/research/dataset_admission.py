@@ -9,6 +9,8 @@ revisions, universe membership, provider entitlements and registered feature
 specifications. Missing, future-known or substituted evidence rejects the
 complete release with a typed error. No provider is contacted and no right or
 external source qualification is manufactured by this software boundary.
+Non-revised corporate-action lineage is recomputed; revised PIT action chains
+remain fail-closed pending the coordinated producer contract.
 
 This module also owns the shared typed retention and per-dimension coverage
 declarations used by the consumer-use evaluator; it performs no consumer use
@@ -19,10 +21,13 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import os
 import re
+import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -662,6 +667,7 @@ def _validate_provider_evidence(
     ledger: object | None,
     *,
     require: bool,
+    as_of_ns: int,
 ) -> tuple[str | None, tuple[str, ...]]:
     section = record.get("provider_evidence")
     if section is None:
@@ -696,7 +702,7 @@ def _validate_provider_evidence(
         raise DatasetAdmissionError("provider_evidence references unknown entries")
     latest_qualified = {
         entry.entry_id
-        for entry in ledger.as_known("9999-12-31T23:59:59Z")
+        for entry in ledger.as_known(_timestamp_text(as_of_ns))
         if entry.qualified()
     }
     unqualified = [entry_id for entry_id in entry_ids if entry_id not in latest_qualified]
@@ -762,6 +768,7 @@ def validate_dataset_admission(
         record,
         provider_evidence_ledger,
         require=require_provider_evidence,
+        as_of_ns=as_of_ns,
     )
     return AdmissionReceipt(
         contract_version=version,
@@ -791,25 +798,45 @@ def load_admission(path: str | Path) -> object:
         raise DatasetAdmissionError("admission record is unreadable or not valid JSON") from exc
 
 
-def _capture_file(root: Path, digest: str) -> Path:
-    if root.is_symlink() or not root.is_dir():
-        raise DatasetAdmissionError("source capture root is missing or redirected")
-    if SHA256_RE.fullmatch(digest) is None:
-        raise DatasetAdmissionError("source capture digest is malformed")
-    path = root / f"{digest}.bin"
-    if path.is_symlink() or not path.is_file():
-        raise DatasetAdmissionError(
-            f"content-addressed source capture is missing: {digest}"
-        )
-    return path
-
-
 def _capture_bytes(root: Path, digest: str) -> bytes:
-    path = _capture_file(root, digest)
+    if not isinstance(digest, str) or SHA256_RE.fullmatch(digest) is None:
+        raise DatasetAdmissionError("source capture digest is malformed")
     try:
-        payload = path.read_bytes()
+        root_fd = os.open(
+            root,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+        )
     except OSError as exc:
-        raise DatasetAdmissionError("source capture is unreadable") from exc
+        raise DatasetAdmissionError(
+            "source capture root is missing or redirected"
+        ) from exc
+    try:
+        try:
+            fd = os.open(
+                f"{digest}.bin",
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK,
+                dir_fd=root_fd,
+            )
+        except OSError as exc:
+            raise DatasetAdmissionError(
+                f"content-addressed source capture is missing: {digest}"
+            ) from exc
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise DatasetAdmissionError(
+                    "source capture is not a safe regular file"
+                )
+            chunks: list[bytes] = []
+            while True:
+                chunk = os.read(fd, 1024 * 1024)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            payload = b"".join(chunks)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(root_fd)
     if hashlib.sha256(payload).hexdigest() != digest:
         raise DatasetAdmissionError(
             f"source capture byte digest mismatch: {digest}"
@@ -884,11 +911,20 @@ def _detached_declaration_digest(
     return digest
 
 
+@dataclass(frozen=True, slots=True)
+class _SourceRequirement:
+    digest: str
+    role: str
+    provider: str | None = None
+    market_date: str | None = None
+
+
 def _strict_provider_evidence(
     receipt: AdmissionReceipt,
     ledger: object,
     capture_root: Path,
-) -> set[str]:
+    source_scope: Mapping[str, str],
+) -> dict[str, list[object]]:
     if capture_root.is_symlink() or not capture_root.is_dir():
         raise DatasetAdmissionError("source capture root is missing or redirected")
     if len(receipt.provider_evidence_entry_ids) != len(
@@ -901,7 +937,8 @@ def _strict_provider_evidence(
         for entry in ledger.as_known(_timestamp_text(receipt.as_of_ns))
         if entry.qualified()
     }
-    available: set[str] = set()
+    available: dict[str, list[object]] = {}
+    as_of_date = _utc_date_from_ns(receipt.as_of_ns)
     for entry_id in receipt.provider_evidence_entry_ids:
         entry = entries.get(entry_id)
         if entry is None or entry_id not in latest:
@@ -910,9 +947,49 @@ def _strict_provider_evidence(
             )
         if _timestamp_ns(entry.capture_timestamp_utc) > receipt.as_of_ns:
             raise DatasetAdmissionError("provider evidence is future-known")
+        if dt.date.fromisoformat(entry.market_date) > as_of_date:
+            raise DatasetAdmissionError(
+                "provider evidence market date is future-known"
+            )
         if entry.entitlement_ref != receipt.rights_record_reference:
             raise DatasetAdmissionError(
                 "provider evidence entitlement differs from the written rights record"
+            )
+        if (
+            entry.dataset_scope is None
+            or dict(entry.dataset_scope) != dict(source_scope)
+            or entry.evidence_role is None
+        ):
+            raise DatasetAdmissionError(
+                "provider evidence scope or artifact role differs from the release"
+            )
+        if any(
+            PLACEHOLDER_RE.search(value) is not None
+            for value in (
+                entry.provider_or_exchange,
+                entry.source_url,
+                entry.source_reference,
+            )
+        ):
+            raise DatasetAdmissionError(
+                "provider evidence origin carries a placeholder or denial"
+            )
+        if re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", entry.fetcher_commit) is None:
+            raise DatasetAdmissionError(
+                "provider evidence fetcher commit is not an exact source revision"
+            )
+        if entry.evidence_role == "MARKET_OBSERVATION" and (
+            entry.data_classification
+            not in {
+                "PROVIDER_API_CAPTURE",
+                "PROVIDER_STREAM_CAPTURE",
+                "EXCHANGE_OFFICIAL_CAPTURE",
+            }
+            or entry.original_bytes <= 0
+            or entry.decoded_bytes <= 0
+        ):
+            raise DatasetAdmissionError(
+                "market observation evidence is not a non-empty raw source capture"
             )
         for digest, size_field in (
             (entry.raw_sha256, entry.original_bytes),
@@ -923,83 +1000,137 @@ def _strict_provider_evidence(
                 raise DatasetAdmissionError(
                     "provider evidence byte count differs from the capture"
                 )
-            available.add(digest)
+            if entry not in available.setdefault(digest, []):
+                available[digest].append(entry)
+        _capture_bytes(capture_root, entry.reconciliation_report_digest)
+        for parent_digest in entry.parent_artifact_digests:
+            _capture_bytes(capture_root, parent_digest)
     return available
 
 
 def _require_source_digests(
-    required: Mapping[str, str], available: set[str]
+    required: Mapping[str, _SourceRequirement],
+    available: Mapping[str, list[object]],
 ) -> None:
-    missing = sorted(
-        f"{label}:{digest}"
-        for label, digest in required.items()
-        if digest not in available
-    )
+    missing: list[str] = []
+    for label, requirement in required.items():
+        matches = [
+            entry
+            for entry in available.get(requirement.digest, [])
+            if entry.evidence_role == requirement.role
+            and (
+                requirement.provider is None
+                or entry.provider_or_exchange.casefold()
+                == requirement.provider.casefold()
+            )
+            and (
+                requirement.market_date is None
+                or entry.market_date == requirement.market_date
+            )
+        ]
+        if len(matches) != 1:
+            missing.append(f"{label}:{requirement.digest}")
     if missing:
         raise DatasetAdmissionError(
-            "source lineage is not covered by qualified provider evidence: "
-            + ", ".join(missing)
+            "source lineage is not covered by exactly one scoped qualified "
+            "provider evidence entry: " + ", ".join(sorted(missing))
         )
 
 
-def _universe_records(payload: bytes) -> list[Mapping[str, Any]]:
+def _universe_records(payload: bytes) -> tuple[str, list[Mapping[str, Any]]]:
     try:
         document = strict_json_loads(payload)
     except ValidationError as exc:
         raise DatasetAdmissionError("universe source artifact is invalid") from exc
-    records = document.get("records") if isinstance(document, dict) else document
+    if not isinstance(document, dict) or set(document) != {
+        "universe_version",
+        "records",
+    }:
+        raise DatasetAdmissionError("universe source envelope is invalid")
+    version = document["universe_version"]
+    records = document["records"]
+    if not isinstance(version, str) or not version.strip():
+        raise DatasetAdmissionError("universe source revision is missing")
+    fields = {
+        "membership_id",
+        "universe_id",
+        "instrument_id",
+        "valid_from",
+        "valid_to",
+        "recorded_at_ns",
+        "source_id",
+        "source_sha256",
+        "supersedes_membership_id",
+        "status",
+    }
     if not isinstance(records, list) or any(
-        not isinstance(record, dict) for record in records
+        not isinstance(record, dict) or set(record) != fields
+        for record in records
     ):
-        raise DatasetAdmissionError("universe source records must be objects")
-    return records
+        raise DatasetAdmissionError("universe source records are invalid")
+    return version, records
 
 
 def _verify_universe_row(
     row: Mapping[str, Any],
     records: list[Mapping[str, Any]],
     universe_id: str,
+    source_reference: str | None = None,
+    knowledge_ns: int | None = None,
 ) -> None:
+    from nirnay.research.point_in_time import (
+        PITReferenceData,
+        PITUniverseMembership,
+    )
+
     event = row["event"]
-    received = event["received_utc_ns"]
-    membership_id = row.get("universe_membership_id")
-    visible = [
-        record
-        for record in records
-        if type(record.get("recorded_at_ns")) is int
-        and record["recorded_at_ns"] <= received
-    ]
-    superseded = {
-        record.get("supersedes_membership_id")
-        for record in visible
-        if record.get("supersedes_membership_id") is not None
-    }
-    candidates = [
-        record
-        for record in visible
-        if record.get("membership_id") == membership_id
-        and record.get("membership_id") not in superseded
-        and record.get("status") == "active"
-    ]
-    if len(candidates) != 1:
+    try:
+        memberships = [
+            PITUniverseMembership(
+                membership_id=record["membership_id"],
+                universe_id=record["universe_id"],
+                instrument_id=record["instrument_id"],
+                valid_from=dt.date.fromisoformat(record["valid_from"]),
+                valid_to=(
+                    None
+                    if record["valid_to"] is None
+                    else dt.date.fromisoformat(record["valid_to"])
+                ),
+                recorded_at_ns=record["recorded_at_ns"],
+                source_id=record["source_id"],
+                source_sha256=record["source_sha256"],
+                supersedes_membership_id=record["supersedes_membership_id"],
+                status=record["status"],
+            )
+            for record in records
+        ]
+        reference = PITReferenceData((), universe_memberships=memberships)
+        selected = reference.resolve_membership(
+            universe_id,
+            row["instrument_id"],
+            valid_on=dt.date.fromisoformat(row["session_date_ist"]),
+            known_at_ns=(
+                event["received_utc_ns"]
+                if knowledge_ns is None
+                else knowledge_ns
+            ),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DatasetAdmissionError(
+            "universe membership evidence or revision lineage is invalid"
+        ) from exc
+    if selected is None or selected.membership_id != row.get(
+        "universe_membership_id"
+    ):
         raise DatasetAdmissionError(
             "dataset row has no unique point-in-time universe membership"
         )
-    record = candidates[0]
-    session = row["session_date_ist"]
-    valid_from = record.get("valid_from")
-    valid_to = record.get("valid_to")
-    if not isinstance(valid_from, str) or (
-        valid_to is not None and not isinstance(valid_to, str)
-    ):
-        raise DatasetAdmissionError("universe membership validity is malformed")
     if (
-        record.get("universe_id") != universe_id
-        or record.get("instrument_id") != row["instrument_id"]
-        or record.get("source_sha256")
-        != row.get("universe_membership_source_sha256")
-        or valid_from > session
-        or (valid_to is not None and session > valid_to)
+        selected.source_sha256 != row.get("universe_membership_source_sha256")
+        or (
+            source_reference is not None
+            and selected.source_id != source_reference
+        )
     ):
         raise DatasetAdmissionError(
             "universe membership identity, validity or source differs from the row"
@@ -1039,6 +1170,138 @@ def _strict_feature_specs(dataset: Mapping[str, Any], rows: list[dict[str, Any]]
         )
 
 
+def _strict_record_shape(record: Mapping[str, Any]) -> None:
+    fields = {
+        "dataset": {
+            "dataset_origin",
+            "dataset_id",
+            "dataset_version",
+            "source_scope",
+            "universe_id",
+            "as_of_ns",
+            "as_of_basis",
+            "manifest_sha256",
+            "data_sha256",
+        },
+        "rights": {
+            "record_reference",
+            "record_sha256",
+            "permission_source",
+            "review_date",
+            "valid_until",
+            "retention_period",
+            "scope",
+            "operations",
+        },
+        "coverage": {
+            "certificate_reference",
+            "certificate_sha256",
+            "valid_until",
+            "scope",
+            "universe_id",
+            "as_of_ns",
+            "survivorship_completeness_independently_verified",
+            "dimensions",
+        },
+        "release": {
+            "release_id",
+            "immutable",
+            "digest_algorithm",
+            "publication_method",
+            "publication_identity",
+            "archive_reference",
+            "dataset_id",
+            "dataset_version",
+            "manifest_sha256",
+            "data_sha256",
+        },
+        "lineage": {
+            "basis",
+            "as_of_basis",
+            "as_of_ns",
+            "universe_id",
+            "source_scope",
+            "universe_version",
+            "universe_source_reference",
+            "instrument_identity_source_reference",
+            "corporate_action_source_reference",
+            "universe_source_sha256",
+            "instrument_identity_source_sha256",
+            "corporate_action_source_sha256",
+            "calendar_source_reference",
+            "calendar_source_sha256",
+            "calendar_revision",
+            "corporate_action_revision",
+            "revision",
+            "knowledge_time_ns",
+        },
+        "provider_evidence": {"register_digest", "entry_ids"},
+    }
+    if set(record) != set(fields) | {"contract_version", "admission_profile"}:
+        raise DatasetAdmissionError(
+            "qualified admission record has missing or unknown sections"
+        )
+    for section, expected in fields.items():
+        value = _object(record.get(section), section)
+        if set(value) != expected:
+            raise DatasetAdmissionError(
+                f"qualified {section} has missing or unknown fields"
+            )
+
+
+def _strict_event_row(
+    row: Mapping[str, Any],
+    as_of_ns: int,
+    source_scope: Mapping[str, str],
+) -> tuple[dict[str, Any], int]:
+    from nirnay.research.market import market_event_from_dict
+    from nirnay.research.point_in_time import _utc_date
+
+    event = row.get("event")
+    if not isinstance(event, dict):
+        raise DatasetAdmissionError("dataset row has no canonical event")
+    restored = market_event_from_dict(event)
+    if restored.as_dict() != event:
+        raise DatasetAdmissionError("dataset event is not canonical")
+    received = restored.received_utc_ns
+    if received > as_of_ns:
+        raise DatasetAdmissionError("dataset event is future-known")
+    for value in (restored.source_timestamp_ns, restored.last_trade_time_ns):
+        if value is not None and value > received:
+            raise DatasetAdmissionError(
+                "event observation time exceeds its knowledge time"
+            )
+    if restored.source_timestamp_ns is not None:
+        observation = restored.source_timestamp_ns
+        date_source = (
+            restored.source_timestamp_semantics or "provider_source_timestamp"
+        )
+    elif restored.last_trade_time_ns is not None:
+        observation = restored.last_trade_time_ns
+        date_source = restored.last_trade_time_semantics or "provider_last_trade_time"
+    else:
+        observation = received
+        date_source = "local_receive_time_fallback"
+    if (
+        row.get("session_date_ist") != _utc_date(observation).isoformat()
+        or row.get("session_date_source") != date_source
+    ):
+        raise DatasetAdmissionError(
+            "dataset session date differs from its observation boundary"
+        )
+    if (
+        restored.provider == "synthetic"
+        or "synthetic_fixture" in restored.quality_flags
+        or restored.provider.casefold() != source_scope["provider"].casefold()
+        or restored.instrument_id != row.get("instrument_id")
+        or restored.venue != row.get("venue")
+    ):
+        raise DatasetAdmissionError(
+            "event identity, origin or provider differs from the admitted row"
+        )
+    return event, received
+
+
 def _strict_release_verification(
     root: Path,
     receipt: AdmissionReceipt,
@@ -1049,7 +1312,11 @@ def _strict_release_verification(
     trusted_public_keys: dict[str, str],
     raw_capture_root: Path,
 ) -> dict[str, Any]:
-    from nirnay.data.corporate_actions import knowledge_time, load_ledger
+    from nirnay.data.corporate_actions import (
+        ActionLedger,
+        event_from_mapping,
+        knowledge_time,
+    )
     from nirnay.data.dataset_identity import (
         read_identity_sidecar_v2,
         registry_revision_from_dict,
@@ -1071,10 +1338,32 @@ def _strict_release_verification(
         raise DatasetAdmissionError(
             "qualified admission requires a verified dataset signature"
         )
+    if verification.get("signature_schema_version") != 2:
+        raise DatasetAdmissionError(
+            "qualified admission requires an identity-bound signature envelope"
+        )
+    if record.get("admission_profile") != "strict-v2":
+        raise DatasetAdmissionError("qualified admission requires strict-v2 profile")
+    release = _object(record.get("release"), "release")
+    if release.get("publication_identity") != verification.get("signature_key_id"):
+        raise DatasetAdmissionError(
+            "release publication identity differs from the verified publisher key"
+        )
     publication, rows = _published_rows(root)
     dataset = publication["dataset"]
     if dataset.get("dataset_origin") != MARKET_ORIGIN:
         raise DatasetAdmissionError("a synthetic dataset cannot be admitted")
+    if dataset.get("warnings"):
+        raise DatasetAdmissionError(
+            "qualified admission rejects dataset quality warnings"
+        )
+    coverage = _object(record.get("coverage"), "coverage")
+    if coverage.get("survivorship_completeness_independently_verified") is not True:
+        raise DatasetAdmissionError(
+            "qualified admission requires independent survivorship completeness evidence"
+        )
+    if dataset.get("providers") != sorted({row["event"]["provider"] for row in rows}):
+        raise DatasetAdmissionError("manifest providers differ from dataset rows")
     if dataset.get("created_at_utc_ns") != receipt.as_of_ns:
         raise DatasetAdmissionError(
             "admission as-of differs from the dataset knowledge boundary"
@@ -1103,6 +1392,19 @@ def _strict_release_verification(
     dataset_record = _object(record.get("dataset"), "dataset")
     source_scope = _scope(
         dataset_record.get("source_scope"), "dataset.source_scope"
+    )
+    rights = _object(record.get("rights"), "rights")
+    as_of_date = _utc_date_from_ns(receipt.as_of_ns)
+    if rights.get("review_date") != as_of_date.isoformat():
+        raise DatasetAdmissionError(
+            "qualified rights review must be known on the dataset as-of date"
+        )
+    _validity_date(
+        rights,
+        "valid_until",
+        "rights.valid_until",
+        as_of_date,
+        required=True,
     )
     if lineage.get("knowledge_time_ns") != receipt.as_of_ns:
         raise DatasetAdmissionError(
@@ -1154,10 +1456,9 @@ def _strict_release_verification(
         "source_sha256": calendar_digest,
     }:
         raise DatasetAdmissionError("calendar revision binding differs from lineage")
-    calendar_path = _capture_file(raw_capture_root, calendar_digest)
     try:
-        calendar = parse_calendar(calendar_path.read_bytes())
-    except (OSError, ValueError) as exc:
+        calendar = parse_calendar(_capture_bytes(raw_capture_root, calendar_digest))
+    except ValueError as exc:
         raise DatasetAdmissionError("calendar source artifact is invalid") from exc
     if (
         calendar.digest != calendar_revision
@@ -1165,6 +1466,35 @@ def _strict_release_verification(
         or sidecar["calendar"].get("captured_at") != calendar.captured_at
     ):
         raise DatasetAdmissionError("calendar document revision mismatch")
+
+    knowledge_mode = dataset.get("knowledge_mode", "LEGACY_PER_EVENT")
+    coordinated_snapshot = None
+    if knowledge_mode == "COORDINATED_SNAPSHOT":
+        from nirnay.research.coordinated_pit import (
+            SNAPSHOT_FILENAME,
+            read_coordinated_snapshot,
+        )
+
+        try:
+            coordinated_snapshot = read_coordinated_snapshot(
+                (root / SNAPSHOT_FILENAME).read_bytes()
+            )
+        except (OSError, ValueError) as exc:
+            raise DatasetAdmissionError(
+                "coordinated snapshot artifact is invalid"
+            ) from exc
+        if (
+            coordinated_snapshot.knowledge_utc_ns != receipt.as_of_ns
+            or dataset.get("coordinated_snapshot_sha256")
+            != coordinated_snapshot.digest
+            or dataset.get("reference_artifact_sha256")
+            != coordinated_snapshot.reference_artifact_sha256
+        ):
+            raise DatasetAdmissionError(
+                "manifest differs from coordinated snapshot identity"
+            )
+    elif knowledge_mode != "LEGACY_PER_EVENT":
+        raise DatasetAdmissionError("unsupported dataset knowledge mode")
 
     action_digest = _digest(
         lineage,
@@ -1181,32 +1511,53 @@ def _strict_release_verification(
         or sidecar["corporate_actions"].get("source_sha256") != action_digest
     ):
         raise DatasetAdmissionError("corporate-action revision binding differs")
-    action_path = _capture_file(raw_capture_root, action_digest)
-    try:
-        ledger = load_ledger(action_path)
-    except (OSError, ValueError) as exc:
-        raise DatasetAdmissionError("corporate-action ledger is invalid") from exc
-    if ledger.digest != action_revision or sidecar["corporate_actions"].get(
-        "event_count"
-    ) != len(ledger.events):
-        raise DatasetAdmissionError("corporate-action ledger revision mismatch")
-    if any(item.ingested_at is None for item in ledger.events):
-        raise DatasetAdmissionError(
-            "corporate-action evidence lacks an ingestion knowledge boundary"
-        )
+    if coordinated_snapshot is not None:
+        if sidecar["corporate_actions"] != (
+            coordinated_snapshot.corporate_action_sidecar_binding()
+        ):
+            raise DatasetAdmissionError(
+                "coordinated corporate-action sidecar binding differs"
+            )
+        ledger = None
+    else:
+        try:
+            action_document = strict_json_loads(
+                _capture_bytes(raw_capture_root, action_digest)
+            )
+            if not isinstance(action_document, dict) or set(action_document) != {
+                "events"
+            }:
+                raise ValueError("corporate-action ledger must contain exactly events")
+            raw_events = action_document["events"]
+            if not isinstance(raw_events, list) or any(
+                not isinstance(item, Mapping) for item in raw_events
+            ):
+                raise ValueError("corporate-action events must be objects")
+            ledger = ActionLedger(
+                [event_from_mapping(item) for item in raw_events]
+            )
+        except (KeyError, TypeError, ValidationError, ValueError) as exc:
+            raise DatasetAdmissionError("corporate-action ledger is invalid") from exc
+        if ledger.digest != action_revision or sidecar["corporate_actions"].get(
+            "event_count"
+        ) != len(ledger.events):
+            raise DatasetAdmissionError("corporate-action ledger revision mismatch")
+        if any(item.ingested_at is None for item in ledger.events):
+            raise DatasetAdmissionError(
+                "corporate-action evidence lacks an ingestion knowledge boundary"
+            )
 
     available = _strict_provider_evidence(
-        receipt, provider_evidence_ledger, raw_capture_root
+        receipt, provider_evidence_ledger, raw_capture_root, source_scope
     )
-    evidence_entries = [
-        entry
-        for entry in provider_evidence_ledger.entries
-        if entry.entry_id in receipt.provider_evidence_entry_ids
-    ]
     universe_digest = _digest(
         lineage, "universe_source_sha256", "lineage.universe_source_sha256"
     )
-    records = _universe_records(_capture_bytes(raw_capture_root, universe_digest))
+    universe_version, records = _universe_records(
+        _capture_bytes(raw_capture_root, universe_digest)
+    )
+    if universe_version != lineage.get("universe_version"):
+        raise DatasetAdmissionError("universe source revision differs from lineage")
     proofs = {
         (
             item["provider"],
@@ -1219,46 +1570,54 @@ def _strict_release_verification(
         for item in sidecar["identity_resolution_proofs"]
     }
     used_proof_keys: set[tuple] = set()
-    required: dict[str, str] = {
-        "registry": registry_digest,
-        "calendar": calendar_digest,
-        "corporate_actions": action_digest,
-        "universe": universe_digest,
-        "rights": rights_digest,
-        "coverage": coverage_digest,
+    required: dict[str, _SourceRequirement] = {
+        "registry": _SourceRequirement(registry_digest, "REGISTRY"),
+        "calendar": _SourceRequirement(calendar_digest, "CALENDAR"),
+        "corporate_actions": _SourceRequirement(
+            action_digest, "CORPORATE_ACTION"
+        ),
+        "universe": _SourceRequirement(universe_digest, "UNIVERSE"),
+        "rights": _SourceRequirement(rights_digest, "RIGHTS"),
+        "coverage": _SourceRequirement(coverage_digest, "COVERAGE"),
     }
-    listing_records = {
-        record.family_id: record
-        for record in registry_revision.records
-        if record.record_kind == "LISTING"
-    }
+    seen_event_ids: set[str] = set()
+    previous_row_key: tuple | None = None
     for index, row in enumerate(rows, 1):
-        event = row.get("event")
-        if not isinstance(event, dict):
-            raise DatasetAdmissionError(f"row {index} has no canonical event")
+        event, received = _strict_event_row(row, receipt.as_of_ns, source_scope)
+        row_key = (
+            received,
+            row.get("instrument_id"),
+            event["provider"],
+            event["event_id"],
+        )
+        if previous_row_key is not None and row_key < previous_row_key:
+            raise DatasetAdmissionError("dataset rows are not canonically ordered")
+        previous_row_key = row_key
+        if event["event_id"] in seen_event_ids:
+            raise DatasetAdmissionError("duplicate canonical event identity")
+        seen_event_ids.add(event["event_id"])
         for field in ("raw_sha256", "source_frame_sha256"):
             digest = event.get(field)
             if not isinstance(digest, str):
                 raise DatasetAdmissionError(
                     f"row {index} lacks required capture lineage: {field}"
                 )
-            required[f"row-{index}-{field}"] = digest
-            if not any(
-                digest in {entry.raw_sha256, entry.decoded_sha256}
-                and entry.provider_or_exchange.lower()
-                == event["provider"].lower()
-                for entry in evidence_entries
-            ):
-                raise DatasetAdmissionError(
-                    f"row {index} capture has no matching provider evidence"
-                )
-        if event.get("provider", "").lower() != source_scope["provider"].lower():
-            raise DatasetAdmissionError("row provider differs from admitted scope")
+            required[f"row-{index}-{field}"] = _SourceRequirement(
+                digest,
+                "MARKET_OBSERVATION",
+                provider=event["provider"],
+                market_date=row["session_date_ist"],
+            )
+        proof_knowledge_ns = (
+            event.get("received_utc_ns")
+            if coordinated_snapshot is None
+            else coordinated_snapshot.knowledge_utc_ns
+        )
         key = (
             event.get("provider"),
             event.get("provider_instrument_id"),
             row.get("session_date_ist"),
-            event.get("received_utc_ns"),
+            proof_knowledge_ns,
             row.get("instrument_id"),
             row.get("listing_id"),
         )
@@ -1278,64 +1637,217 @@ def _strict_release_verification(
             raise DatasetAdmissionError(
                 "row venue or segment differs from identity proof or scope"
             )
-        listing = listing_records.get(proof["listing_id"])
-        if listing is None or listing.source_digest != row.get(
-            "listing_source_sha256"
+        listing_records = [
+            item
+            for item in registry_revision.records
+            if item.record_kind == "LISTING"
+            and item.family_id == proof["listing_id"]
+            and item.payload_digest == proof["listing_observation_digest"]
+        ]
+        mapping_records = [
+            item
+            for item in registry_revision.records
+            if item.record_kind == "PROVIDER_MAPPING"
+            and item.family_id
+            == f"{proof['provider']}:{proof['provider_instrument_id']}"
+            and item.payload_digest
+            == proof["provider_mapping_observation_digest"]
+        ]
+        definition_records = [
+            item
+            for item in registry_revision.records
+            if item.record_kind == "INSTRUMENT_DEFINITION"
+            and item.family_id == proof["canonical_instrument_id"]
+            and item.payload.get("identity_definition_digest")
+            == proof["identity_definition_digest"]
+        ]
+        if (
+            len(listing_records) != 1
+            or len(mapping_records) != 1
+            or len(definition_records) != 1
+            or listing_records[0].source_digest
+            != row.get("listing_source_sha256")
         ):
             raise DatasetAdmissionError(
-                "listing source or instrument substitution detected"
+                "registry observation or instrument substitution detected"
             )
-        required[f"row-{index}-listing"] = row["listing_source_sha256"]
+        required[f"row-{index}-listing"] = _SourceRequirement(
+            listing_records[0].source_digest, "REGISTRY"
+        )
+        required[f"row-{index}-provider-mapping"] = _SourceRequirement(
+            mapping_records[0].source_digest, "REGISTRY"
+        )
+        required[f"row-{index}-definition"] = _SourceRequirement(
+            definition_records[0].source_digest, "REGISTRY"
+        )
         if query_session(
             calendar,
             row["session_date_ist"],
             proof["exchange"],
             proof["segment"],
-            _second_text(event["received_utc_ns"]),
+            _second_text(proof_knowledge_ns),
         ).found is not True:
             raise DatasetAdmissionError(
                 f"row {index} has no observable exchange session"
             )
-        _verify_universe_row(row, records, receipt.universe_id)
-        required[f"row-{index}-universe"] = row[
-            "universe_membership_source_sha256"
-        ]
-        action_sources = {item.source_digest for item in ledger.events}
-        for source_digest in row.get("action_source_hashes", []):
-            if source_digest not in action_sources:
-                raise DatasetAdmissionError(
-                    "row carries an unrelated corporate-action source digest"
-                )
-            required[f"row-{index}-action-evidence-{source_digest}"] = (
-                source_digest
-            )
-        selected = ledger.as_known(
-            row["instrument_id"], _second_text(event["received_utc_ns"])
+        _verify_universe_row(
+            row,
+            records,
+            receipt.universe_id,
+            lineage["universe_source_reference"],
+            knowledge_ns=proof_knowledge_ns,
         )
-        if tuple(row.get("known_action_ids", [])) != tuple(
-            item.corporate_action_id for item in selected
-        ):
-            raise DatasetAdmissionError(
-                "row corporate-action knowledge selection differs from the ledger"
+        required[f"row-{index}-universe"] = _SourceRequirement(
+            row["universe_membership_source_sha256"], "UNIVERSE"
+        )
+        if coordinated_snapshot is not None:
+            reference = coordinated_snapshot.reference.reference_data
+            selected = reference.known_actions(
+                row["instrument_id"],
+                known_at_ns=coordinated_snapshot.knowledge_utc_ns,
             )
-        visible_actions = {
-            item.corporate_action_id: item for item in selected
-        }
-        for action_id in row.get("action_revision_lineage", []):
-            action = visible_actions.get(action_id)
-            if action is None:
-                parents = {
-                    item.corporate_action_id: item for item in ledger.events
+            known_action_ids = tuple(action.action_id for action in selected)
+            if tuple(row.get("known_action_ids", [])) != known_action_ids:
+                raise DatasetAdmissionError(
+                    "row corporate-action knowledge selection differs from snapshot"
+                )
+            revision_lineage = tuple(
+                action_id
+                for action in selected
+                for action_id in reference.action_revision_lineage(
+                    action,
+                    known_at_ns=coordinated_snapshot.knowledge_utc_ns,
+                )
+            )
+            if tuple(row.get("action_revision_lineage", [])) != revision_lineage:
+                raise DatasetAdmissionError(
+                    "row corporate-action revision lineage differs from snapshot"
+                )
+            expected_sources = sorted(
+                {
+                    action.source_sha256
+                    for action in reference.actions
+                    if action.action_id in revision_lineage
                 }
-                action = parents.get(action_id)
-            if action is None or action.canonical_instrument_id != row["instrument_id"]:
-                raise DatasetAdmissionError("corporate-action identity mismatch")
-            if knowledge_time(action) > EPOCH + dt.timedelta(
-                microseconds=event["received_utc_ns"] // 1_000
+            )
+            if row.get("action_source_hashes", []) != expected_sources:
+                raise DatasetAdmissionError(
+                    "row corporate-action source hashes differ from snapshot"
+                )
+            factor, adjustment_ids = reference.split_adjustment(
+                row["instrument_id"],
+                observation_date=dt.date.fromisoformat(row["session_date_ist"]),
+                decision_knowledge_ns=coordinated_snapshot.knowledge_utc_ns,
+            )
+            if tuple(row.get("action_lineage", [])) != adjustment_ids:
+                raise DatasetAdmissionError(
+                    "row corporate-action adjustment lineage differs from snapshot"
+                )
+            actual_factor = Fraction(
+                row["split_price_factor_num"], row["split_price_factor_den"]
+            )
+            if actual_factor != factor:
+                raise DatasetAdmissionError(
+                    "row corporate-action adjustment factor differs from snapshot"
+                )
+            actions_by_id = {action.action_id: action for action in reference.actions}
+            for action_id in revision_lineage:
+                action = actions_by_id[action_id]
+                if action.source_id != lineage["corporate_action_source_reference"]:
+                    raise DatasetAdmissionError(
+                        "corporate-action source reference differs from lineage"
+                    )
+                if action.kind not in {"split", "bonus", "dividend"}:
+                    raise DatasetAdmissionError(
+                        "dataset contains an unapproved corporate-action transform"
+                    )
+                required[f"row-{index}-action-{action_id}"] = _SourceRequirement(
+                    action.source_sha256, "CORPORATE_ACTION"
+                )
+        else:
+            selected = ledger.as_known(
+                row["instrument_id"], _second_text(received)
+            )
+            known_action_ids = tuple(
+                item.corporate_action_id for item in selected
+            )
+            if tuple(row.get("known_action_ids", [])) != known_action_ids:
+                raise DatasetAdmissionError(
+                    "row corporate-action knowledge selection differs from the ledger"
+                )
+            if any(
+                item.canonical_instrument_id == row["instrument_id"]
+                and item.revision != 1
+                for item in ledger.events
             ):
-                raise DatasetAdmissionError("future-known corporate action used")
-            required[f"row-{index}-action-{action_id}"] = action.source_digest
-        required[f"row-{index}-action-source"] = action_digest
+                raise DatasetAdmissionError(
+                    "revised PIT corporate-action lineage requires the coordinated "
+                    "producer contract"
+                )
+            if tuple(row.get("action_revision_lineage", [])) != known_action_ids:
+                raise DatasetAdmissionError(
+                    "row corporate-action revision lineage differs from the ledger"
+                )
+            expected_action_sources = sorted(
+                {item.source_digest for item in selected}
+            )
+            if row.get("action_source_hashes", []) != expected_action_sources:
+                raise DatasetAdmissionError(
+                    "row corporate-action source hashes differ from the ledger"
+                )
+            factor = Fraction(1, 1)
+            adjustment_ids: list[str] = []
+            for action in selected:
+                if knowledge_time(action) > EPOCH + dt.timedelta(
+                    microseconds=received // 1_000
+                ):
+                    raise DatasetAdmissionError("future-known corporate action used")
+                if action.source != lineage["corporate_action_source_reference"]:
+                    raise DatasetAdmissionError(
+                        "corporate-action source reference differs from lineage"
+                    )
+                required[f"row-{index}-action-{action.corporate_action_id}"] = (
+                    _SourceRequirement(action.source_digest, "CORPORATE_ACTION")
+                )
+                if action.action_type not in {
+                    "SPLIT",
+                    "BONUS",
+                    "DIVIDEND",
+                    "CASH_DIVIDEND",
+                }:
+                    raise DatasetAdmissionError(
+                        "dataset contains an unapproved corporate-action transform"
+                    )
+                if (
+                    action.action_type in {"SPLIT", "BONUS"}
+                    and action.ex_date is not None
+                    and action.ex_date > row["session_date_ist"]
+                ):
+                    if action.ratio is None or action.ratio <= 0:
+                        raise DatasetAdmissionError(
+                            "corporate-action ratio is missing or invalid"
+                        )
+                    ratio = Fraction(str(action.ratio))
+                    if action.action_type == "BONUS":
+                        ratio += 1
+                    factor /= ratio
+                    adjustment_ids.append(action.corporate_action_id)
+            if tuple(row.get("action_lineage", [])) != tuple(adjustment_ids):
+                raise DatasetAdmissionError(
+                    "row corporate-action adjustment lineage differs from the ledger"
+                )
+            try:
+                actual_factor = Fraction(
+                    row["split_price_factor_num"], row["split_price_factor_den"]
+                )
+            except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
+                raise DatasetAdmissionError(
+                    "row corporate-action adjustment factor is invalid"
+                ) from exc
+            if actual_factor != factor:
+                raise DatasetAdmissionError(
+                    "row corporate-action adjustment factor differs from the ledger"
+                )
     if used_proof_keys != set(proofs):
         raise DatasetAdmissionError(
             "identity sidecar contains unused or substituted proofs"
@@ -1356,7 +1868,7 @@ def admit_published_dataset(
     raw_capture_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Admit only a signed, identity-bound and evidence-qualified release."""
-    record = load_admission(admission_path)
+    record = _object(load_admission(admission_path), "admission record")
     receipt = validate_dataset_admission(
         record,
         provider_evidence_ledger=provider_evidence_ledger,
@@ -1367,6 +1879,7 @@ def admit_published_dataset(
         raise DatasetAdmissionError(
             "published dataset directory is missing or redirected"
         )
+    _strict_record_shape(record)
     if (
         registry_revision is None
         or provider_evidence_ledger is None

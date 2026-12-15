@@ -67,6 +67,33 @@ def test_entry_digest_is_content_bound_and_deterministic():
     )
 
 
+def test_scoped_evidence_binding_is_content_bound_and_validated():
+    scope = {
+        "provider": "upstox",
+        "product": "daily-candles",
+        "venue": "NSE",
+        "segment": "NSE_EQ",
+    }
+    entry = valid_entry(dataset_scope=scope, evidence_role="REGISTRY")
+    assert entry.entry_id != valid_entry().entry_id
+    document = entry.to_dict()
+    assert validate_entry(document) == []
+    restored = ledger_from_dict(
+        {"schema_version": 1, "entries": [document]}
+    ).entries[0]
+    assert restored.dataset_scope == scope
+    assert restored.evidence_role == "REGISTRY"
+    for field, value in (
+        ("evidence_role", "OTHER"),
+        ("evidence_role", []),
+        ("dataset_scope", {"provider": "upstox"}),
+        ("dataset_scope", None),
+    ):
+        broken = copy.deepcopy(document)
+        broken[field] = value
+        assert validate_entry(broken), (field, value)
+
+
 def test_unverified_snapshot_entry_never_qualifies():
     """Reference snapshots register honestly but cannot qualify."""
     entry = valid_entry()

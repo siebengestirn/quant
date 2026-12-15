@@ -5662,6 +5662,201 @@ void TestInstrumentRegistryProofs() {
         "foreign registry version rejected");
 }
 
+void TestDatasetIdentityV2Admission() {
+  const Json fixture =
+      ReadIdentityFixtureFile("instrument-registry-revision.json");
+  const RegistryRevision revision =
+      ParseRegistryRevisionDocument(*fixture.Find("revision"));
+  ResolutionProof first_proof;
+  std::string error;
+  Check(ResolveProviderInstrument(revision,
+                                  "upstox",
+                                  "TEST_KEY",
+                                  "2026-01-01",
+                                  1700000002000000000,
+                                  &first_proof,
+                                  &error),
+        "first v2 dataset proof resolves");
+  ResolutionProof second_proof;
+  Check(ResolveProviderInstrument(revision,
+                                  "upstox",
+                                  "TEST_KEY",
+                                  "2026-01-02",
+                                  1700000002000000000,
+                                  &second_proof,
+                                  &error),
+        "second v2 dataset proof resolves");
+  const std::vector<ResolutionProof> proofs = {first_proof, second_proof};
+  DatasetExpectations expected =
+      TestDatasetExpectations({"TEST"}, {"2026-01-01", "2026-01-02"});
+  expected.instrument_ids["TEST"] = first_proof.canonical_instrument_id;
+  expected.storage_keys["TEST"] =
+      DatasetStorageKey(expected.instrument_ids["TEST"]);
+  const std::string dir = TempPath("dataset_identity_v2");
+  const std::string captures = TempPath("dataset_identity_v2_captures");
+  std::filesystem::remove_all(dir);
+  std::filesystem::remove_all(captures);
+  std::filesystem::create_directories(dir);
+  std::filesystem::create_directories(captures);
+  const std::string csv =
+      "date,open,high,low,close,volume\n"
+      "2026-01-01,100,103,99,102,1000\n"
+      "2026-01-02,102,105,101,104,1200\n";
+  std::ofstream(dir + "/" + expected.storage_keys.at("TEST") + ".csv") << csv;
+  Check(WriteDatasetManifest(dir, expected, &error),
+        "v2 native snapshot manifest publishes");
+  const std::string raw_series = "synthetic-provider-raw-series";
+  const std::string raw_series_digest = Sha256Hex(raw_series);
+  WriteBinaryFile(captures + "/" + raw_series_digest + ".bin", raw_series);
+  Json manifest;
+  Check(Json::Parse(ReadBinaryFile(dir + "/manifest.json"), &manifest, &error),
+        "native manifest parses for raw binding");
+  Json::Object files = manifest.Find("files")->object();
+  Json::Object file = files.at("TEST").object();
+  file["raw_digest"] = Json::String(raw_series_digest);
+  files["TEST"] = Json::ObjectValue(file);
+  SetJsonMember(&manifest, "files", Json::ObjectValue(files));
+  WriteBinaryFile(dir + "/manifest.json", manifest.Dump() + "\n");
+
+  Json::Object registry_envelope;
+  registry_envelope["revision"] =
+      Json::ObjectValue(RegistryRevisionJson(revision));
+  const std::string registry_bytes =
+      InstrumentCanonicalJson(Json::ObjectValue(registry_envelope));
+  Json::Object calendar;
+  calendar["captured_at"] = Json::String("2026-01-01T00:00:00Z");
+  calendar["digest"] = Json::String(std::string(64, 'c'));
+  calendar["source_reference"] = Json::String("synthetic-calendar-v1");
+  calendar["sessions"] = Json::Array({});
+  const std::string calendar_bytes =
+      InstrumentCanonicalJson(Json::ObjectValue(calendar));
+  Json::Object actions;
+  actions["events"] = Json::Array({});
+  const std::string action_bytes =
+      InstrumentCanonicalJson(Json::ObjectValue(actions));
+  const std::string registry_digest = Sha256Hex(registry_bytes);
+  const std::string calendar_digest = Sha256Hex(calendar_bytes);
+  const std::string action_digest = Sha256Hex(action_bytes);
+  WriteBinaryFile(captures + "/" + registry_digest + ".bin", registry_bytes);
+  WriteBinaryFile(captures + "/" + calendar_digest + ".bin", calendar_bytes);
+  WriteBinaryFile(captures + "/" + action_digest + ".bin", action_bytes);
+
+  auto write_sidecar = [&](const std::vector<ResolutionProof>& selected) {
+    std::vector<Json> proof_documents;
+    for (const ResolutionProof& proof : selected)
+      proof_documents.push_back(Json::ObjectValue(ResolutionProofJson(proof)));
+    Json::Object calendar_binding = {
+        {"captured_at", Json::String("2026-01-01T00:00:00Z")},
+        {"document_digest", Json::String(std::string(64, 'c'))},
+        {"source_reference", Json::String("synthetic-calendar-v1")},
+        {"source_sha256", Json::String(calendar_digest)}};
+    Json::Object action_binding = {
+        {"event_count", Json::UInteger(0)},
+        {"ledger_digest", Json::String(Sha256Hex("[]"))},
+        {"source_sha256", Json::String(action_digest)}};
+    Json::Object sidecar = {
+        {"schema_version", Json::String("dataset-identity-v2")},
+        {"dataset_manifest_bytes_sha256",
+         Json::String(Sha256Hex(ReadBinaryFile(dir + "/manifest.json")))},
+        {"identity_contract_digest", Json::String(InstrumentContractDigest())},
+        {"registry_revision_digest",
+         Json::String(revision.registry_revision_digest)},
+        {"registry_source_sha256", Json::String(registry_digest)},
+        {"identity_resolution_proofs", Json::Array(proof_documents)},
+        {"calendar", Json::ObjectValue(calendar_binding)},
+        {"corporate_actions", Json::ObjectValue(action_binding)}};
+    sidecar["identity_sidecar_digest"] = Json::String(
+        Sha256Hex(InstrumentCanonicalJson(Json::ObjectValue(sidecar))));
+    WriteBinaryFile(dir + "/identity.json",
+                    InstrumentCanonicalJson(Json::ObjectValue(sidecar)) + "\n");
+  };
+  write_sidecar(proofs);
+  Check(VerifyDatasetRawCaptures(dir, expected, captures, &error).status ==
+            DatasetStatus::kComplete,
+        "native raw capture admission verifies exact bytes");
+  Check(VerifyDatasetIdentitySidecarV2(
+            dir, expected, proofs, revision, captures, &error),
+        "native v2 identity covers every instrument and session");
+  Check(!VerifyDatasetIdentitySidecarV2(
+            dir, expected, {first_proof}, revision, captures, &error),
+        "one temporal proof cannot cover a two-session dataset");
+  ResolutionProof unrelated;
+  Check(ResolveProviderInstrument(revision,
+                                  "upstox",
+                                  "TEST_KEY",
+                                  "2026-06-01",
+                                  1700000002000000000,
+                                  &unrelated,
+                                  &error),
+        "unrelated native proof resolves");
+  Check(
+      !VerifyDatasetIdentitySidecarV2(
+          dir, expected, {first_proof, unrelated}, revision, captures, &error),
+      "unrelated proof cannot replace required temporal coverage");
+  ResolutionProof future_first;
+  ResolutionProof future_second;
+  Check(ResolveProviderInstrument(revision,
+                                  "upstox",
+                                  "TEST_KEY",
+                                  "2026-01-01",
+                                  1794372000000000000,
+                                  &future_first,
+                                  &error) &&
+            ResolveProviderInstrument(revision,
+                                      "upstox",
+                                      "TEST_KEY",
+                                      "2026-01-02",
+                                      1794372000000000000,
+                                      &future_second,
+                                      &error),
+        "future native proofs resolve only for the adversarial fixture");
+  write_sidecar({future_first, future_second});
+  Check(!VerifyDatasetIdentitySidecarV2(dir,
+                                        expected,
+                                        {future_first, future_second},
+                                        revision,
+                                        captures,
+                                        &error),
+        "future-known native identity records are rejected");
+  write_sidecar(proofs);
+
+  write_sidecar({first_proof});
+  Check(!VerifyDatasetIdentitySidecarV2(
+            dir, expected, proofs, revision, captures, &error),
+        "adversarial sidecar proof removal is rejected");
+  write_sidecar(proofs);
+  WriteBinaryFile(captures + "/" + registry_digest + ".bin", "substituted");
+  Check(!VerifyDatasetIdentitySidecarV2(
+            dir, expected, proofs, revision, captures, &error),
+        "registry source substitution is rejected");
+  WriteBinaryFile(captures + "/" + registry_digest + ".bin", registry_bytes);
+  WriteBinaryFile(captures + "/" + raw_series_digest + ".bin", "substituted");
+  Check(VerifyDatasetRawCaptures(dir, expected, captures, &error).status ==
+            DatasetStatus::kBlocked,
+        "adversarial raw snapshot replacement is rejected");
+  WriteBinaryFile(captures + "/" + raw_series_digest + ".bin", raw_series);
+  WriteBinaryFile(dir + "/unmanifested.bin", "unexpected");
+  Check(VerifyDatasetRawCaptures(dir, expected, captures, &error).status ==
+            DatasetStatus::kBlocked,
+        "unmanifested native snapshot artifact is rejected");
+  std::filesystem::remove(dir + "/unmanifested.bin");
+  const std::string outside = captures + "/outside.bin";
+  WriteBinaryFile(outside, raw_series);
+  std::filesystem::remove(captures + "/" + raw_series_digest + ".bin");
+  std::filesystem::create_symlink(outside,
+                                  captures + "/" + raw_series_digest + ".bin");
+  Check(VerifyDatasetRawCaptures(dir, expected, captures, &error).status ==
+            DatasetStatus::kBlocked,
+        "raw capture symlink redirection is rejected");
+  std::filesystem::remove(captures + "/" + raw_series_digest + ".bin");
+  WriteBinaryFile(captures + "/" + raw_series_digest + ".bin", raw_series);
+  Check(VerifyDatasetIdentitySidecarV2(
+            dir, expected, proofs, revision, captures, &error),
+        "native v2 snapshot verifies after adversarial fixtures are restored");
+  std::filesystem::remove_all(dir);
+  std::filesystem::remove_all(captures);
+}
+
 void RefreshRevisionDigest(RegistryRevision* revision) {
   revision->registry_revision_digest = Sha256Hex(InstrumentCanonicalJson(
       Json::ObjectValue(RegistryRevisionJson(*revision, false))));
@@ -6231,6 +6426,7 @@ int main() {
   TestHistoryIdentityResolution();
   TestInstrumentIdentityCorrectionsAndUnderliers();
   TestInstrumentRegistryProofs();
+  TestDatasetIdentityV2Admission();
   TestInstrumentRegistryLifecycleFailures();
   TestInstrumentCanonicalBoundariesAndStrictDocuments();
   TestInstrumentListingAndUnderlierResolution();

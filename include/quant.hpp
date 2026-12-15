@@ -1710,12 +1710,24 @@ bool VerifyDatasetIdentitySidecar(const std::string& history_dir,
                                   const ResolutionProof& proof,
                                   const RegistryRevision& revision,
                                   std::string* error);
+bool VerifyDatasetIdentitySidecarV2(
+    const std::string& history_dir,
+    const DatasetExpectations& expected,
+    const std::vector<ResolutionProof>& required_proofs,
+    const RegistryRevision& revision,
+    const std::string& raw_capture_root,
+    std::string* error);
 
 DatasetVerification VerifyDataset(const std::string& history_dir,
                                   std::string* error);
 DatasetVerification VerifyDataset(const std::string& history_dir,
                                   const DatasetExpectations* expected,
                                   std::string* error);
+DatasetVerification VerifyDatasetRawCaptures(
+    const std::string& history_dir,
+    const DatasetExpectations& expected,
+    const std::string& raw_capture_root,
+    std::string* error);
 
 bool ReadCsvText(const std::string& text,
                  std::vector<Candle>* candles,

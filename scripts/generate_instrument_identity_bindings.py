@@ -14,11 +14,13 @@ SCHEMAS = (
     "instrument-identity-v1.schema.json",
     "instrument-registry-v2.schema.json",
     "dataset-identity-v1.schema.json",
+    "dataset-identity-v2.schema.json",
 )
 RESOURCE_NAMES = {
     "instrument-identity-v1.schema.json": "identity-v1.schema.json",
     "instrument-registry-v2.schema.json": "registry-v2.schema.json",
     "dataset-identity-v1.schema.json": "dataset-identity-v1.schema.json",
+    "dataset-identity-v2.schema.json": "dataset-identity-v2.schema.json",
 }
 
 

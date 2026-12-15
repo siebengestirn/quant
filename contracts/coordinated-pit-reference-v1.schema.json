@@ -1,0 +1,88 @@
+{
+  "$id": "https://nirnay.dev/contracts/coordinated-pit-reference-v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "corporate_actions": {
+      "items": {
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "exchange": {
+      "const": "NSE"
+    },
+    "listings": {
+      "items": {
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "coordinated-pit-reference-v1"
+    },
+    "segment": {
+      "const": "NSE_EQ"
+    },
+    "universe_aliases": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "provider_instrument_id": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "provider",
+          "provider_instrument_id"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "universe_memberships": {
+      "items": {
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "universe_status_history": {
+      "additionalProperties": {
+        "items": {
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "type": "object"
+    },
+    "universe_symbols": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "schema_version",
+    "exchange",
+    "segment",
+    "listings",
+    "corporate_actions",
+    "universe_memberships",
+    "universe_status_history",
+    "universe_symbols",
+    "universe_aliases"
+  ],
+  "title": "Coordinated PIT reference artifact v1",
+  "type": "object"
+}

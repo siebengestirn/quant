@@ -1,4 +1,4 @@
-# Current engineering state — 14 December 2026
+# Current engineering state — 15 December 2026
 
 Baseline ancestry: `7cb246cc06cc8640b290f494cccc70d84346b997`. Exact current
 source identity is read from Git, and the worktree must be clean for G0 closure.
@@ -348,7 +348,7 @@ its human-readable mirror. Milestone status against that contract:
 | ID | Status |
 | --- | --- |
 | NP-01 scope lock | This section and the scope document |
-| NP-02 qualified daily data release | Capture reconciliation, provider admission, verified calendar intake and legacy corporate-action lineage are implemented; PR #146 adds strict signed admission with multi-instrument identity proofs and content-addressed evidence locally; coordinated PIT snapshots and authoritative external captures/rights remain |
+| NP-02 qualified daily data release | Strict scoped admission, identity-bound signature v2, coordinated reference/snapshot artifacts, universe/calendar integration and revised corporate-action reconstruction are implemented locally; authoritative external captures, rights and independent data qualification remain outstanding |
 | NP-03 research acceptance engine | Acceptance gates, feature/strategy registries, cross-sectional scoring, registered search and registry-bound feature lineage implemented locally; research jobs now require the strict NP-02 evidence bundle; no strategy accepted and the first campaign awaits an NP-02 qualified release |
 | NP-04 portfolio construction | Estimators, constrained optimization and Decimal paper-target integration implemented locally; registered-alpha inputs, liquidity/concentration limits and explainable signal-to-holdings integration remain |
 | NP-05 paper/shadow operation | Daily paper runner implemented locally (next-open target execution, Decimal accounting, schema-validated run records); participation-capped partial fills, realistic execution, shared exact costs and continuous/session operation remain |
@@ -372,10 +372,14 @@ research and strategy validation, 20% portfolio and paper execution, 20%
 financial integrity and runtime, and 5% sustaining security and governance.
 Provider entitlements, authoritative NSE evidence, and the licensed native-q
 runner remain parallel external work. Native-q unavailability gates q
-qualification, not unrelated Python dataset contracts.
+qualification, not unrelated Python dataset contracts. Strict-admission
+fixtures are explicitly synthetic and test only MARKET-boundary mechanics; they
+do not qualify external data or rights. Native v2/raw-capture verifiers are
+integrity components, not a separate entitlement decision. Non-revised legacy
+lineage is rejected, while coordinated snapshots preserve and recompute exact
+revision chains and adjustment factors.
 
-The next coherent PR sequence is coordinated PIT corporate actions; q
-provenance v4; signal-to-portfolio
+The next coherent PR sequence is q provenance v4; signal-to-portfolio
 integration; shared exact-integer charges; contract-note and settlement
 reconciliation; then runtime, database time, and migration boundaries. No new
 strategy families, provider integrations, TradingView expansion, or repeated

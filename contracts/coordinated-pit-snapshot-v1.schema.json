@@ -1,0 +1,91 @@
+{
+  "$defs": {
+    "hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "$id": "https://nirnay.dev/contracts/coordinated-pit-snapshot-v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "calendar": {
+      "type": "object"
+    },
+    "calendar_digest": {
+      "$ref": "#/$defs/hash"
+    },
+    "calendar_source_sha256": {
+      "$ref": "#/$defs/hash"
+    },
+    "coordinated_snapshot_sha256": {
+      "$ref": "#/$defs/hash"
+    },
+    "corporate_action_snapshot": {
+      "type": "object"
+    },
+    "corporate_action_snapshot_digest": {
+      "$ref": "#/$defs/hash"
+    },
+    "exchange": {
+      "const": "NSE"
+    },
+    "reference_artifact": {
+      "$ref": "coordinated-pit-reference-v1.schema.json"
+    },
+    "reference_artifact_sha256": {
+      "$ref": "#/$defs/hash"
+    },
+    "schema_version": {
+      "const": "coordinated-pit-snapshot-v1"
+    },
+    "segment": {
+      "const": "NSE_EQ"
+    },
+    "snapshot_knowledge_utc_ns": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "universe_artifact_digest": {
+      "$ref": "#/$defs/hash"
+    },
+    "universe_decision_digest": {
+      "$ref": "#/$defs/hash"
+    },
+    "universe_decisions": {
+      "items": {
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "universe_id": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "universe_visible_digest": {
+      "$ref": "#/$defs/hash"
+    }
+  },
+  "required": [
+    "schema_version",
+    "reference_artifact",
+    "reference_artifact_sha256",
+    "snapshot_knowledge_utc_ns",
+    "universe_id",
+    "exchange",
+    "segment",
+    "calendar",
+    "calendar_digest",
+    "calendar_source_sha256",
+    "universe_artifact_digest",
+    "universe_visible_digest",
+    "universe_decision_digest",
+    "universe_decisions",
+    "corporate_action_snapshot",
+    "corporate_action_snapshot_digest",
+    "coordinated_snapshot_sha256"
+  ],
+  "title": "Coordinated PIT snapshot v1",
+  "type": "object"
+}
