@@ -70,6 +70,29 @@ Status: APPROVED FOR INCREMENTAL IMPLEMENTATION, not production acceptance.
 - Registry construction follows registry service, snapshot fetcher, then master.
   The master never imports its snapshot fetcher.
 
+## q bar provenance schema v4
+
+- `contracts/q-bar-v4.schema.json` fixes the 15-field IPC/JSON order for date,
+  canonical instrument identity, symbol, provider, OHLCV, observation vintage,
+  journal sequence/event identity, capture digest, entitlement reference, and
+  the SHA-256 of the exact dataset-manifest bytes.
+- `dataVintage` is `provenance_observed_at_ms`, the capture knowledge time in
+  Unix milliseconds. It is not the exchange bar timestamp. The C++ journal
+  replay supplies the journal sequence/event ID and provider; the publisher
+  does not synthesize missing lineage.
+- Legacy eight-field bars and schema-v3 checkpoints are rejected. There is no
+  implicit migration that could assign fictitious provenance. Exact duplicate
+  replay is idempotent; journal-sequence conflicts and conflicting bars for the
+  same date/canonical instrument are rejected.
+- Feature construction fails with `mixed_dataset_vintage` when one instrument
+  series contains multiple dataset-manifest byte digests. Persistence refuses
+  that state before creating a staging generation. Checkpoints include both
+  the v4 bars and their replay index so conflict detection survives recovery.
+- These checks preserve lineage; they do not independently qualify the source,
+  entitlement, dataset, or q installation. Native-q execution and persistence
+  tests remain gated on the licensed runner. q remains an analytics projection,
+  never an execution or financial authority.
+
 ## Test and generated-artifact layout
 
 - Python and C++ tests remain independently invocable as well as through the

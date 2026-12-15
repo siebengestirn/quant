@@ -451,20 +451,47 @@ bool KdbxClient::IngestBar(const Candle& candle,
       *error = provenance_error;
     return false;
   }
+  const bool valid_source = candle.source == Provider::kUpstox ||
+                            candle.source == Provider::kFyers ||
+                            candle.source == Provider::kZerodha ||
+                            (impl_->isolated_test_admission_ &&
+                             candle.source == Provider::kSynthetic);
+  const bool valid_dataset_digest =
+      candle.dataset_manifest_bytes_sha256.size() == 64 &&
+      std::all_of(candle.dataset_manifest_bytes_sha256.begin(),
+                  candle.dataset_manifest_bytes_sha256.end(),
+                  [](unsigned char character) {
+                    return (character >= '0' && character <= '9') ||
+                           (character >= 'a' && character <= 'f');
+                  });
+  if (!valid_source || !valid_dataset_digest || candle.journal_sequence == 0 ||
+      candle.journal_event_id.empty()) {
+    if (error)
+      *error = "bar lacks v4 journal, source, vintage or dataset provenance";
+    return false;
+  }
 #ifdef QUANT_HAS_KDBX
   if (!Connect(error))
     return false;
-  K args = knk(8,
-               kj(static_cast<long long>(DateToKxDays(candle.date))),
-               ks(const_cast<char*>(canonical_instrument_id.empty()
-                                        ? ""
-                                        : canonical_instrument_id.c_str())),
-               ks(const_cast<char*>(symbol.c_str())),
-               kf(candle.open),
-               kf(candle.high),
-               kf(candle.low),
-               kf(candle.close),
-               kf(candle.volume));
+  K args =
+      knk(15,
+          kj(static_cast<long long>(DateToKxDays(candle.date))),
+          ks(const_cast<char*>(canonical_instrument_id.empty()
+                                   ? ""
+                                   : canonical_instrument_id.c_str())),
+          ks(const_cast<char*>(symbol.c_str())),
+          ks(const_cast<char*>(ProviderName(candle.source))),
+          kf(candle.open),
+          kf(candle.high),
+          kf(candle.low),
+          kf(candle.close),
+          kf(candle.volume),
+          kj(static_cast<long long>(candle.provenance_observed_at_ms)),
+          kj(static_cast<long long>(candle.journal_sequence)),
+          ks(const_cast<char*>(candle.journal_event_id.c_str())),
+          ks(const_cast<char*>(candle.provenance_capture_sha256.c_str())),
+          ks(const_cast<char*>(candle.provenance_entitlement_ref.c_str())),
+          ks(const_cast<char*>(candle.dataset_manifest_bytes_sha256.c_str())));
   return impl_->CallOk(".quant.ingestBar", args, error);
 #else
   (void)candle;
@@ -618,6 +645,10 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
   bar.provenance_capture_sha256 = Sha256Hex("SELFTEST-BAR-FIXTURE");
   bar.provenance_entitlement_ref = "TEST-ONLY-SELFTEST";
   bar.provenance_observed_at_ms = now;
+  bar.journal_sequence = 1;
+  bar.journal_event_id = "SELFTEST-BAR-EVENT";
+  bar.source = Provider::kSynthetic;
+  bar.dataset_manifest_bytes_sha256 = Sha256Hex("SELFTEST-MANIFEST-BYTES");
   if (!publisher.PublishBar(bar, "SELFTEST", "NSE-CASH-SELFTEST", error))
     return false;
   std::string features;
@@ -636,6 +667,15 @@ bool KdbxClient::SelfTest(std::string* report, std::string* error) {
       historic_json.Find("meta") == nullptr) {
     if (error)
       *error = "historical partition missing tables after persist";
+    return false;
+  }
+  if (historical.find(bar.provenance_capture_sha256) == std::string::npos ||
+      historical.find(bar.provenance_entitlement_ref) == std::string::npos ||
+      historical.find(bar.dataset_manifest_bytes_sha256) == std::string::npos ||
+      historical.find(bar.journal_event_id) == std::string::npos ||
+      historical.find("SYNTHETIC") == std::string::npos) {
+    if (error)
+      *error = "historical bars lost v4 provenance after persistence";
     return false;
   }
   oss << "historical_tables=" << historical.substr(0, 160) << "\n";

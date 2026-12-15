@@ -67,7 +67,8 @@
         "TD-039/TD-051 entitlements and full-session captures",
         "TD-040 exchange status/eligibility",
         "TD-041 authoritative calendar",
-        "TD-042 corporate-action events"
+        "TD-042 corporate-action events",
+        "TD-015 licensed native-q runner for v4 execution/persistence qualification"
       ],
       "business_outcome": "Reviewer reproduces the canonical dataset from authorized source captures",
       "depends_on": [
@@ -83,7 +84,7 @@
         "PR #139 corporate-action adjustment and lineage in legacy history loading; coordinated PIT-builder integration remains pending",
         "PR #146 strict signed dataset admission with v2 multi-instrument identity proofs, content-addressed evidence and calendar/action revision verification; external data qualification remains outstanding",
         "Coordinated PIT reference/snapshot artifacts with identity-bound signature v2, revised action-chain reconstruction and scoped evidence; authoritative external data qualification remains outstanding",
-        "Local follow-up binds evidence scope/role and publisher key, recomputes observation and non-revised action lineage, and adds native multi-proof/raw-capture checks; revised PIT action-chain coordination remains C"
+        "q schema v4 carries capture, entitlement, observation vintage, journal event/sequence, provider and exact dataset-manifest-byte identity through journal projection, ingestion, checkpoints and replay; local C++ and offline contract tests pass, licensed native-q verification remains pending"
       ],
       "id": "NP-02",
       "implementation": [
@@ -109,9 +110,15 @@
         "tests/research/test_market_pipeline.py",
         "include/quant.hpp",
         "src/dataset.cpp",
+        "src/engine.cpp",
+        "src/kdbx.cpp",
+        "q/quant.q",
+        "contracts/q-bar-v4.schema.json",
+        "docs/architecture/repository-layout.md",
+        "tests/test_kdbx.py",
         "tests/tests.cpp"
       ],
-      "next_capability": "W4 q schema v4 end-to-end bar provenance from provider capture through canonical dataset, journal, ingestion, persistence and replay; external evidence acquisition proceeds in parallel",
+      "next_capability": "Run the v4 native-q suite on the licensed runner and acquire authoritative captures, entitlements, calendar and corporate-action evidence; external data qualification remains open while the local software sequence proceeds to E",
       "objective": "Qualified NSE daily market-data release reproducible from authorized raw captures by release ID",
       "status": "IN_PROGRESS_LOCAL_AUTHORITATIVE_DATA_EXTERNAL"
     },
@@ -336,11 +343,6 @@
     }
   ],
   "next_pr_sequence": [
-    {
-      "acceptance": "Complete bar lineage across capture, dataset, journal, ingestion, persistence and replay",
-      "id": "D",
-      "objective": "q schema v4 provenance contract"
-    },
     {
       "acceptance": "Strategy-derived, explainable and constraint-compliant holdings",
       "id": "E",

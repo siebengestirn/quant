@@ -2476,11 +2476,16 @@ class RecordingPublisher : public MarketDataPublisher {
       return false;
     }
     if (require_bar_provenance &&
-        !ValidateCaptureProvenance(candle.provenance_capture_sha256,
-                                   candle.provenance_entitlement_ref,
-                                   candle.provenance_observed_at_ms,
-                                   true,
-                                   error)) {
+        (!ValidateCaptureProvenance(candle.provenance_capture_sha256,
+                                    candle.provenance_entitlement_ref,
+                                    candle.provenance_observed_at_ms,
+                                    true,
+                                    error) ||
+         candle.journal_sequence == 0 || candle.journal_event_id.empty() ||
+         candle.source == Provider::kUnknown ||
+         candle.dataset_manifest_bytes_sha256.size() != 64)) {
+      if (error && error->empty())
+        *error = "incomplete v4 bar provenance";
       return false;
     }
     ++bars;
@@ -4079,6 +4084,31 @@ void TestKdbxGate() {
             source_error.find("synthetic") != std::string::npos &&
             !client.connected(),
         "analytics publisher preserves the pre-connection source boundary");
+
+  Candle bar;
+  bar.date = "2026-11-26";
+  bar.open = 100.0;
+  bar.high = 101.0;
+  bar.low = 99.0;
+  bar.close = 100.0;
+  bar.volume = 1000.0;
+  bar.provenance_capture_sha256 = Sha256Hex("KDBX-V4-CAPTURE");
+  bar.provenance_entitlement_ref = "TEST-ONLY-V4";
+  bar.provenance_observed_at_ms = 1795754730000;
+  bar.source = Provider::kUpstox;
+  bar.journal_event_id = "v4-event";
+  bar.dataset_manifest_bytes_sha256 = Sha256Hex("KDBX-V4-MANIFEST-BYTES");
+  source_error.clear();
+  Check(!client.IngestBar(bar, "AAA", kFixtureCanonicalId, &source_error) &&
+            source_error.find("v4 journal") != std::string::npos &&
+            !client.connected(),
+        "kdbx rejects missing journal sequence before connecting to q");
+  bar.journal_sequence = 7;
+  source_error.clear();
+  Check(!client.IngestBar(bar, "AAA", kFixtureCanonicalId, &source_error) &&
+            source_error.find("v4 journal") == std::string::npos &&
+            !client.connected(),
+        "complete v4 provenance reaches the disabled connection boundary");
 }
 
 #ifdef QUANT_HAS_KDBX
@@ -4193,6 +4223,7 @@ void TestMarketDataPipeline() {
   candle.provenance_capture_sha256 = Sha256Hex("TEST-ONLY-BAR-FIXTURE");
   candle.provenance_entitlement_ref = "TEST-ONLY-FIXTURE-ENTITLEMENT";
   candle.provenance_observed_at_ms = candle.timestamp_ms;
+  candle.dataset_manifest_bytes_sha256 = Sha256Hex("TEST-ONLY-MANIFEST-BYTES");
   Candle unbound_bar = candle;
   unbound_bar.provenance_capture_sha256.clear();
   Check(
@@ -4200,6 +4231,23 @@ void TestMarketDataPipeline() {
           unbound_bar, "AAA", kFixtureCanonicalId, Provider::kUpstox, &error) &&
           error.find("provenance is unbound") != std::string::npos,
       "bar without bound provenance cannot enter the pipeline (R9-017)");
+  Candle unidentified_dataset = candle;
+  unidentified_dataset.dataset_manifest_bytes_sha256.clear();
+  Check(!pipeline.IngestBar(unidentified_dataset,
+                            "AAA",
+                            kFixtureCanonicalId,
+                            Provider::kUpstox,
+                            &error) &&
+            error.find("dataset manifest byte provenance") != std::string::npos,
+        "bar without dataset manifest byte identity is rejected");
+  unidentified_dataset = candle;
+  unidentified_dataset.dataset_manifest_bytes_sha256[0] = 'A';
+  Check(!pipeline.IngestBar(unidentified_dataset,
+                            "AAA",
+                            kFixtureCanonicalId,
+                            Provider::kUpstox,
+                            &error),
+        "bar with non-canonical dataset digest is rejected");
   Check(pipeline.IngestBar(
             candle, "AAA", kFixtureCanonicalId, Provider::kUpstox, &error),
         "canonical bar journalled");
@@ -4234,7 +4282,8 @@ void TestMarketDataPipeline() {
                             &error),
         "synthetic source cannot enter the durable bar pipeline");
 
-  Check(journal.Replay(&error).size() == 3,
+  const auto journal_events = journal.Replay(&error);
+  Check(journal_events.size() == 3,
         "journal holds exactly the committed market events");
 
   KdbxCheckpoint checkpoint;
@@ -4258,8 +4307,15 @@ void TestMarketDataPipeline() {
                 candle.provenance_entitlement_ref &&
             publisher.last_bar.provenance_observed_at_ms ==
                 candle.provenance_observed_at_ms &&
-            publisher.last_bar.timestamp_ms == candle.timestamp_ms,
-        "replayed bar keeps capture provenance and timestamp");
+            publisher.last_bar.timestamp_ms == candle.timestamp_ms &&
+            journal_events.size() == 3 &&
+            publisher.last_bar.journal_sequence ==
+                journal_events.back().sequence &&
+            publisher.last_bar.journal_event_id == journal_events.back().id &&
+            publisher.last_bar.source == Provider::kUpstox &&
+            publisher.last_bar.dataset_manifest_bytes_sha256 ==
+                candle.dataset_manifest_bytes_sha256,
+        "replayed bar keeps capture, journal, source and dataset provenance");
   RecordingPublisher validating_publisher;
   validating_publisher.require_bar_provenance = true;
   const PipelineResult validated =

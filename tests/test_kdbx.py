@@ -21,6 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from jsonschema import Draft202012Validator, ValidationError
 
 ROOT = Path(__file__).resolve().parent.parent
 QUANT = Path(
@@ -48,10 +49,10 @@ SCHEMA_TABLES = (
 )
 
 
-def test_q_schema_v3_carries_canonical_identity() -> None:
-    """Schema fixtures pin version 3 and the primary identity column."""
+def test_q_schema_v4_carries_complete_bar_provenance() -> None:
+    """Schema v4 binds canonical identity and complete bar lineage."""
     source = (ROOT / "q" / "quant.q").read_text(encoding="utf-8")
-    assert ".quant.schemaVersion:3" in source
+    assert ".quant.schemaVersion:4" in source
     for name in SCHEMA_TABLES:
         match = re.search(
             rf"^{name}:\(\[.*?\]\)",
@@ -64,6 +65,16 @@ def test_q_schema_v3_carries_canonical_identity() -> None:
     assert bars is not None
     assert "date:" in bars.group(0)
     assert "canonicalInstrumentId:" in bars.group(0)
+    for field in (
+        "source",
+        "dataVintage",
+        "journalSequence",
+        "journalEventId",
+        "captureSha256",
+        "entitlementRef",
+        "datasetManifestBytesSha256",
+    ):
+        assert f"{field}:" in bars.group(0)
     assert ".quant.asSymbol[x 3]" in source
     assert ".quant.asSymbol[x 1]" in source
     assert (
@@ -73,14 +84,58 @@ def test_q_schema_v3_carries_canonical_identity() -> None:
     assert "`generation_conflict" in source
 
 
-def test_cpp_ipc_payloads_match_schema_v2() -> None:
-    """C++ IPC arity and field order match the q v2 ingest contracts."""
+def test_cpp_ipc_payloads_match_schema_v4() -> None:
+    """C++ IPC arity and field order match the q v4 ingest contracts."""
     source = (ROOT / "src" / "kdbx.cpp").read_text(encoding="utf-8")
     assert re.search(r"knk\(\s*14,", source) is not None
-    assert re.search(r"knk\(\s*8,", source) is not None
+    assert re.search(r"knk\(\s*15,", source) is not None
     assert "quote.canonical_instrument_id.empty()" in source
     assert "canonical_instrument_id.empty()" in source
+    start = source.index("knk(15,")
+    end = source.index('return impl_->CallOk(".quant.ingestBar"', start)
+    payload = source[start:end]
+    fields = (
+        "DateToKxDays(candle.date)",
+        "canonical_instrument_id.c_str()",
+        "symbol.c_str()",
+        "ProviderName(candle.source)",
+        "candle.open",
+        "candle.high",
+        "candle.low",
+        "candle.close",
+        "candle.volume",
+        "candle.provenance_observed_at_ms",
+        "candle.journal_sequence",
+        "candle.journal_event_id.c_str()",
+        "candle.provenance_capture_sha256.c_str()",
+        "candle.provenance_entitlement_ref.c_str()",
+        "candle.dataset_manifest_bytes_sha256.c_str()",
+    )
+    positions = [payload.index(field) for field in fields]
+    assert positions == sorted(positions)
     assert CANONICAL_ID.startswith("NSE-CASH-")
+
+
+def test_q_bar_v4_fixture_matches_language_neutral_schema() -> None:
+    schema = json.loads((ROOT / "contracts" / "q-bar-v4.schema.json").read_text())
+    fixture = json.loads(
+        (ROOT / "contracts" / "fixtures" / "q-bar-v4-valid.json").read_text()
+    )
+    Draft202012Validator(schema).validate(fixture)
+    assert schema["required"] == schema["x-field-order"].split(",")
+    for field in (
+        "captureSha256",
+        "entitlementRef",
+        "datasetManifestBytesSha256",
+        "journalEventId",
+        "journalSequence",
+        "dataVintage",
+        "source",
+    ):
+        invalid = dict(fixture)
+        del invalid[field]
+        with pytest.raises(ValidationError, match="required"):
+            Draft202012Validator(schema).validate(invalid)
 
 
 def run(args: list[str], timeout: int = 90) -> tuple[int, str]:
@@ -304,11 +359,21 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=
     assert report["counts"]["quotes"] == 3
 
 
-def test_q_schema_v3_ingest_carries_canonical_id(isolated_q):
+def test_q_schema_v4_ingest_carries_canonical_id(isolated_q):
     """Native q stores the primary identity on quotes and bars."""
     script = """
 import json
 import pykx as kx
+
+def v4bar(date, cid, symbol, o, h, l, c, v, seq=None):
+    if seq is None:
+        seq = date
+    return [date, kx.SymbolAtom(cid), kx.SymbolAtom(symbol),
+            kx.SymbolAtom("UPSTOX"), o, h, l, c, v,
+            1795754730000, seq, kx.SymbolAtom(f"evt-{seq}"),
+            kx.SymbolAtom("c" * 64),
+            kx.SymbolAtom("TEST-ENTITLEMENT"),
+            kx.SymbolAtom("d" * 64)]
 
 
 def sym(value):
@@ -320,8 +385,8 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=
     q(".quant.ingest", [1, sym("e1"), sym("AAA"), sym("NSE-CASH-AAA"),
                          sym("UPSTOX"), 1, 1, 1, 123, 100.0, 99.9, 100.1,
                          1000.0, sym("ok")])
-    q(".quant.ingestBar", [9845, sym("NSE-CASH-AAA"), sym("AAA"), 100.0,
-                            101.0, 99.0, 100.0, 1000.0])
+    q(".quant.ingestBar", v4bar(9845, sym("NSE-CASH-AAA"), sym("AAA"), 100.0,
+                            101.0, 99.0, 100.0, 1000.0))
     values = {
         "schemaVersion": int(q(".quant.state[]").py()["schemaVersion"]),
         "quoteCols": json.loads(q(".quant.quoteColumnsJson[]").py()),
@@ -334,11 +399,106 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=
     code, out = run([str(PYKX_PYTHON), "-c", script])
     assert code == 0, out
     report = json.loads(out.strip().splitlines()[-1])
-    assert report["schemaVersion"] == 3
+    assert report["schemaVersion"] == 4
     assert "canonicalInstrumentId" in report["quoteCols"]
     assert "canonicalInstrumentId" in report["barCols"]
     assert "NSE-CASH-AAA" in report["quoteId"]
     assert "NSE-CASH-AAA" in report["barId"]
+
+
+def test_q_v4_duplicate_conflicts_json_and_recovery(isolated_q):
+    """v4 rejects conflicting vintages and preserves lineage on recovery."""
+    script = """
+import json
+import pykx as kx
+
+def v4bar(date, cid, symbol, o, h, l, c, v, seq=None):
+    if seq is None:
+        seq = date
+    return [date, kx.SymbolAtom(cid), kx.SymbolAtom(symbol),
+            kx.SymbolAtom("UPSTOX"), o, h, l, c, v,
+            1795754730000, seq, kx.SymbolAtom(f"evt-{seq}"),
+            kx.SymbolAtom("c" * 64),
+            kx.SymbolAtom("TEST-ENTITLEMENT"),
+            kx.SymbolAtom("d" * 64)]
+
+def text(value):
+    if hasattr(value, "py"):
+        value = value.py()
+    return value.decode() if isinstance(value, bytes) else value
+
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
+    q(".quant.reset[]")
+    first = v4bar(9845, "NSE-CASH-DUP", "DUP", 100.0, 101.0, 99.0, 100.5, 1000.0, 3)
+    assert text(q(".quant.ingestBar", first[:8])) == "rejected_shape"
+    assert text(q(".quant.ingestBar", first)) == "ok"
+    assert text(q(".quant.ingestBar", first)) == "duplicate_identical"
+    conflict = v4bar(9845, "NSE-CASH-DUP", "DUP", 101.0, 102.0, 100.0, 101.0, 1000.0, 3)
+    assert text(q(".quant.ingestBar", conflict)) == "sequence_conflict"
+    vintage = v4bar(9845, "NSE-CASH-DUP", "DUP", 100.0, 101.0, 99.0, 100.0, 1000.0, 4)
+    vintage[-1] = kx.SymbolAtom("e" * 64)
+    assert text(q(".quant.ingestBar", vintage)) == "bar_vintage_conflict"
+    payload = {
+        "date": 9847,
+        "canonicalInstrumentId": "NSE-CASH-JSON",
+        "symbol": "JSON",
+        "source": "UPSTOX",
+        "open": 100.0,
+        "high": 102.0,
+        "low": 99.0,
+        "close": 101.0,
+        "volume": 1000,
+        "dataVintage": 1795754730000,
+        "journalSequence": 9,
+        "journalEventId": "evt-json-9",
+        "captureSha256": "c" * 64,
+        "entitlementRef": "TEST-ENTITLEMENT",
+        "datasetManifestBytesSha256": "d" * 64,
+    }
+    assert text(q(".quant.ingestBarJson", json.dumps(payload))) == "ok"
+    rejection_by_missing_field = {
+        "source": "rejected_source",
+        "dataVintage": "rejected_vintage",
+        "journalSequence": "rejected_seq",
+        "journalEventId": "rejected_eventId",
+        "captureSha256": "rejected_capture",
+        "entitlementRef": "rejected_entitlement",
+        "datasetManifestBytesSha256": "rejected_dataset",
+    }
+    for field, reason in rejection_by_missing_field.items():
+        partial = dict(payload)
+        del partial[field]
+        assert text(q(".quant.ingestBarJson", json.dumps(partial))) == reason
+    rows = q("select from bars").py()
+    assert [text(x) for x in rows["captureSha256"]] == ["c" * 64, "c" * 64]
+    assert [text(x) for x in rows["entitlementRef"]] == ["TEST-ENTITLEMENT", "TEST-ENTITLEMENT"]
+    assert [text(x) for x in rows["datasetManifestBytesSha256"]] == ["d" * 64, "d" * 64]
+    assert rows["journalSequence"] == [3, 9]
+    assert [text(x) for x in rows["journalEventId"]] == ["evt-3", "evt-json-9"]
+    assert text(q(".quant.persist", "RECOVERY")) == "persisted"
+    q(".quant.reset[]")
+    assert text(q(".quant.recover", "RECOVERY")) == "recovered"
+    restored = q("select from bars").py()
+    assert [text(x) for x in restored["captureSha256"]] == ["c" * 64, "c" * 64]
+    assert [text(x) for x in restored["datasetManifestBytesSha256"]] == ["d" * 64, "d" * 64]
+    assert text(q(".quant.ingestBar", first)) == "duplicate_identical"
+    cross_date = v4bar(9848, "NSE-CASH-OTHER", "OTHER", 100.0, 101.0, 99.0, 100.0, 1000.0, 3)
+    assert text(q(".quant.ingestBar", cross_date)) == "sequence_conflict"
+    mixed_a = v4bar(9850, "NSE-CASH-MIX", "MIX", 100.0, 101.0, 99.0, 100.0, 1000.0, 10)
+    mixed_b = v4bar(9851, "NSE-CASH-MIX", "MIX", 101.0, 102.0, 100.0, 101.0, 1000.0, 11)
+    mixed_b[-1] = kx.SymbolAtom("e" * 64)
+    assert text(q(".quant.ingestBar", mixed_a)) == "ok"
+    assert text(q(".quant.ingestBar", mixed_b)) == "ok"
+    assert text(q(".quant.featureHistory[]")) == "mixed_dataset_vintage"
+    assert text(q(".quant.featureTable[]")) == "mixed_dataset_vintage"
+    assert text(q(".quant.persist", "RECOVERY")) == "mixed_dataset_vintage"
+    print(json.dumps({"v4": True}))
+""".replace("PORT", str(isolated_q.port)).replace(
+        "RECOVERY", str(isolated_q.directory / "hdb")
+    )
+    code, out = run([str(PYKX_PYTHON), "-c", script])
+    assert code == 0, out
+    assert json.loads(out.strip().splitlines()[-1])["v4"] is True
 
 
 def test_q_feature_math_matches_fixture(isolated_q):
@@ -347,13 +507,23 @@ def test_q_feature_math_matches_fixture(isolated_q):
 import json
 import pykx as kx
 
+def v4bar(date, cid, symbol, o, h, l, c, v, seq=None):
+    if seq is None:
+        seq = date
+    return [date, kx.SymbolAtom(cid), kx.SymbolAtom(symbol),
+            kx.SymbolAtom("UPSTOX"), o, h, l, c, v,
+            1795754730000, seq, kx.SymbolAtom(f"evt-{seq}"),
+            kx.SymbolAtom("c" * 64),
+            kx.SymbolAtom("TEST-ENTITLEMENT"),
+            kx.SymbolAtom("d" * 64)]
+
 with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
     for i in range(21):
-        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("NSE-CASH-FIX"),
+        q(".quant.ingestBar", v4bar(9845 + i, kx.SymbolAtom("NSE-CASH-FIX"),
                                 kx.SymbolAtom("FIX"),
                                100.0 + i, 101.0 + i, 99.0 + i,
-                               100.0 + i, 1000.0 + i])
+                               100.0 + i, 1000.0 + i))
     rows = q(".quant.featureTable[]").py()
     print(json.dumps({"ret20": rows["ret20"][0],
                       "vwapDev": rows["vwapDev"][0]}))
@@ -371,14 +541,24 @@ def test_q_daily_vwap_proxy_uses_typical_price(isolated_q):
 import json
 import pykx as kx
 
+def v4bar(date, cid, symbol, o, h, l, c, v, seq=None):
+    if seq is None:
+        seq = date
+    return [date, kx.SymbolAtom(cid), kx.SymbolAtom(symbol),
+            kx.SymbolAtom("UPSTOX"), o, h, l, c, v,
+            1795754730000, seq, kx.SymbolAtom(f"evt-{seq}"),
+            kx.SymbolAtom("c" * 64),
+            kx.SymbolAtom("TEST-ENTITLEMENT"),
+            kx.SymbolAtom("d" * 64)]
+
 with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
     for i in range(21):
         close = 100.0 + i
-        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("NSE-CASH-VW"),
+        q(".quant.ingestBar", v4bar(9845 + i, kx.SymbolAtom("NSE-CASH-VW"),
                                 kx.SymbolAtom("VW"),
                                close, close + 6.0, close - 3.0,
-                               close, 1000.0 + 10.0 * i])
+                               close, 1000.0 + 10.0 * i))
     rows = q(".quant.featureTable[]").py()
     print(json.dumps({"vwapDev": rows["vwapDev"][0]}))
 """.replace("PORT", str(isolated_q.port))
@@ -419,14 +599,24 @@ def test_python_and_q_vwap_proxy_agree(isolated_q):
 import json
 import pykx as kx
 
+def v4bar(date, cid, symbol, o, h, l, c, v, seq=None):
+    if seq is None:
+        seq = date
+    return [date, kx.SymbolAtom(cid), kx.SymbolAtom(symbol),
+            kx.SymbolAtom("UPSTOX"), o, h, l, c, v,
+            1795754730000, seq, kx.SymbolAtom(f"evt-{seq}"),
+            kx.SymbolAtom("c" * 64),
+            kx.SymbolAtom("TEST-ENTITLEMENT"),
+            kx.SymbolAtom("d" * 64)]
+
 with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
     for i in range(21):
         close = 100.0 + i
-        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("NSE-CASH-VP"),
+        q(".quant.ingestBar", v4bar(9845 + i, kx.SymbolAtom("NSE-CASH-VP"),
                                 kx.SymbolAtom("VP"),
                                close, close + 3.0, close - 2.0,
-                               close, 1000.0 + 37.0 * i])
+                               close, 1000.0 + 37.0 * i))
     rows = q(".quant.featureTable[]").py()
     print(json.dumps({"vwapDev": rows["vwapDev"][0]}))
 """.replace("PORT", str(isolated_q.port))
@@ -442,19 +632,29 @@ def test_point_in_time_features_and_recovery(isolated_q):
 import json
 import pykx as kx
 
+def v4bar(date, cid, symbol, o, h, l, c, v, seq=None):
+    if seq is None:
+        seq = date
+    return [date, kx.SymbolAtom(cid), kx.SymbolAtom(symbol),
+            kx.SymbolAtom("UPSTOX"), o, h, l, c, v,
+            1795754730000, seq, kx.SymbolAtom(f"evt-{seq}"),
+            kx.SymbolAtom("c" * 64),
+            kx.SymbolAtom("TEST-ENTITLEMENT"),
+            kx.SymbolAtom("d" * 64)]
+
 def call(q, fn, *args):
     return q(fn, list(args)) if args else q(fn)
 
 with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
-    for i in range(21):
-        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("NSE-CASH-FIX"),
+    for i in range(20):
+        q(".quant.ingestBar", v4bar(9845 + i, kx.SymbolAtom("NSE-CASH-FIX"),
                                 kx.SymbolAtom("FIX"),
                                100.0 + i, 101.0 + i, 99.0 + i,
-                               100.0 + i, 1000.0 + i])
-    q(".quant.ingestBar", [9865, kx.SymbolAtom("NSE-CASH-FIX"),
+                               100.0 + i, 1000.0 + i))
+    q(".quant.ingestBar", v4bar(9865, kx.SymbolAtom("NSE-CASH-FIX"),
                             kx.SymbolAtom("FIX"), 120.0, 121.0,
-                           119.0, 120.0, 1000.0])
+                           119.0, 120.0, 1000.0))
     ns = 9866 * 86400000000000
     q(".quant.ingest", [1, kx.SymbolAtom("e1"), kx.SymbolAtom("FIX"),
                         kx.SymbolAtom("NSE-CASH-FIX"),
@@ -496,11 +696,21 @@ def test_client_tests_reject_non_isolated_service_before_reset(isolated_q):
     seed = """
 import pykx as kx
 
+def v4bar(date, cid, symbol, o, h, l, c, v, seq=None):
+    if seq is None:
+        seq = date
+    return [date, kx.SymbolAtom(cid), kx.SymbolAtom(symbol),
+            kx.SymbolAtom("UPSTOX"), o, h, l, c, v,
+            1795754730000, seq, kx.SymbolAtom(f"evt-{seq}"),
+            kx.SymbolAtom("c" * 64),
+            kx.SymbolAtom("TEST-ENTITLEMENT"),
+            kx.SymbolAtom("d" * 64)]
+
 with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
-    q(".quant.ingestBar", [9845, kx.SymbolAtom("NSE-CASH-GUARD"),
+    q(".quant.ingestBar", v4bar(9845, kx.SymbolAtom("NSE-CASH-GUARD"),
                             kx.SymbolAtom("GUARD"),
-                            100.0, 101.0, 99.0, 100.0, 1000.0])
+                            100.0, 101.0, 99.0, 100.0, 1000.0))
 """.replace("PORT", str(isolated_q.port))
     code, out = run([str(PYKX_PYTHON), "-c", seed])
     assert code == 0, out
@@ -664,15 +874,25 @@ def test_new_process_checkpoint_recovery():
 import json
 import pykx as kx
 
+def v4bar(date, cid, symbol, o, h, l, c, v, seq=None):
+    if seq is None:
+        seq = date
+    return [date, kx.SymbolAtom(cid), kx.SymbolAtom(symbol),
+            kx.SymbolAtom("UPSTOX"), o, h, l, c, v,
+            1795754730000, seq, kx.SymbolAtom(f"evt-{seq}"),
+            kx.SymbolAtom("c" * 64),
+            kx.SymbolAtom("TEST-ENTITLEMENT"),
+            kx.SymbolAtom("d" * 64)]
+
 with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     assert q(".quant.instanceId").py().decode() == INSTANCE
     q(".quant.reset[]")
     for i in range(21):
         close = 100.0 + i
-        q(".quant.ingestBar", [9845 + i, kx.SymbolAtom("NSE-CASH-REC"),
+        q(".quant.ingestBar", v4bar(9845 + i, kx.SymbolAtom("NSE-CASH-REC"),
                                 kx.SymbolAtom("REC"),
                                close, close + 3.0, close - 2.0,
-                               close, 1000.0 + i])
+                               close, 1000.0 + i))
     q(".quant.persist", str(HDB))
     print(json.dumps(q(".quant.counts[]").py()))
 """
@@ -726,6 +946,33 @@ with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=
             os.environ["Q_TEST_PASSWORD"] = original_password
 
 
+def test_v3_checkpoint_is_rejected_without_migration(isolated_q):
+    """Schema v4 never infers provenance for a v3 checkpoint."""
+    if not q_runtime_available():
+        pytest.skip("native q runtime unavailable; v3 rejection test SKIPPED")
+    hdb = isolated_q.directory / "hdb-v3"
+    script = """
+import json
+import pykx as kx
+
+def text(value):
+    if hasattr(value, "py"):
+        value = value.py()
+    return value.decode() if isinstance(value, bytes) else value
+
+with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
+    q(".quant.reset[]")
+    assert text(q(".quant.persist", str(HDB))) == "persisted"
+    manifest_path = str(HDB) + "/gen-1/manifest"
+    q("{manifestPath:hsym `$x;manifest:get manifestPath;manifest[`schemaVersion]:3;manifestPath set manifest}", manifest_path)
+    status = text(q(".quant.recover", str(HDB)))
+    print(json.dumps({"status": status}))
+""".replace("PORT", str(isolated_q.port)).replace("HDB", json.dumps(str(hdb)))
+    code, out = run([str(PYKX_PYTHON), "-c", script])
+    assert code == 0, out
+    assert json.loads(out.strip().splitlines()[-1])["status"] == "invalid_checkpoint"
+
+
 def test_interrupted_checkpoint_is_rejected(isolated_q):
     """A checkpoint without its committed manifest must not be accepted."""
     if not q_runtime_available():
@@ -768,11 +1015,21 @@ def test_same_row_count_corruption_is_rejected(isolated_q):
     script = """
 import pykx as kx
 
+def v4bar(date, cid, symbol, o, h, l, c, v, seq=None):
+    if seq is None:
+        seq = date
+    return [date, kx.SymbolAtom(cid), kx.SymbolAtom(symbol),
+            kx.SymbolAtom("UPSTOX"), o, h, l, c, v,
+            1795754730000, seq, kx.SymbolAtom(f"evt-{seq}"),
+            kx.SymbolAtom("c" * 64),
+            kx.SymbolAtom("TEST-ENTITLEMENT"),
+            kx.SymbolAtom("d" * 64)]
+
 with kx.SyncQConnection(host="127.0.0.1", port=PORT, username="quant", password=os.environ["Q_TEST_PASSWORD"]) as q:
     q(".quant.reset[]")
-    q(".quant.ingestBar", [9845, kx.SymbolAtom("NSE-CASH-COR"),
+    q(".quant.ingestBar", v4bar(9845, kx.SymbolAtom("NSE-CASH-COR"),
                             kx.SymbolAtom("COR"),
-                           100.0, 103.0, 99.0, 102.0, 1000.0])
+                           100.0, 103.0, 99.0, 102.0, 1000.0))
     q(".quant.persist", str(HDB))
 """.replace("PORT", str(isolated_q.port))
     script = script.replace("HDB", json.dumps(str(hdb)))

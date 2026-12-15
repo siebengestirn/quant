@@ -519,6 +519,10 @@ struct Candle {
   std::string provenance_capture_sha256;
   std::string provenance_entitlement_ref;
   int64_t provenance_observed_at_ms = 0;
+  uint64_t journal_sequence = 0;
+  std::string journal_event_id;
+  Provider source = Provider::kUnknown;
+  std::string dataset_manifest_bytes_sha256;
 };
 
 struct FeatureSet {

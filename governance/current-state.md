@@ -348,7 +348,7 @@ its human-readable mirror. Milestone status against that contract:
 | ID | Status |
 | --- | --- |
 | NP-01 scope lock | This section and the scope document |
-| NP-02 qualified daily data release | Strict scoped admission, identity-bound signature v2, coordinated reference/snapshot artifacts, universe/calendar integration and revised corporate-action reconstruction are implemented locally; authoritative external captures, rights and independent data qualification remain outstanding |
+| NP-02 qualified daily data release | Strict scoped admission, identity-bound signature v2, coordinated reference/snapshot artifacts, revised corporate-action reconstruction and q schema v4 bar lineage are implemented locally; authoritative external captures, rights, licensed native-q verification and independent data qualification remain outstanding |
 | NP-03 research acceptance engine | Acceptance gates, feature/strategy registries, cross-sectional scoring, registered search and registry-bound feature lineage implemented locally; research jobs now require the strict NP-02 evidence bundle; no strategy accepted and the first campaign awaits an NP-02 qualified release |
 | NP-04 portfolio construction | Estimators, constrained optimization and Decimal paper-target integration implemented locally; registered-alpha inputs, liquidity/concentration limits and explainable signal-to-holdings integration remain |
 | NP-05 paper/shadow operation | Daily paper runner implemented locally (next-open target execution, Decimal accounting, schema-validated run records); participation-capped partial fills, realistic execution, shared exact costs and continuous/session operation remain |
@@ -377,11 +377,15 @@ fixtures are explicitly synthetic and test only MARKET-boundary mechanics; they
 do not qualify external data or rights. Native v2/raw-capture verifiers are
 integrity components, not a separate entitlement decision. Non-revised legacy
 lineage is rejected, while coordinated snapshots preserve and recompute exact
-revision chains and adjustment factors.
+revision chains and adjustment factors. Q schema v4 carries the complete
+15-field bar lineage, rejects legacy eight-field bars and v3 checkpoints,
+preserves the bar replay index across recovery, and refuses mixed dataset
+manifests in one feature series. Its local C++ and offline contract evidence
+does not replace the licensed native-q runner or qualify any external dataset.
 
-The next coherent PR sequence is q provenance v4; signal-to-portfolio
-integration; shared exact-integer charges; contract-note and settlement
-reconciliation; then runtime, database time, and migration boundaries. No new
+The next coherent PR sequence is signal-to-portfolio integration; shared
+exact-integer charges; contract-note and settlement reconciliation; then
+runtime, database time, and migration boundaries. No new
 strategy families, provider integrations, TradingView expansion, or repeated
 security/style work is planned without a new acceptance need. Passing tests
 alone are not product progress.

@@ -1480,6 +1480,17 @@ bool MarketDataPipeline::IngestBar(const Candle& candle,
       *error = "canonical bar failed OHLCV validation";
     return false;
   }
+  if (candle.dataset_manifest_bytes_sha256.size() != 64 ||
+      !std::all_of(candle.dataset_manifest_bytes_sha256.begin(),
+                   candle.dataset_manifest_bytes_sha256.end(),
+                   [](unsigned char character) {
+                     return (character >= '0' && character <= '9') ||
+                            (character >= 'a' && character <= 'f');
+                   })) {
+    if (error)
+      *error = "canonical bar lacks dataset manifest byte provenance";
+    return false;
+  }
   Quote observed;
   observed.canonical_instrument_id = canonical_instrument_id;
   observed.source = source;
@@ -1512,6 +1523,8 @@ bool MarketDataPipeline::IngestBar(const Candle& candle,
       Json::Integer(candle.provenance_observed_at_ms);
   payload["date"] = Json::String(candle.date);
   payload["timestamp_ms"] = Json::Integer(candle.timestamp_ms);
+  payload["dataset_manifest_bytes_sha256"] =
+      Json::String(candle.dataset_manifest_bytes_sha256);
   payload["open"] = Json::Number(candle.open);
   payload["high"] = Json::Number(candle.high);
   payload["low"] = Json::Number(candle.low);
@@ -1705,6 +1718,16 @@ PipelineResult MarketDataPipeline::Publish(const KdbxCheckpoint& checkpoint,
         candle.provenance_capture_sha256 = observed.provenance_capture_sha256;
         candle.provenance_entitlement_ref = observed.provenance_entitlement_ref;
         candle.provenance_observed_at_ms = observed.provenance_observed_at_ms;
+        candle.journal_sequence = event.sequence;
+        candle.journal_event_id = event.id;
+        candle.source = observed.source;
+        const Json* dataset_digest =
+            payload.Find("dataset_manifest_bytes_sha256");
+        candle.dataset_manifest_bytes_sha256 =
+            dataset_digest == nullptr ||
+                    dataset_digest->type() != Json::Type::kString
+                ? ""
+                : dataset_digest->as_string();
         std::string admissibility_error;
         if (!SourceAdmissible(observed, &admissibility_error)) {
           result.status = PipelineStatus::kFailed;
