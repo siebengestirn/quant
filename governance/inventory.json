@@ -80,6 +80,20 @@
     {
       "class": "policy",
       "owner": "maintainer",
+      "path": "contracts/q-bar-v4.schema.json",
+      "purpose": "Complete q bar journal, capture, entitlement, vintage and dataset provenance contract",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/q-bar-v4-valid.json",
+      "purpose": "Synthetic valid q v4 bar for offline schema and cross-language tests",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
       "path": "contracts/dataset-identity-v1.schema.json",
       "purpose": "Machine-readable project record at contracts/dataset-identity-v1.schema.json",
       "retention": "current"

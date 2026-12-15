@@ -13,7 +13,7 @@
   .j.j `instanceId`schemaVersion!(.quant.instanceId;.quant.schemaVersion)}
 
 .quant.version:1
-.quant.schemaVersion:3
+.quant.schemaVersion:4
 
 .quant.allowedSources:`UPSTOX`FYERS`ZERODHA
 .quant.testMode:0b
@@ -35,8 +35,11 @@ depth:([]seq:`long$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   askQty:`float$())
 
 bars:([date:`date$();canonicalInstrumentId:`symbol$()]
-  symbol:`symbol$();open:`float$();high:`float$();low:`float$();
-  close:`float$();volume:`float$();dataVintage:`long$())
+  symbol:`symbol$();source:`symbol$();open:`float$();high:`float$();
+  low:`float$();close:`float$();volume:`float$();dataVintage:`long$();
+  journalSequence:`long$();journalEventId:`symbol$();
+  captureSha256:`symbol$();entitlementRef:`symbol$();
+  datasetManifestBytesSha256:`symbol$())
 
 instruments:([]canonicalInstrumentId:`symbol$();symbol:`symbol$();
   isin:`symbol$();exchange:`symbol$();eligible:`boolean$();asOf:`date$())
@@ -52,6 +55,7 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   volSurprise:`float$();vwapDev:`float$())
 
 .quant.seen:([eventKey:`symbol$()] eventId:`symbol$();digest:())
+.quant.barSeen:([eventKey:`symbol$()] eventId:`symbol$();digest:())
 .quant.eventKey:{[src;seq] `$((string src),":",string seq)}
 .quant.maxSeq:0
 .quant.maxSeqBySource:()!()
@@ -76,6 +80,7 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   instruments::0#instruments; marketStatus::0#marketStatus;
   signals::0#signals; features::0#features;
   .quant.seen:([eventKey:`symbol$()] eventId:`symbol$();digest:());
+  .quant.barSeen:([eventKey:`symbol$()] eventId:`symbol$();digest:());
   .quant.maxSeq:0; .quant.maxSeqBySource:()!();
   .quant.duplicates:0; .quant.sequenceConflicts:0; .quant.outOfOrder:0;
   .quant.generation:0; .quant.journalIdentity:"";
@@ -98,6 +103,11 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   if[not (type src) in (-11h;11h); :0b];
   if[11h=type src; if[1<>count src; :0b]; src:first src];
   :src in allowed}
+
+.quant.digestText:{[v]
+  text:.quant.symbolText[v];
+  if[64<>count text; :0b];
+  :all text in\: "0123456789abcdef"}
 
 .quant.finiteFloat:{[v]
   if[not (type v) in (-5h;-6h;-7h;-8h;-9h); :0b];
@@ -127,14 +137,22 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   :0b}
 
 .quant.validateBar:{[x]
-  if[8<>count x; :`rejected_shape];
+  if[15<>count x; :`rejected_shape];
+  if[not .quant.sourceAllowed[x 3]; :`rejected_source];
   if[not .quant.hasSymbol[x 1]; :`rejected_identity];
+  if[not .quant.hasSymbol[x 2]; :`rejected_identity];
   if[not .quant.integralNumber[x 0]; :`rejected_date];
   d0:2000.01.01+"j"$x 0;
-  if[0N=d0; :`rejected_date];
-  values:x[3+til 5];
+  if[(0N=d0) or d0<2000.01.01; :`rejected_date];
+  if[not .quant.positiveInteger[x 9]; :`rejected_vintage];
+  if[not .quant.positiveInteger[x 10]; :`rejected_seq];
+  if[not .quant.hasSymbol[x 11]; :`rejected_eventId];
+  if[not .quant.digestText[x 12]; :`rejected_capture];
+  if[not .quant.hasSymbol[x 13]; :`rejected_entitlement];
+  if[not .quant.digestText[x 14]; :`rejected_dataset];
+  values:x[4+til 5];
   if[not all .quant.finiteFloat each values; :`rejected_price];
-  o:"f"$x 3; h:"f"$x 4; l:"f"$x 5; c:"f"$x 6; v:"f"$x 7;
+  o:"f"$x 4; h:"f"$x 5; l:"f"$x 6; c:"f"$x 7; v:"f"$x 8;
   if[(o<=0) or (h<=0) or (l<=0) or (c<=0); :`rejected_price];
   if[not (h>=o) and (h>=l) and (h>=c); :`rejected_ohlc];
   if[not (l<=o) and (l<=h) and (l<=c); :`rejected_ohlc];
@@ -148,6 +166,8 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
     .quant.identityRejections::.quant.identityRejections+1];
   invalid:`rejected_shape`rejected_seq`rejected_price;
   invalid:invalid,`rejected_quantity`rejected_date`rejected_ohlc;
+  invalid:invalid,`rejected_vintage`rejected_capture`rejected_entitlement;
+  invalid:invalid,`rejected_dataset;
   if[reason in invalid;
     .quant.valueRejections::.quant.valueRejections+1];
   :reason}
@@ -194,12 +214,33 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   reason:.quant.validateBar[x];
   if[not reason~0b; :.quant.countBarRejection[reason]];
   d0:2000.01.01 + "j"$x 0;
-  cid:.quant.asSymbol[x 1];
-  sym:.quant.asSymbol[x 2];
-  o:"f"$x 3; h:"f"$x 4; l:"f"$x 5; c:"f"$x 6; v:"f"$x 7;
-  bars::bars upsert ([]date:enlist d0;canonicalInstrumentId:enlist cid;
-    symbol:enlist sym;open:enlist o;high:enlist h;low:enlist l;
-    close:enlist c;volume:enlist v);
+  cid:.quant.asSymbol[x 1]; sym:.quant.asSymbol[x 2];
+  src:.quant.asSymbol[x 3]; o:"f"$x 4; h:"f"$x 5; l:"f"$x 6;
+  c:"f"$x 7; v:"f"$x 8; vintage:"j"$x 9; seq:"j"$x 10;
+  eid:.quant.asSymbol[x 11]; capture:.quant.asSymbol[x 12];
+  entitlement:.quant.asSymbol[x 13]; dataset:.quant.asSymbol[x 14];
+  digest:.quant.digest x;
+  ekey:.quant.eventKey[src;seq];
+  if[ekey in key .quant.barSeen;
+      if[(.quant.barSeen[ekey]`digest)~digest;
+          .quant.duplicates::.quant.duplicates+1;
+          :`duplicate_identical];
+      .quant.sequenceConflicts::.quant.sequenceConflicts+1;
+      :`sequence_conflict];
+  newRow:([]date:enlist d0;canonicalInstrumentId:enlist cid;
+    symbol:enlist sym;source:enlist src;open:enlist o;high:enlist h;
+    low:enlist l;close:enlist c;volume:enlist v;
+    dataVintage:enlist vintage;journalSequence:enlist seq;
+    journalEventId:enlist eid;captureSha256:enlist capture;
+    entitlementRef:enlist entitlement;
+    datasetManifestBytesSha256:enlist dataset);
+  existing:select from bars where date=d0,canonicalInstrumentId=cid;
+  if[0<count existing;
+      if[not (first existing)~newRow[0]; :`bar_vintage_conflict];
+      .quant.duplicates::.quant.duplicates+1;
+      :`duplicate_identical];
+  .quant.barSeen[ekey]:(`eventId`digest!(eid;digest));
+  bars::bars upsert newRow;
   `ok}
 
 .quant.ingestStatus:{[ns;ex;st]
@@ -234,8 +275,13 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   d:.quant.parseJson[s];
   if[99h<>type d; :d];
   .quant.ingestBar[((d`date); .quant.jsonSymbol[d;`canonicalInstrumentId];
-    .quant.jsonSymbol[d;`symbol]; (d`open); (d`high); (d`low);
-    (d`close); (d`volume))]}
+    .quant.jsonSymbol[d;`symbol]; .quant.jsonSymbol[d;`source];
+    (d`open); (d`high); (d`low); (d`close); (d`volume);
+    (d`dataVintage); (d`journalSequence);
+    .quant.jsonSymbol[d;`journalEventId];
+    .quant.jsonSymbol[d;`captureSha256];
+    .quant.jsonSymbol[d;`entitlementRef];
+    .quant.jsonSymbol[d;`datasetManifestBytesSha256])]}
 
 .quant.counts:{[]
   `quotes`trades`depth`bars`instruments`marketStatus`signals`features!
@@ -286,7 +332,9 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   :exec distinct canonicalInstrumentId from bars}
 
 .quant.seriesFeatureHistory:{[cid]
-  b:select from bars where canonicalInstrumentId=cid;
+  b:`date xasc select from bars where canonicalInstrumentId=cid;
+  if[1<count distinct exec datasetManifestBytesSha256 from b;
+    :`mixed_dataset_vintage];
   n:count b;
   if[n<2; :()];
   sym:last exec symbol from b;
@@ -301,7 +349,9 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 .quant.featureHistory:{[]
   cids:.quant.barKeys[];
   if[0=count cids; :()];
-  rows:raze .quant.seriesFeatureHistory each cids;
+  series:.quant.seriesFeatureHistory each cids;
+  if[any -11h=type each series; :`mixed_dataset_vintage];
+  rows:raze series;
   if[0=count rows; :()];
   :raze {[row]
     ([]canonicalInstrumentId:enlist row`canonicalInstrumentId;
@@ -318,6 +368,7 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 
 .quant.featureTable:{[]
   h:.quant.featureHistory[];
+  if[-11h=type h; :h];
   if[0=count h; :()];
   k:distinct ([]canonicalInstrumentId:h`canonicalInstrumentId;
     symbol:h`symbol);
@@ -330,6 +381,7 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
     select seq,canonicalInstrumentId,symbol,
       featureTs:`timestamp$exchangeNs,lastPx from quotes;
   h:.quant.featureHistory[];
+  if[-11h=type h; :h];
   if[0=count quotes2; :`no_data];
   if[0=count h; :`no_data];
   h:`canonicalInstrumentId`symbol`featureTs xasc h;
@@ -337,6 +389,7 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
 
 .quant.breadth:{[]
   f:.quant.featureTable[];
+  if[-11h=type f; :f];
   if[0=count f; :`no_data];
   (`long$sum f`ret20>0)%count f}
 
@@ -428,7 +481,7 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   pointer:.quant.filePath[hsym `$(.quant.pathString p);`current];
   if[0=count key pointer; :0];
   :get pointer}
-.quant.componentNames:`quotes`bars`features`seen`state`meta
+.quant.componentNames:`quotes`bars`features`seen`barSeen`state`meta
 
 .quant.verifyComponent:{[p;g;acc;name]
   if[not acc; :0b];
@@ -551,6 +604,8 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   p:.quant.pathString path;
   if[not .quant.safePath p; :`unsafe_path];
   if[not .quant.pathAllowed[p]; :`unsafe_path];
+  featureSnapshot:.quant.featureHistory[];
+  if[-11h=type featureSnapshot; :featureSnapshot];
   c:.quant.canonicalPath p;
   if[not .quant.checkedSystem[("mkdir -p ",.quant.quotePath c)];
       :`mkdir_failed];
@@ -568,14 +623,15 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
     root:hsym `$stagedPath;
     .quant.generation::gen;
     savedQuotes:quotes; savedBars:bars;
-    savedFeatures:.quant.featureHistory[]; savedSeen:.quant.seen;
+    savedFeatures:featureSnapshot; savedSeen:.quant.seen;
+    savedBarSeen:.quant.barSeen;
     savedState:.quant.state[];
     savedMeta:(savedState;.quant.counts[]);
-    savedValues:(savedQuotes;savedBars;savedFeatures;savedSeen;
+    savedValues:(savedQuotes;savedBars;savedFeatures;savedSeen;savedBarSeen;
       savedState;savedMeta);
     digests:();
     i:0;
-    do[6;
+    do[count .quant.componentNames;
       name:.quant.componentNames[i];
       path:.quant.filePath[root;name];
       path set savedValues[i];
@@ -650,9 +706,10 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   hFeatures:get .quant.filePath[root;`features];
   hMeta:get .quant.filePath[root;`meta];
   hSeen:get .quant.filePath[root;`seen];
+  hBarSeen:get .quant.filePath[root;`barSeen];
   hState:get .quant.filePath[root;`state];
-  `quotes`bars`features`seen`state`meta!
-    (hQuotes;hBars;hFeatures;hSeen;hState;hMeta)}
+  `quotes`bars`features`seen`barSeen`state`meta!
+    (hQuotes;hBars;hFeatures;hSeen;hBarSeen;hState;hMeta)}
 
 .quant.recover:{[path]
   p:.quant.pathString path;
@@ -666,6 +723,7 @@ features:([]date:`date$();canonicalInstrumentId:`symbol$();symbol:`symbol$();
   bars::get .quant.filePath[root;`bars];
   features::get .quant.filePath[root;`features];
   .quant.seen::get .quant.filePath[root;`seen];
+  .quant.barSeen::get .quant.filePath[root;`barSeen];
   .quant.maxSeq::hState`maxSeq;
   .quant.maxSeqBySource::hState`maxSeqBySource;
   .quant.duplicates::hState`duplicates;

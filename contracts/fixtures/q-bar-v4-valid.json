@@ -1,0 +1,17 @@
+{
+  "canonicalInstrumentId": "NSE-CASH-TEST",
+  "captureSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "close": 101.0,
+  "datasetManifestBytesSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "dataVintage": 1795754730000,
+  "date": 10000,
+  "entitlementRef": "TEST-ONLY-FIXTURE-ENTITLEMENT",
+  "high": 102.0,
+  "journalEventId": "evt-v4-1",
+  "journalSequence": 3,
+  "low": 99.0,
+  "open": 100.0,
+  "source": "UPSTOX",
+  "symbol": "TEST",
+  "volume": 1000
+}

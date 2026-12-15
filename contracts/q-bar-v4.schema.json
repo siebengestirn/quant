@@ -1,0 +1,97 @@
+{
+  "$defs": {
+    "digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "$id": "https://nirnay.dev/contracts/q-bar-v4.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonicalInstrumentId": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "captureSha256": {
+      "$ref": "#/$defs/digest"
+    },
+    "close": {
+      "exclusiveMinimum": 0,
+      "type": "number"
+    },
+    "dataVintage": {
+      "description": "Capture observation/knowledge time in Unix milliseconds; never the exchange bar timestamp",
+      "minimum": 1,
+      "type": "integer"
+    },
+    "datasetManifestBytesSha256": {
+      "$ref": "#/$defs/digest"
+    },
+    "date": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "entitlementRef": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "high": {
+      "exclusiveMinimum": 0,
+      "type": "number"
+    },
+    "journalEventId": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "journalSequence": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "low": {
+      "exclusiveMinimum": 0,
+      "type": "number"
+    },
+    "open": {
+      "exclusiveMinimum": 0,
+      "type": "number"
+    },
+    "source": {
+      "enum": [
+        "UPSTOX",
+        "FYERS",
+        "ZERODHA",
+        "SYNTHETIC"
+      ]
+    },
+    "symbol": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "volume": {
+      "minimum": 0,
+      "type": "number"
+    }
+  },
+  "required": [
+    "date",
+    "canonicalInstrumentId",
+    "symbol",
+    "source",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "dataVintage",
+    "journalSequence",
+    "journalEventId",
+    "captureSha256",
+    "entitlementRef",
+    "datasetManifestBytesSha256"
+  ],
+  "title": "q bar provenance contract v4",
+  "type": "object",
+  "x-duplicate-rule": "Exact duplicate replay is idempotent; journal-sequence conflicts and same-date/canonical-instrument vintage conflicts are rejected",
+  "x-field-order": "date,canonicalInstrumentId,symbol,source,open,high,low,close,volume,dataVintage,journalSequence,journalEventId,captureSha256,entitlementRef,datasetManifestBytesSha256"
+}
