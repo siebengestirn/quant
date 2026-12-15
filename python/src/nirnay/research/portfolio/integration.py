@@ -1,9 +1,9 @@
-"""Return-history to target-holdings integration for paper operation.
+"""Legacy return-history integration retained for existing research callers.
 
-Estimates are formed with the shrinkage/EWMA estimators, weights come
-from the long-only constrained optimizer, and paper targets are exact
-Decimals. Nothing here accepts a strategy: inputs must already come from
-a registered, acceptance-gated research process.
+This module estimates expected returns from historical returns and therefore
+must not be used as the registered-strategy signal path. Use
+``signal_portfolio.build_signal_portfolio`` for receipt-bound strategy alpha.
+The legacy shrinkage/EWMA and Decimal conversion behavior remains unchanged.
 """
 
 from __future__ import annotations
@@ -23,7 +23,10 @@ from nirnay.research.portfolio.mean_variance import (
 def _aligned_matrix(
     returns_by_instrument: Mapping[str, Sequence[float]],
 ) -> tuple[list[str], list[list[float]]]:
-    if not isinstance(returns_by_instrument, Mapping) or not returns_by_instrument:
+    if (
+        not isinstance(returns_by_instrument, Mapping)
+        or not returns_by_instrument
+    ):
         raise ValueError("returns_by_instrument must be a non-empty mapping")
     instruments = sorted(returns_by_instrument)
     rows: list[list[float]] = []
@@ -48,8 +51,12 @@ def _aligned_matrix(
             raise ValueError("return series must have equal lengths")
         rows.append(values)
     if length is None or length < 3:
-        raise ValueError("return series must contain at least three observations")
-    matrix = [[rows[col][row] for col in range(len(rows))] for row in range(length)]
+        raise ValueError(
+            "return series must contain at least three observations"
+        )
+    matrix = [
+        [rows[col][row] for col in range(len(rows))] for row in range(length)
+    ]
     return instruments, matrix
 
 
@@ -62,14 +69,16 @@ def estimate_and_optimize(
     shrinkage: float = 0.1,
     halflife: float | None = None,
 ) -> dict[str, float]:
-    """Estimate moments from aligned returns and return optimal weights."""
+    """Legacy: estimate both moments from returns and optimize their weights."""
     instruments, matrix = _aligned_matrix(returns_by_instrument)
     expected = estimate_expected_returns(matrix, halflife=halflife)
     covariance = estimate_covariance(matrix, shrinkage=shrinkage)
     prior: list[float] | None = None
     if prior_weights is not None:
         if set(prior_weights) != set(instruments):
-            raise ValueError("prior_weights must cover exactly the return instruments")
+            raise ValueError(
+                "prior_weights must cover exactly the return instruments"
+            )
         prior = [float(prior_weights[name]) for name in instruments]
     result = minimum_variance(
         expected,
@@ -87,12 +96,14 @@ def estimate_and_optimize(
 def paper_targets_from_weight_history(
     history: Mapping[date, Mapping[str, float]],
 ) -> dict[date, dict[str, Decimal]]:
-    """Convert float optimizer weights to exact long-only paper targets."""
+    """Legacy: convert historical optimizer weights to Decimal paper targets."""
     if not isinstance(history, Mapping):
         raise ValueError("weight history must be a mapping")
     targets: dict[date, dict[str, Decimal]] = {}
     for decision_date, weights in history.items():
-        if isinstance(decision_date, datetime) or not isinstance(decision_date, date):
+        if isinstance(decision_date, datetime) or not isinstance(
+            decision_date, date
+        ):
             raise ValueError("weight history dates must be calendar dates")
         if not isinstance(weights, Mapping) or not weights:
             raise ValueError("each weight entry must be a non-empty mapping")
@@ -104,7 +115,9 @@ def paper_targets_from_weight_history(
                 raise ValueError("weights must be finite numbers")
             number = float(value)
             if not math.isfinite(number) or number < 0:
-                raise ValueError("long-only paper weights must be finite and non-negative")
+                raise ValueError(
+                    "long-only paper weights must be finite and non-negative"
+                )
             converted[instrument_id] = Decimal(str(number))
         total = sum(converted.values(), Decimal("0"))
         if total > Decimal("1"):
@@ -114,7 +127,13 @@ def paper_targets_from_weight_history(
             }
             excess = sum(converted.values(), Decimal("0")) - Decimal("1")
             if excess > 0:
-                largest = max(sorted(converted), key=lambda name: converted[name])
+                largest = max(
+                    sorted(converted), key=lambda name: converted[name]
+                )
                 converted[largest] -= excess
         targets[decision_date] = converted
     return targets
+
+
+legacy_estimate_and_optimize = estimate_and_optimize
+legacy_paper_targets_from_weight_history = paper_targets_from_weight_history

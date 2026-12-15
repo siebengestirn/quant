@@ -171,19 +171,22 @@
       ],
       "evidence": [
         "PR #124 estimators (EWMA mean, shrinkage/PSD covariance) plus volatility and turnover constraints",
-        "PR #143 estimator/optimizer integration with Decimal paper targets; historical-return input is not yet registered-strategy alpha integration"
+        "PR #143 estimator/optimizer integration with Decimal paper targets; historical-return integration retained explicitly as legacy",
+        "Local PR E registered cross-sectional score calibration, lineage-bound forecasts, hard risk/liquidity/sector/name/turnover controls and deterministic Decimal targets; tests prove alpha sensitivity, binding constraints, replay and fail-closed rejection without strategy acceptance"
       ],
       "id": "NP-04",
       "implementation": [
         "python/src/nirnay/research/portfolio/mean_variance.py",
         "python/src/nirnay/research/portfolio/integration.py",
+        "python/src/nirnay/research/portfolio/signal_portfolio.py",
         "python/src/nirnay/research/portfolio/__init__.py",
         "tests/research/test_portfolio_optimizer.py",
-        "tests/research/test_portfolio_integration.py"
+        "tests/research/test_portfolio_integration.py",
+        "tests/research/test_signal_portfolio.py"
       ],
-      "next_capability": "Signal-to-portfolio integration consuming strategy forecasts, previous holdings, capital, liquidity, sector and concentration limits with explainable holdings",
+      "next_capability": "Consume NP-03 registered forecasts from an NP-02 qualified release in the implemented local integration; independent research acceptance and execution-realistic paper operation remain separate gates",
       "objective": "Portfolio construction: fixed inputs reproduce identical constraint-compliant target holdings",
-      "status": "IN_PROGRESS_LOCAL_ALPHA_PORTFOLIO_PENDING"
+      "status": "IN_PROGRESS_LOCAL_QUALIFIED_ALPHA_PENDING"
     },
     {
       "blockers": [
@@ -344,11 +347,6 @@
     }
   ],
   "next_pr_sequence": [
-    {
-      "acceptance": "Strategy-derived, explainable and constraint-compliant holdings",
-      "id": "E",
-      "objective": "Signal-to-portfolio integration"
-    },
     {
       "acceptance": "Consistent exact research, paper and financial costs with explicit estimated/assessed boundaries",
       "id": "F",
