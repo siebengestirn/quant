@@ -688,6 +688,13 @@
     },
     {
       "class": "canonical-doc",
+      "owner": "maintainer",
+      "path": "docs/engineering/reconciliation.md",
+      "purpose": "Exact contract-note, settlement, cash and position reconciliation contract",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
       "owner": "architecture lead",
       "path": "docs/engineering/compliance-map.md",
       "purpose": "NIST SSDF, SA-11 and EO 14028 mapping with Indian counterparts and gap gates",

@@ -82,6 +82,8 @@ jobs:
         run: ./build/quant_admission_tests
       - name: Double-entry accounting tests
         run: ./build/quant_accounting_tests
+      - name: Contract-note and settlement reconciliation tests
+        run: ./build/quant_reconciliation_tests
       - name: Financial reservation lifecycle tests
         run: ./build/quant_financial_lifecycle_tests
       - name: Native integration tests
@@ -161,6 +163,10 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: ./build-san/quant_accounting_tests
+      - name: Run sanitizer reconciliation tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: ./build-san/quant_reconciliation_tests
       - name: Run sanitizer financial lifecycle tests
         env:
           ASAN_OPTIONS: detect_leaks=0
