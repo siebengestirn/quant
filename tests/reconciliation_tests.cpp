@@ -528,6 +528,69 @@ void TestOverflow() {
         "exact inputs remain");
 }
 
+void TestCanonicalDatesAndScheduleVersion() {
+  ExpectedTrade expected = MakeExpected(BrokerFill::Side::kBuy);
+  expected.settlement_date = "0000-01-01";
+  ReconciliationReport report = ReconcileOne(expected, MakeNote(expected));
+  Check(report.status == Status::kIncomplete &&
+            HasField(report, "settlement_date"),
+        "expected settlement dates use exchange calendar bounds");
+
+  expected = MakeExpected(BrokerFill::Side::kBuy);
+  ContractNoteTrade note = MakeNote(expected);
+  note.settlement_date = "0000-01-01";
+  report = ReconcileOne(expected, note);
+  Check(report.status == Status::kIncomplete &&
+            HasField(report, "settlement_date"),
+        "contract-note settlement dates use exchange calendar bounds");
+
+  expected = MakeExpected(BrokerFill::Side::kBuy);
+  expected.costs.version = "schedule-1@0007";
+  note = MakeNote(expected);
+  note.charges.version = "schedule-1@7";
+  report = ReconcileOne(expected, note);
+  Check(report.status == Status::kIncomplete &&
+            HasField(report, "schedule_version"),
+        "expected schedule versions reject noncanonical leading zeroes");
+}
+
+void TestMalformedStatementSiblingScopes() {
+  const ExpectedTrade expected = MakeExpected(BrokerFill::Side::kSell);
+  SettlementStatementLine settlement = MakeSettlementLine(expected);
+  SettlementStatementLine malformed_settlement = settlement;
+  malformed_settlement.evidence_sha256 = "bad";
+  DpStatementLine dp = MakeDpLine(expected, expected.costs.dp.paise());
+  DpStatementLine malformed_dp = dp;
+  malformed_dp.dp_paise = -1;
+  const ReconciliationReport report =
+      nirnay::reconciliation::Reconcile({expected},
+                                        {MakeNote(expected)},
+                                        {settlement, malformed_settlement},
+                                        {dp, malformed_dp});
+  Check(report.settlements.size() == 1 &&
+            report.settlements[0].status == Status::kIncomplete,
+        "malformed settlement evidence invalidates its valid sibling scope");
+  Check(report.dp_charges.size() == 1 &&
+            report.dp_charges[0].status == Status::kIncomplete,
+        "malformed DP evidence invalidates its valid sibling scope");
+
+  SettlementStatementLine bad_date = settlement;
+  bad_date.key.settlement_date = "0000-01-01";
+  const ReconciliationReport date_report = nirnay::reconciliation::Reconcile(
+      {expected}, {MakeNote(expected)}, {bad_date}, {});
+  Check(date_report.status == Status::kIncomplete &&
+            HasCode(date_report, DifferenceCode::kMalformedEvidence),
+        "settlement statement dates use exchange calendar bounds");
+
+  DpStatementLine bad_dp_date = dp;
+  bad_dp_date.key.settlement_date = "0000-01-01";
+  const ReconciliationReport dp_date_report = nirnay::reconciliation::Reconcile(
+      {expected}, {MakeNote(expected)}, {}, {bad_dp_date});
+  Check(dp_date_report.status == Status::kIncomplete &&
+            HasCode(dp_date_report, DifferenceCode::kMalformedEvidence),
+        "DP statement dates use exchange calendar bounds");
+}
+
 void TestAccountingEntryAuthority() {
   ExpectedTrade expected = MakeExpected(BrokerFill::Side::kBuy);
   expected.entry.postings[0].amount += 1;
@@ -612,6 +675,8 @@ int main() {
     TestDpAggregation();
     TestCashAndPositionDifferences();
     TestOverflow();
+    TestCanonicalDatesAndScheduleVersion();
+    TestMalformedStatementSiblingScopes();
     TestAccountingEntryAuthority();
     TestIncompleteEvidenceAndStatusBehavior();
   } catch (const std::exception& exception) {

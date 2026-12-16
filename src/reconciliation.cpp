@@ -37,38 +37,7 @@ bool IsLowerHexSha256(const std::string& value) {
 }
 
 bool IsCanonicalDate(const std::string& value) {
-  if (value.size() != 10 || value[4] != '-' || value[7] != '-') {
-    return false;
-  }
-  for (std::size_t i = 0; i < value.size(); ++i) {
-    if (i == 4 || i == 7) {
-      continue;
-    }
-    if (value[i] < '0' || value[i] > '9') {
-      return false;
-    }
-  }
-  const auto number = [&value](std::size_t offset, std::size_t count) {
-    int result = 0;
-    for (std::size_t i = 0; i < count; ++i) {
-      result = result * 10 + (value[offset + i] - '0');
-    }
-    return result;
-  };
-  const int year = number(0, 4);
-  const int month = number(5, 2);
-  const int day = number(8, 2);
-  if (month < 1 || month > 12 || day < 1) {
-    return false;
-  }
-  const bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-  constexpr std::array<int, 12> kDays = {
-      31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-  int maximum = kDays[static_cast<std::size_t>(month - 1)];
-  if (month == 2 && leap) {
-    maximum = 29;
-  }
-  return day <= maximum;
+  return quant::IsCanonicalExchangeDate(value);
 }
 
 const char* SideText(accounting::BrokerFill::Side side) noexcept {
@@ -236,7 +205,9 @@ ExpectedEvaluation EvaluateExpected(const ExpectedTrade& trade) {
     return result;
   }
   if (!ParseScheduleVersion(
-          trade.costs.version, &result.schedule_id, &result.schedule_version)) {
+          trade.costs.version, &result.schedule_id, &result.schedule_version) ||
+      trade.costs.version !=
+          ScheduleVersionText(result.schedule_id, result.schedule_version)) {
     result.error_field = "schedule_version";
     result.error_detail = "expected schedule identity is not canonical";
     return result;
@@ -1146,11 +1117,7 @@ ReconciliationReport Reconcile(
   for (const auto& line : settlement_statement_lines) {
     std::string error;
     const std::string subject = SettlementSubject(line.key);
-    if (!ValidateSettlementKey(line.key, &error) ||
-        !IsLowerHexSha256(line.evidence_sha256)) {
-      if (error.empty()) {
-        error = "settlement statement evidence digest is malformed";
-      }
+    if (!ValidateSettlementKey(line.key, &error)) {
       AddDifference(&report,
                     DifferenceCode::kMalformedEvidence,
                     Status::kIncomplete,
@@ -1163,6 +1130,18 @@ ReconciliationReport Reconcile(
       continue;
     }
     SettlementGroup& group = groups[line.key];
+    if (!IsLowerHexSha256(line.evidence_sha256)) {
+      AddDifference(&report,
+                    DifferenceCode::kMalformedEvidence,
+                    Status::kIncomplete,
+                    subject,
+                    "settlement_statement",
+                    "valid",
+                    "invalid",
+                    "settlement statement evidence digest is malformed",
+                    &group.settlement_status);
+      continue;
+    }
     group.actual_settlement_present = true;
     if (!group.actual_settlement_started) {
       group.actual_settlement_started = true;
@@ -1211,11 +1190,7 @@ ReconciliationReport Reconcile(
   for (const auto& line : dp_statement_lines) {
     std::string error;
     const std::string subject = SettlementSubject(line.key);
-    if (!ValidateSettlementKey(line.key, &error) ||
-        !IsLowerHexSha256(line.evidence_sha256) || line.dp_paise < 0) {
-      if (error.empty()) {
-        error = "DP statement amount or evidence digest is malformed";
-      }
+    if (!ValidateSettlementKey(line.key, &error)) {
       AddDifference(&report,
                     DifferenceCode::kMalformedEvidence,
                     Status::kIncomplete,
@@ -1228,6 +1203,18 @@ ReconciliationReport Reconcile(
       continue;
     }
     SettlementGroup& group = groups[line.key];
+    if (!IsLowerHexSha256(line.evidence_sha256) || line.dp_paise < 0) {
+      AddDifference(&report,
+                    DifferenceCode::kMalformedEvidence,
+                    Status::kIncomplete,
+                    subject,
+                    "dp_statement",
+                    "valid",
+                    "invalid",
+                    "DP statement amount or evidence digest is malformed",
+                    &group.dp_status);
+      continue;
+    }
     group.actual_dp_present = true;
     if (!group.actual_dp_started) {
       group.actual_dp_started = true;

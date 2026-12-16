@@ -22,9 +22,10 @@ and every itemized charge component must agree. Expected gross and net cash are
 recomputed from quantity, price, side, and itemized charges rather than copied
 from statement totals.
 
-`INCOMPLETE` identifies absent, duplicated, extra, conflicting, or otherwise
-unusable evidence. `MISMATCH` identifies a well-formed financial difference.
-`MATCHED` requires every trade and every statement-level comparison to succeed.
+`INCOMPLETE` identifies absent, duplicated, conflicting, or otherwise unusable
+evidence. `MISMATCH` identifies a well-formed financial difference or an
+unexpected extra statement. `MATCHED` requires every trade and every
+statement-level comparison to succeed.
 A total that happens to agree cannot hide a trade-level difference, and matched
 net totals cannot hide component-level differences.
 
@@ -44,10 +45,12 @@ Charges are not dropped or approximated. In particular, DP evidence is compared
 at the account/instrument/settlement-date level, so statement aggregation cannot
 conceal a missing first-sell charge or a duplicated charge.
 
-Every reported difference identifies its scope and carries exact expected,
-actual, and signed difference values. Callers can therefore measure zero or
-nonzero unexplained quantity, gross, component, net-cash, and position
-differences without floating-point tolerance.
+Every reported difference identifies its scope and carries exact expected and
+actual values. Settlement and DP comparisons additionally expose signed
+actual-minus-expected integer differences when representable; malformed or
+missing evidence never invents a numeric difference. Callers can therefore
+measure zero or nonzero unexplained quantity, gross, component, net-cash, and
+position differences without floating-point tolerance.
 
 ## Current limitations
 
