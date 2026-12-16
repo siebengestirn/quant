@@ -1,0 +1,162 @@
+{
+  "broker": "UPSTOX",
+  "currency": "INR",
+  "effectiveFrom": "2026-01-01",
+  "effectiveTo": "2026-12-31",
+  "evidenceQualification": "SYNTHETIC_UNQUALIFIED",
+  "exchange": "NSE",
+  "minorUnit": "PAISE",
+  "product": "DELIVERY",
+  "rules": [
+    {
+      "baseChargeTypes": [],
+      "basis": "TURNOVER",
+      "chargeType": "BROKERAGE",
+      "effectiveFrom": "2026-01-01",
+      "effectiveTo": "2026-12-31",
+      "evidenceIds": [
+        "synthetic-upstox-delivery-rates-v1"
+      ],
+      "maximumPaise": 0,
+      "minimumPaise": 0,
+      "rateDenominator": 1,
+      "rateNumerator": 0,
+      "rounding": "EXACT",
+      "side": "BOTH"
+    },
+    {
+      "baseChargeTypes": [],
+      "basis": "TURNOVER",
+      "chargeType": "STT",
+      "effectiveFrom": "2026-01-01",
+      "effectiveTo": "2026-12-31",
+      "evidenceIds": [
+        "synthetic-upstox-delivery-rates-v1"
+      ],
+      "maximumPaise": 9223372036854775807,
+      "minimumPaise": 0,
+      "rateDenominator": 1000,
+      "rateNumerator": 1,
+      "rounding": "NEAREST_RUPEE_HALF_UP",
+      "side": "BOTH"
+    },
+    {
+      "baseChargeTypes": [],
+      "basis": "TURNOVER",
+      "chargeType": "EXCHANGE",
+      "effectiveFrom": "2026-01-01",
+      "effectiveTo": "2026-12-31",
+      "evidenceIds": [
+        "synthetic-upstox-delivery-rates-v1"
+      ],
+      "maximumPaise": 9223372036854775807,
+      "minimumPaise": 0,
+      "rateDenominator": 10000000,
+      "rateNumerator": 307,
+      "rounding": "FLOOR",
+      "side": "BOTH"
+    },
+    {
+      "baseChargeTypes": [],
+      "basis": "TURNOVER",
+      "chargeType": "SEBI",
+      "effectiveFrom": "2026-01-01",
+      "effectiveTo": "2026-12-31",
+      "evidenceIds": [
+        "synthetic-upstox-delivery-rates-v1"
+      ],
+      "maximumPaise": 9223372036854775807,
+      "minimumPaise": 0,
+      "rateDenominator": 1000000,
+      "rateNumerator": 1,
+      "rounding": "HALF_UP",
+      "side": "BOTH"
+    },
+    {
+      "baseChargeTypes": [
+        "BROKERAGE",
+        "EXCHANGE",
+        "SEBI"
+      ],
+      "basis": "CHARGE_SUM",
+      "chargeType": "GST",
+      "effectiveFrom": "2026-01-01",
+      "effectiveTo": "2026-12-31",
+      "evidenceIds": [
+        "synthetic-upstox-delivery-rates-v1"
+      ],
+      "maximumPaise": 9223372036854775807,
+      "minimumPaise": 0,
+      "rateDenominator": 100,
+      "rateNumerator": 18,
+      "rounding": "FLOOR",
+      "side": "BOTH"
+    },
+    {
+      "baseChargeTypes": [],
+      "basis": "TURNOVER",
+      "chargeType": "STAMP",
+      "effectiveFrom": "2026-01-01",
+      "effectiveTo": "2026-12-31",
+      "evidenceIds": [
+        "synthetic-upstox-delivery-rates-v1"
+      ],
+      "maximumPaise": 9223372036854775807,
+      "minimumPaise": 0,
+      "rateDenominator": 100000,
+      "rateNumerator": 15,
+      "rounding": "FLOOR",
+      "side": "BUY"
+    },
+    {
+      "baseChargeTypes": [],
+      "basis": "SETTLEMENT_EVENT",
+      "chargeType": "DP",
+      "effectiveFrom": "2026-01-01",
+      "effectiveTo": "2026-12-31",
+      "evidenceIds": [
+        "synthetic-upstox-delivery-rates-v1"
+      ],
+      "maximumPaise": 1534,
+      "minimumPaise": 1534,
+      "rateDenominator": 1,
+      "rateNumerator": 1534,
+      "rounding": "EXACT",
+      "side": "SELL"
+    },
+    {
+      "baseChargeTypes": [],
+      "basis": "TURNOVER",
+      "chargeType": "SLIPPAGE",
+      "effectiveFrom": "2026-01-01",
+      "effectiveTo": "2026-12-31",
+      "evidenceIds": [
+        "synthetic-upstox-delivery-rates-v1"
+      ],
+      "maximumPaise": 9223372036854775807,
+      "minimumPaise": 0,
+      "rateDenominator": 10000,
+      "rateNumerator": 10,
+      "rounding": "HALF_UP",
+      "side": "BOTH"
+    }
+  ],
+  "scheduleDigest": "95d76bee7282a2818caf0edf93346c58f3a6834567137258dac7ba1af22909ad",
+  "scheduleId": "upstox-nse-cash-equity-delivery-synthetic-v1",
+  "scheduleVersion": 1,
+  "schemaVersion": "broker-charge-schedule-v1",
+  "segment": "CASH_EQUITY",
+  "settlementSemantics": {
+    "dpAggregation": "FIRST_SELL_PER_SETTLEMENT_DATE_AND_INSTRUMENT",
+    "dpEstimateOnly": true
+  },
+  "sourceEvidence": [
+    {
+      "capturedAtUtc": "2026-12-14T00:00:00Z",
+      "evidenceId": "synthetic-upstox-delivery-rates-v1",
+      "sourceReference": "Synthetic migration of legacy estimates; no Upstox evidence",
+      "sourceSha256": "c78452284bb196ac175eb7d4a17ad8d630b18bbe904a3cc317f4f06dd63c8fc1",
+      "sourceType": "SYNTHETIC_FIXTURE"
+    }
+  ]
+}

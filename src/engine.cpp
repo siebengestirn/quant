@@ -1,11 +1,14 @@
 #include "quant.hpp"
 
+#include "quant/instrument_identity.hpp"
+
 #include <ranges>
 
 #include <atomic>
 #include <cerrno>
 #include <charconv>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -729,6 +732,8 @@ const char* CalculationStatusName(CalculationStatus status) {
       return "CALCULATED";
     case CalculationStatus::kEstimated:
       return "ESTIMATED";
+    case CalculationStatus::kAssessed:
+      return "ASSESSED";
     case CalculationStatus::kUnsupported:
       return "UNSUPPORTED";
     case CalculationStatus::kInvalidInput:
@@ -796,13 +801,11 @@ CostBreakdown EstimateCosts(Money turnover,
     return result;
   }
   if (value == 0) {
-    result.status = CalculationStatus::kCalculated;
+    result.status = CalculationStatus::kEstimated;
     return result;
   }
 
-  result.status = charge_dp && delivery && !is_buy
-                      ? CalculationStatus::kEstimated
-                      : CalculationStatus::kCalculated;
+  result.status = CalculationStatus::kEstimated;
 
   if (delivery) {
     result.brokerage = Money::FromPaise(0);
@@ -889,6 +892,684 @@ CostBreakdown EstimateCosts(Money turnover,
   }
   result.total = Money::FromPaise(total);
   return result;
+}
+
+namespace {
+
+const std::vector<std::string> kChargeOrder = {
+    "BROKERAGE", "STT", "EXCHANGE", "SEBI", "GST", "STAMP", "DP", "SLIPPAGE"};
+const std::set<std::string> kChargeRootKeys = {"schemaVersion",
+                                               "scheduleId",
+                                               "scheduleVersion",
+                                               "scheduleDigest",
+                                               "broker",
+                                               "exchange",
+                                               "segment",
+                                               "product",
+                                               "currency",
+                                               "minorUnit",
+                                               "effectiveFrom",
+                                               "effectiveTo",
+                                               "evidenceQualification",
+                                               "sourceEvidence",
+                                               "settlementSemantics",
+                                               "rules"};
+const std::set<std::string> kChargeRuleKeys = {"chargeType",
+                                               "side",
+                                               "basis",
+                                               "baseChargeTypes",
+                                               "rateNumerator",
+                                               "rateDenominator",
+                                               "minimumPaise",
+                                               "maximumPaise",
+                                               "rounding",
+                                               "effectiveFrom",
+                                               "effectiveTo",
+                                               "evidenceIds"};
+const std::set<std::string> kChargeEvidenceKeys = {"evidenceId",
+                                                   "sourceType",
+                                                   "sourceReference",
+                                                   "capturedAtUtc",
+                                                   "sourceSha256"};
+
+bool ChargeFailure(const std::string& message, std::string* error) {
+  if (error != nullptr)
+    *error = message;
+  return false;
+}
+
+bool ChargeKeys(const Json& value,
+                const std::set<std::string>& expected,
+                std::string* error) {
+  if (value.type() != Json::Type::kObject ||
+      value.object().size() != expected.size())
+    return ChargeFailure("charge object has missing or unknown members", error);
+  for (const auto& [key, unused] : value.object()) {
+    (void)unused;
+    if (expected.find(key) == expected.end())
+      return ChargeFailure("charge object has missing or unknown members",
+                           error);
+  }
+  return true;
+}
+
+bool ChargeTokenText(const std::string& text) {
+  if (text.empty() || text.size() > 128 ||
+      !std::isalnum(static_cast<unsigned char>(text.front())))
+    return false;
+  return std::all_of(text.begin() + 1, text.end(), [](unsigned char character) {
+    return std::isalnum(character) || character == '_' || character == '.' ||
+           character == ':' || character == '-';
+  });
+}
+
+bool ChargeSha256Text(const std::string& text) {
+  return text.size() == 64 &&
+         std::all_of(text.begin(), text.end(), [](unsigned char character) {
+           return (character >= '0' && character <= '9') ||
+                  (character >= 'a' && character <= 'f');
+         });
+}
+
+bool ChargeText(const Json& value, std::string* out, std::string* error) {
+  if (value.type() != Json::Type::kString)
+    return ChargeFailure("charge text must be a string", error);
+  const std::string text = value.as_string();
+  if (text.empty() || text.size() > 4096 || text.front() == ' ' ||
+      text.back() == ' ')
+    return ChargeFailure("charge text is empty, untrimmed or unbounded", error);
+  for (unsigned char character : text) {
+    if (character < 0x20 || character >= 0x7f)
+      return ChargeFailure("charge text must be printable ASCII", error);
+  }
+  *out = text;
+  return true;
+}
+
+bool ChargeToken(const Json& value, std::string* out, std::string* error) {
+  if (!ChargeText(value, out, error) || !ChargeTokenText(*out))
+    return ChargeFailure("charge identity is not a bounded token", error);
+  return true;
+}
+
+bool ChargeInteger(const Json& value,
+                   int64_t minimum,
+                   int64_t* out,
+                   std::string* error) {
+  if (!value.as_integer(out) || *out < minimum)
+    return ChargeFailure("charge value must be an in-range exact integer",
+                         error);
+  return true;
+}
+
+bool ChargeDate(const Json& value, std::string* out, std::string* error) {
+  if (!ChargeText(value, out, error) || !IsCanonicalExchangeDate(*out))
+    return ChargeFailure("charge date must be an ISO calendar date", error);
+  return true;
+}
+
+bool ChargeSha256(const Json& value, std::string* out, std::string* error) {
+  if (!ChargeText(value, out, error) || !ChargeSha256Text(*out)) {
+    return ChargeFailure("charge evidence digest must be lowercase SHA-256",
+                         error);
+  }
+  return true;
+}
+
+bool ChargeTimestamp(const Json& value, std::string* error) {
+  std::string text;
+  if (!ChargeText(value, &text, error) || text.size() != 20 ||
+      text[10] != 'T' || text[13] != ':' || text[16] != ':' ||
+      text.back() != 'Z' || !IsCanonicalExchangeDate(text.substr(0, 10))) {
+    return ChargeFailure("charge evidence timestamp is not canonical UTC",
+                         error);
+  }
+  const auto number = [&text](size_t offset) {
+    const unsigned char left = text[offset];
+    const unsigned char right = text[offset + 1];
+    if (!std::isdigit(left) || !std::isdigit(right))
+      return -1;
+    return (left - '0') * 10 + right - '0';
+  };
+  const int hour = number(11);
+  const int minute = number(14);
+  const int second = number(17);
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 ||
+      second > 59) {
+    return ChargeFailure("charge evidence timestamp is not canonical UTC",
+                         error);
+  }
+  return true;
+}
+
+std::string ChargeDocumentDigest(const Json& document) {
+  Json::Object body = document.object();
+  body.erase("scheduleDigest");
+  return Sha256Hex(InstrumentCanonicalJson(Json::ObjectValue(body)));
+}
+
+bool ValidateChargeDocument(const Json& document, std::string* error) {
+  if (!ChargeKeys(document, kChargeRootKeys, error) ||
+      document.Find("schemaVersion")->as_string() !=
+          "broker-charge-schedule-v1")
+    return ChargeFailure("unsupported charge schedule schema", error);
+  std::string token;
+  if (!ChargeToken(*document.Find("scheduleId"), &token, error) ||
+      token.empty())
+    return false;
+  int64_t version = 0;
+  if (!ChargeInteger(*document.Find("scheduleVersion"), 1, &version, error))
+    return false;
+  for (const std::string& name : {"broker", "exchange", "segment", "product"}) {
+    if (!ChargeToken(*document.Find(name), &token, error))
+      return false;
+  }
+  if (document.Find("broker")->as_string() != "UPSTOX" ||
+      document.Find("exchange")->as_string() != "NSE" ||
+      document.Find("segment")->as_string() != "CASH_EQUITY" ||
+      document.Find("product")->as_string() != "DELIVERY" ||
+      document.Find("currency")->as_string() != "INR" ||
+      document.Find("minorUnit")->as_string() != "PAISE")
+    return ChargeFailure("unsupported charge scope or minor unit", error);
+  std::string effective_from;
+  std::string effective_to;
+  if (!ChargeDate(*document.Find("effectiveFrom"), &effective_from, error) ||
+      !ChargeDate(*document.Find("effectiveTo"), &effective_to, error) ||
+      effective_from > effective_to)
+    return ChargeFailure("charge schedule effectiveness is invalid", error);
+  const std::string qualification =
+      document.Find("evidenceQualification")->as_string();
+  if (qualification != "SYNTHETIC_UNQUALIFIED" &&
+      qualification != "QUALIFIED_BROKER_EVIDENCE")
+    return ChargeFailure("unknown charge evidence qualification", error);
+  const Json* evidence = document.Find("sourceEvidence");
+  if (evidence->type() != Json::Type::kArray || evidence->array().empty())
+    return ChargeFailure("charge source evidence is required", error);
+  std::set<std::string> evidence_ids;
+  for (const Json& item : evidence->array()) {
+    if (!ChargeKeys(item, kChargeEvidenceKeys, error))
+      return false;
+    std::string evidence_id;
+    if (!ChargeToken(*item.Find("evidenceId"), &evidence_id, error) ||
+        !evidence_ids.insert(evidence_id).second)
+      return ChargeFailure("duplicate or invalid charge evidence identity",
+                           error);
+    const std::string expected_type = qualification == "SYNTHETIC_UNQUALIFIED"
+                                          ? "SYNTHETIC_FIXTURE"
+                                          : "QUALIFIED_BROKER_CHARGE_EVIDENCE";
+    if (item.Find("sourceType")->as_string() != expected_type ||
+        !ChargeText(*item.Find("sourceReference"), &token, error) ||
+        !ChargeTimestamp(*item.Find("capturedAtUtc"), error) ||
+        !ChargeSha256(*item.Find("sourceSha256"), &token, error))
+      return ChargeFailure("charge source evidence is invalid", error);
+  }
+  const Json* settlement = document.Find("settlementSemantics");
+  if (settlement->type() != Json::Type::kObject ||
+      settlement->object().size() != 2 ||
+      settlement->Find("dpAggregation") == nullptr ||
+      settlement->Find("dpEstimateOnly") == nullptr ||
+      settlement->Find("dpAggregation")->as_string() !=
+          "FIRST_SELL_PER_SETTLEMENT_DATE_AND_INSTRUMENT" ||
+      settlement->Find("dpEstimateOnly")->type() != Json::Type::kBool ||
+      (qualification == "SYNTHETIC_UNQUALIFIED" &&
+       !settlement->Find("dpEstimateOnly")->as_bool()))
+    return ChargeFailure("DP settlement semantics are invalid", error);
+  const Json* rules = document.Find("rules");
+  if (rules->type() != Json::Type::kArray ||
+      rules->array().size() != kChargeOrder.size())
+    return ChargeFailure("every charge rule must be present exactly once",
+                         error);
+  std::set<std::string> seen;
+  for (const Json& rule : rules->array()) {
+    if (!ChargeKeys(rule, kChargeRuleKeys, error))
+      return false;
+    const std::string type = rule.Find("chargeType")->as_string();
+    if (std::find(kChargeOrder.begin(), kChargeOrder.end(), type) ==
+            kChargeOrder.end() ||
+        !seen.insert(type).second)
+      return ChargeFailure("charge type is unsupported or duplicated", error);
+    const std::string side = rule.Find("side")->as_string();
+    if (side != "BUY" && side != "SELL" && side != "BOTH")
+      return ChargeFailure("charge side is invalid", error);
+    const std::string basis = rule.Find("basis")->as_string();
+    std::string expected_basis = "TURNOVER";
+    if (type == "GST")
+      expected_basis = "CHARGE_SUM";
+    if (type == "DP")
+      expected_basis = "SETTLEMENT_EVENT";
+    if (basis != expected_basis)
+      return ChargeFailure("charge basis is invalid", error);
+    const Json* bases = rule.Find("baseChargeTypes");
+    if (type == "GST") {
+      if (bases->type() != Json::Type::kArray || bases->array().empty())
+        return ChargeFailure("GST base charges are invalid", error);
+      std::set<std::string> unique;
+      for (const Json& base : bases->array()) {
+        const std::string name = base.as_string();
+        if (name == "GST" || name == "STAMP" || name == "DP" ||
+            name == "SLIPPAGE" ||
+            std::find(kChargeOrder.begin(), kChargeOrder.end(), name) ==
+                kChargeOrder.end() ||
+            !unique.insert(name).second)
+          return ChargeFailure("GST base charges are invalid", error);
+      }
+    } else if (bases->type() != Json::Type::kArray || !bases->array().empty()) {
+      return ChargeFailure("base charges are valid only for GST", error);
+    }
+    int64_t numerator = 0;
+    int64_t denominator = 0;
+    int64_t minimum = 0;
+    int64_t maximum = 0;
+    if (!ChargeInteger(*rule.Find("rateNumerator"), 0, &numerator, error) ||
+        !ChargeInteger(*rule.Find("rateDenominator"), 1, &denominator, error) ||
+        !ChargeInteger(*rule.Find("minimumPaise"), 0, &minimum, error) ||
+        !ChargeInteger(*rule.Find("maximumPaise"), 0, &maximum, error) ||
+        minimum > maximum)
+      return ChargeFailure("charge rate or bounds are invalid", error);
+    const std::string rounding = rule.Find("rounding")->as_string();
+    if (rounding != "EXACT" && rounding != "FLOOR" && rounding != "HALF_UP" &&
+        rounding != "NEAREST_RUPEE_HALF_UP")
+      return ChargeFailure("unsupported charge rounding", error);
+    std::string rule_from;
+    std::string rule_to;
+    if (!ChargeDate(*rule.Find("effectiveFrom"), &rule_from, error) ||
+        !ChargeDate(*rule.Find("effectiveTo"), &rule_to, error) ||
+        rule_from < effective_from || rule_to > effective_to ||
+        rule_from > rule_to)
+      return ChargeFailure("charge rule effectiveness is invalid", error);
+    const Json* ids = rule.Find("evidenceIds");
+    if (ids->type() != Json::Type::kArray || ids->array().empty())
+      return ChargeFailure("charge rule evidence references are invalid",
+                           error);
+    std::set<std::string> unique_ids;
+    for (const Json& id : ids->array()) {
+      const std::string value = id.as_string();
+      if (evidence_ids.find(value) == evidence_ids.end() ||
+          !unique_ids.insert(value).second)
+        return ChargeFailure("charge rule evidence references are invalid",
+                             error);
+    }
+    if ((type == "STT" && rounding != "NEAREST_RUPEE_HALF_UP") ||
+        (type == "DP" && side != "SELL") || (type == "STAMP" && side != "BUY"))
+      return ChargeFailure("charge side or rounding contract is invalid",
+                           error);
+  }
+  return seen.size() == kChargeOrder.size()
+             ? true
+             : ChargeFailure("charge type set is incomplete", error);
+}
+
+const Json* ChargeRule(const Json& schedule, const std::string& type) {
+  for (const Json& rule : schedule.Find("rules")->array()) {
+    if (rule.Find("chargeType")->as_string() == type)
+      return &rule;
+  }
+  return nullptr;
+}
+
+bool RoundedCharge(int64_t base, const Json& rule, int64_t* out) {
+  int64_t numerator = 0;
+  int64_t denominator = 0;
+  if (!rule.Find("rateNumerator")->as_integer(&numerator) ||
+      !rule.Find("rateDenominator")->as_integer(&denominator) ||
+      !money_detail::CheckedMultiply(base, numerator, out))
+    return false;
+  const int64_t quotient = *out / denominator;
+  const int64_t remainder = *out % denominator;
+  const std::string rounding = rule.Find("rounding")->as_string();
+  int64_t rounded = quotient;
+  if (rounding == "EXACT" && remainder != 0)
+    return false;
+  if (rounding == "HALF_UP" &&
+      (remainder > denominator / 2 ||
+       (denominator % 2 == 0 && remainder == denominator / 2))) {
+    if (!money_detail::CheckedAdd(rounded, 1, &rounded))
+      return false;
+  }
+  if (rounding == "NEAREST_RUPEE_HALF_UP") {
+    int64_t rupees = rounded / 100;
+    const int64_t paise = rounded % 100;
+    if (paise >= 50 && !money_detail::CheckedAdd(rupees, 1, &rupees))
+      return false;
+    if (!money_detail::CheckedMultiply(rupees, 100, &rounded))
+      return false;
+  }
+  const int64_t minimum = rule.Find("minimumPaise")->as_int();
+  const int64_t maximum = rule.Find("maximumPaise")->as_int();
+  rounded = std::max(rounded, minimum);
+  rounded = std::min(rounded, maximum);
+  *out = rounded;
+  return true;
+}
+
+void AssignCharge(CostBreakdown* result,
+                  const std::string& type,
+                  int64_t amount) {
+  if (type == "BROKERAGE")
+    result->brokerage = Money::FromPaise(amount);
+  else if (type == "STT")
+    result->stt = Money::FromPaise(amount);
+  else if (type == "EXCHANGE")
+    result->exchange_fee = Money::FromPaise(amount);
+  else if (type == "GST")
+    result->gst = Money::FromPaise(amount);
+  else if (type == "SEBI")
+    result->sebi = Money::FromPaise(amount);
+  else if (type == "STAMP")
+    result->stamp = Money::FromPaise(amount);
+  else if (type == "DP")
+    result->dp = Money::FromPaise(amount);
+  else if (type == "SLIPPAGE")
+    result->slippage = Money::FromPaise(amount);
+}
+
+bool TotalCharges(const CostBreakdown& costs, int64_t* total) {
+  *total = 0;
+  for (Money value : {costs.brokerage,
+                      costs.stt,
+                      costs.exchange_fee,
+                      costs.gst,
+                      costs.sebi,
+                      costs.stamp,
+                      costs.dp,
+                      costs.slippage}) {
+    int64_t amount = 0;
+    if (!value.TryPaise(&amount) ||
+        !money_detail::CheckedAdd(*total, amount, total))
+      return false;
+  }
+  return true;
+}
+
+bool LoadScheduleValue(const ChargeSchedule& schedule,
+                       Json* out,
+                       std::string* error) {
+  if (!Json::Parse(schedule.canonical_document, out, error) ||
+      !ValidateChargeDocument(*out, error))
+    return false;
+  const std::string digest = ChargeDocumentDigest(*out);
+  if (schedule.schedule_digest != digest ||
+      out->Find("scheduleDigest")->as_string() != digest ||
+      schedule.schedule_id != out->Find("scheduleId")->as_string() ||
+      schedule.schedule_version != out->Find("scheduleVersion")->as_int() ||
+      schedule.broker != out->Find("broker")->as_string() ||
+      schedule.exchange != out->Find("exchange")->as_string() ||
+      schedule.segment != out->Find("segment")->as_string() ||
+      schedule.product != out->Find("product")->as_string() ||
+      schedule.effective_from != out->Find("effectiveFrom")->as_string() ||
+      schedule.effective_to != out->Find("effectiveTo")->as_string() ||
+      schedule.evidence_qualification !=
+          out->Find("evidenceQualification")->as_string()) {
+    return ChargeFailure("charge schedule digest or metadata mismatch", error);
+  }
+  return true;
+}
+
+}
+
+bool LoadChargeSchedule(const std::string& text,
+                        const std::string& expected_schedule_digest,
+                        ChargeSchedule* out,
+                        std::string* error) {
+  if (out == nullptr)
+    return ChargeFailure("charge schedule output is required", error);
+  Json document;
+  if (!Json::Parse(text, &document, error) ||
+      !ValidateChargeDocument(document, error))
+    return false;
+  const std::string digest = ChargeDocumentDigest(document);
+  if (document.Find("scheduleDigest")->as_string() != digest)
+    return ChargeFailure("embedded charge schedule digest mismatch", error);
+  if (!expected_schedule_digest.empty() && expected_schedule_digest != digest)
+    return ChargeFailure("pinned charge schedule digest mismatch", error);
+  out->schedule_id = document.Find("scheduleId")->as_string();
+  out->schedule_version = document.Find("scheduleVersion")->as_int();
+  out->schedule_digest = digest;
+  out->broker = document.Find("broker")->as_string();
+  out->exchange = document.Find("exchange")->as_string();
+  out->segment = document.Find("segment")->as_string();
+  out->product = document.Find("product")->as_string();
+  out->effective_from = document.Find("effectiveFrom")->as_string();
+  out->effective_to = document.Find("effectiveTo")->as_string();
+  out->evidence_qualification =
+      document.Find("evidenceQualification")->as_string();
+  out->canonical_document = text;
+  return true;
+}
+
+CostBreakdown EstimateExactCharges(const ChargeSchedule& schedule,
+                                   const ChargeContext& context) {
+  CostBreakdown result;
+  Json document;
+  std::string error;
+  int64_t turnover = 0;
+  if (!LoadScheduleValue(schedule, &document, &error) ||
+      !context.turnover.TryPaise(&turnover) || turnover < 0 ||
+      (context.side != OrderSide::kBuy && context.side != OrderSide::kSell) ||
+      !ChargeTokenText(context.instrument_id) ||
+      context.broker != schedule.broker ||
+      context.exchange != schedule.exchange ||
+      context.segment != schedule.segment ||
+      context.product != schedule.product ||
+      context.expected_schedule_version != schedule.schedule_version ||
+      context.expected_schedule_digest != schedule.schedule_digest ||
+      !IsCanonicalExchangeDate(context.trade_date) ||
+      context.trade_date < schedule.effective_from ||
+      context.trade_date > schedule.effective_to ||
+      (!context.settlement_date.empty() &&
+       (!IsCanonicalExchangeDate(context.settlement_date) ||
+        context.settlement_date < context.trade_date))) {
+    result.status = CalculationStatus::kInvalidInput;
+    result.error =
+        error.empty() ? "charge context or schedule pin is invalid" : error;
+    return result;
+  }
+  result.status = CalculationStatus::kEstimated;
+  result.version =
+      schedule.schedule_id + "@" + std::to_string(schedule.schedule_version);
+  result.schedule_digest = schedule.schedule_digest;
+  const std::string side = context.side == OrderSide::kBuy ? "BUY" : "SELL";
+  for (const std::string& type : kChargeOrder) {
+    const Json* rule = ChargeRule(document, type);
+    if (rule == nullptr) {
+      result.status = CalculationStatus::kInvalidInput;
+      result.error = "charge rule is missing";
+      return result;
+    }
+    const std::string rule_side = rule->Find("side")->as_string();
+    if (rule_side != "BOTH" && rule_side != side)
+      continue;
+    const std::string from = rule->Find("effectiveFrom")->as_string();
+    const std::string to = rule->Find("effectiveTo")->as_string();
+    if (context.trade_date < from || context.trade_date > to) {
+      result.status = CalculationStatus::kInvalidInput;
+      result.error = type + " has no effective rule";
+      return result;
+    }
+    if (turnover == 0)
+      continue;
+    int64_t base = turnover;
+    if (type == "DP") {
+      if (context.side != OrderSide::kSell || context.dp_already_charged)
+        continue;
+      const std::string settlement = context.settlement_date.empty()
+                                         ? context.trade_date
+                                         : context.settlement_date;
+      result.settlement_key = settlement + "|" + context.instrument_id;
+      base = 1;
+    } else if (type == "GST") {
+      base = 0;
+      for (const Json& base_type : rule->Find("baseChargeTypes")->array()) {
+        const std::string name = base_type.as_string();
+        int64_t amount = 0;
+        if (name == "BROKERAGE")
+          amount = result.brokerage.paise();
+        else if (name == "STT")
+          amount = result.stt.paise();
+        else if (name == "EXCHANGE")
+          amount = result.exchange_fee.paise();
+        else if (name == "SEBI")
+          amount = result.sebi.paise();
+        else if (name == "STAMP")
+          amount = result.stamp.paise();
+        if (!money_detail::CheckedAdd(base, amount, &base)) {
+          result.status = CalculationStatus::kOverflow;
+          return result;
+        }
+      }
+    }
+    int64_t amount = 0;
+    if (!RoundedCharge(base, *rule, &amount)) {
+      result.status = CalculationStatus::kOverflow;
+      return result;
+    }
+    AssignCharge(&result, type, amount);
+  }
+  int64_t total = 0;
+  if (!TotalCharges(result, &total)) {
+    result.status = CalculationStatus::kOverflow;
+    return result;
+  }
+  result.total = Money::FromPaise(total);
+  return result;
+}
+
+CostBreakdown AssessBrokerCharges(
+    const ChargeSchedule& schedule,
+    const ChargeContext& context,
+    const BrokerChargeEvidence& evidence,
+    const QualifiedBrokerChargeEvidenceVerifier& verifier) {
+  CostBreakdown result;
+  Json document;
+  std::string error;
+  int64_t turnover = 0;
+  if (!LoadScheduleValue(schedule, &document, &error) || schedule.synthetic() ||
+      !context.turnover.TryPaise(&turnover) || turnover < 0 ||
+      (context.side != OrderSide::kBuy && context.side != OrderSide::kSell) ||
+      !ChargeTokenText(context.instrument_id) ||
+      context.broker != schedule.broker ||
+      context.exchange != schedule.exchange ||
+      context.segment != schedule.segment ||
+      context.product != schedule.product ||
+      context.expected_schedule_version != schedule.schedule_version ||
+      context.expected_schedule_digest != schedule.schedule_digest ||
+      !IsCanonicalExchangeDate(context.trade_date) ||
+      context.trade_date < schedule.effective_from ||
+      context.trade_date > schedule.effective_to ||
+      (!context.settlement_date.empty() &&
+       (!IsCanonicalExchangeDate(context.settlement_date) ||
+        context.settlement_date < context.trade_date)) ||
+      evidence.schedule_id != schedule.schedule_id ||
+      evidence.schedule_version != schedule.schedule_version ||
+      evidence.schedule_digest != schedule.schedule_digest ||
+      !ChargeSha256Text(evidence.raw_evidence_sha256)) {
+    result.status = CalculationStatus::kInvalidInput;
+    result.error = error.empty() ? "assessed charge binding is invalid" : error;
+    return result;
+  }
+  const std::string side = context.side == OrderSide::kBuy ? "BUY" : "SELL";
+  std::set<std::string> expected(std::begin(kChargeOrder),
+                                 std::end(kChargeOrder) - 1);
+  std::set<std::string> supplied;
+  for (const BrokerChargeLine& line : evidence.lines) {
+    int64_t amount = 0;
+    const Json* rule = ChargeRule(document, line.charge_type);
+    if (expected.find(line.charge_type) == expected.end() || rule == nullptr ||
+        !supplied.insert(line.charge_type).second ||
+        !line.amount.TryPaise(&amount) || amount < 0 ||
+        line.source_evidence_sha256 != evidence.raw_evidence_sha256 ||
+        (amount != 0 && rule->Find("side")->as_string() != "BOTH" &&
+         rule->Find("side")->as_string() != side) ||
+        (line.charge_type == "DP" && amount != 0 &&
+         context.dp_already_charged)) {
+      result.status = CalculationStatus::kInvalidInput;
+      result.error = "assessed charge line is invalid";
+      return result;
+    }
+    AssignCharge(&result, line.charge_type, amount);
+  }
+  if (supplied != expected) {
+    result.status = CalculationStatus::kInvalidInput;
+    result.error = "assessed charge set is incomplete";
+    return result;
+  }
+  int64_t total = 0;
+  if (!TotalCharges(result, &total)) {
+    result.status = CalculationStatus::kOverflow;
+    result.error = "assessed charge total overflow";
+    return result;
+  }
+  try {
+    if (!verifier.Verify(schedule, context, evidence, &error)) {
+      result.status = CalculationStatus::kInvalidInput;
+      result.error = error.empty() ? "qualified evidence was rejected" : error;
+      return result;
+    }
+  } catch (const std::exception& exception) {
+    result.status = CalculationStatus::kInvalidInput;
+    result.error = exception.what();
+    return result;
+  }
+  result.total = Money::FromPaise(total);
+  result.status = CalculationStatus::kAssessed;
+  result.version =
+      schedule.schedule_id + "@" + std::to_string(schedule.schedule_version);
+  result.schedule_digest = schedule.schedule_digest;
+  if (result.dp.paise() != 0) {
+    const std::string settlement = context.settlement_date.empty()
+                                       ? context.trade_date
+                                       : context.settlement_date;
+    result.settlement_key = settlement + "|" + context.instrument_id;
+  }
+  return result;
+}
+
+bool FeeInclusiveBuyCash(Money turnover,
+                         const CostBreakdown& costs,
+                         Money* out,
+                         std::string* error) {
+  if (out == nullptr) {
+    if (error != nullptr)
+      *error = "fee-inclusive cash output is required";
+    return false;
+  }
+  int64_t turnover_paise = 0;
+  int64_t cost_paise = 0;
+  int64_t component_total = 0;
+  if (costs.status != CalculationStatus::kEstimated ||
+      !ChargeSha256Text(costs.schedule_digest) ||
+      !turnover.TryPaise(&turnover_paise) || turnover_paise < 0 ||
+      !costs.total.TryPaise(&cost_paise) || cost_paise < 0 ||
+      !TotalCharges(costs, &component_total) || component_total != cost_paise) {
+    if (error != nullptr)
+      *error = "fee-inclusive cash requires one exact estimated schedule";
+    return false;
+  }
+  for (Money component : {costs.brokerage,
+                          costs.stt,
+                          costs.exchange_fee,
+                          costs.gst,
+                          costs.sebi,
+                          costs.stamp,
+                          costs.dp,
+                          costs.slippage}) {
+    int64_t amount = 0;
+    if (!component.TryPaise(&amount) || amount < 0) {
+      if (error != nullptr)
+        *error = "fee-inclusive charge components must be non-negative";
+      return false;
+    }
+  }
+  int64_t required = 0;
+  if (!money_detail::CheckedAdd(turnover_paise, cost_paise, &required)) {
+    if (error != nullptr)
+      *error = "fee-inclusive cash reservation overflow";
+    return false;
+  }
+  *out = Money::FromPaise(required);
+  if (error != nullptr)
+    error->clear();
+  return true;
 }
 
 CostBreakdown CostAggregator::Estimate(Money turnover,
@@ -1843,15 +2524,20 @@ bool ValidateFillRecord(const FillRecord& record,
 namespace {
 Json::Object CostObject(const CostBreakdown& costs) {
   auto integer = [](int64_t value) { return Json::Integer(value); };
-  return Json::Object({{"brokerage", integer(costs.brokerage.paise())},
-                       {"stt", integer(costs.stt.paise())},
-                       {"exchange_fee", integer(costs.exchange_fee.paise())},
-                       {"gst", integer(costs.gst.paise())},
-                       {"sebi", integer(costs.sebi.paise())},
-                       {"stamp", integer(costs.stamp.paise())},
-                       {"dp", integer(costs.dp.paise())},
-                       {"slippage", integer(costs.slippage.paise())},
-                       {"total", integer(costs.total.paise())}});
+  return Json::Object(
+      {{"brokerage", integer(costs.brokerage.paise())},
+       {"stt", integer(costs.stt.paise())},
+       {"exchange_fee", integer(costs.exchange_fee.paise())},
+       {"gst", integer(costs.gst.paise())},
+       {"sebi", integer(costs.sebi.paise())},
+       {"stamp", integer(costs.stamp.paise())},
+       {"dp", integer(costs.dp.paise())},
+       {"slippage", integer(costs.slippage.paise())},
+       {"total", integer(costs.total.paise())},
+       {"status", Json::String(CalculationStatusName(costs.status))},
+       {"version", Json::String(costs.version)},
+       {"schedule_digest", Json::String(costs.schedule_digest)},
+       {"settlement_key", Json::String(costs.settlement_key)}});
 }
 
 bool ReadCostObject(const Json& object, CostBreakdown* costs) {
@@ -1874,8 +2560,35 @@ bool ReadCostObject(const Json& object, CostBreakdown* costs) {
       !read("stamp", &costs->stamp) || !read("dp", &costs->dp) ||
       !read("slippage", &costs->slippage) || !read("total", &costs->total))
     return false;
-  costs->status = CalculationStatus::kCalculated;
-  return costs->usable();
+  costs->status = CalculationStatus::kEstimated;
+  costs->version = "LEGACY-UNVERSIONED-ESTIMATED";
+  const Json* status = source->Find("status");
+  if (status == nullptr)
+    return costs->usable();
+  const Json* version = source->Find("version");
+  const Json* digest = source->Find("schedule_digest");
+  const Json* settlement = source->Find("settlement_key");
+  if (status->type() != Json::Type::kString || version == nullptr ||
+      digest == nullptr || settlement == nullptr ||
+      version->type() != Json::Type::kString ||
+      digest->type() != Json::Type::kString ||
+      settlement->type() != Json::Type::kString)
+    return false;
+  const std::string name = status->as_string();
+  if (name == "ESTIMATED")
+    costs->status = CalculationStatus::kEstimated;
+  else if (name == "ASSESSED")
+    costs->status = CalculationStatus::kAssessed;
+  else if (name == "CALCULATED")
+    costs->status = CalculationStatus::kCalculated;
+  else if (name == "INVALID_INPUT")
+    costs->status = CalculationStatus::kInvalidInput;
+  else
+    return false;
+  costs->version = version->as_string();
+  costs->schedule_digest = digest->as_string();
+  costs->settlement_key = settlement->as_string();
+  return costs->status == CalculationStatus::kInvalidInput || costs->usable();
 }
 }
 
@@ -1892,6 +2605,11 @@ std::string AccountingPayloadDigest(const AccountingPosting& posting) {
             << '|' << posting.costs.stamp.paise() << '|'
             << posting.costs.dp.paise() << '|' << posting.costs.slippage.paise()
             << '|' << posting.costs.total.paise();
+  if (posting.schema_version == 2) {
+    canonical << '|' << CalculationStatusName(posting.costs.status) << '|'
+              << posting.costs.version << '|' << posting.costs.schedule_digest
+              << '|' << posting.costs.settlement_key;
+  }
   return ChecksumHex(canonical.str());
 }
 
@@ -1902,9 +2620,15 @@ bool ValidateAccountingPosting(const AccountingPosting& posting,
       *error = message;
     return false;
   };
-  if (posting.schema_version != 1 || posting.posting_id.empty() ||
-      posting.symbol.empty())
+  if ((posting.schema_version != 1 && posting.schema_version != 2) ||
+      posting.posting_id.empty() || posting.symbol.empty())
     return reject("accounting posting identity invalid");
+  const bool schedule_bound =
+      !posting.costs.schedule_digest.empty() ||
+      posting.costs.version != "LEGACY-UNVERSIONED-ESTIMATED";
+  if ((posting.schema_version == 1 && schedule_bound) ||
+      (posting.schema_version == 2 && !schedule_bound))
+    return reject("accounting posting charge schema mismatch");
   if (posting.action != "BUY" && posting.action != "SELL" &&
       posting.action != "EXPENSE" && posting.action != "FLOW")
     return reject("accounting posting action invalid");
@@ -1921,6 +2645,15 @@ bool ValidateAccountingPosting(const AccountingPosting& posting,
       return reject("accounting posting notional mismatch");
     if (!posting.costs.usable())
       return reject("accounting posting costs unavailable");
+    if (posting.costs.version.empty() ||
+        (!posting.costs.schedule_digest.empty() &&
+         !ChargeSha256Text(posting.costs.schedule_digest)) ||
+        (posting.costs.status == CalculationStatus::kAssessed &&
+         (posting.costs.schedule_digest.empty() ||
+          posting.costs.slippage.paise() != 0)) ||
+        (posting.costs.status == CalculationStatus::kCalculated &&
+         !posting.costs.schedule_digest.empty()))
+      return reject("accounting posting charge metadata invalid");
     int64_t sum = 0;
     if (!money_detail::CheckedAdd(sum, posting.costs.brokerage.paise(), &sum) ||
         !money_detail::CheckedAdd(sum, posting.costs.stt.paise(), &sum) ||
@@ -2033,7 +2766,7 @@ bool ParseAccountingPosting(const Event& event,
   AccountingPosting parsed;
   int64_t schema = 0;
   int64_t quantity = 0;
-  if (!integer("schema_version", &schema) || schema != 1 ||
+  if (!integer("schema_version", &schema) || (schema != 1 && schema != 2) ||
       !text("posting_id", &parsed.posting_id) ||
       !text("order_id", &parsed.order_id) || !text("action", &parsed.action) ||
       !text("symbol", &parsed.symbol) || !integer("qty", &quantity) ||
@@ -2053,7 +2786,14 @@ bool ParseAccountingPosting(const Event& event,
       *error = "accounting posting fields invalid";
     return false;
   }
+  parsed.schema_version = static_cast<uint64_t>(schema);
   parsed.quantity = static_cast<int>(quantity);
+  if (parsed.action == "EXPENSE" || parsed.action == "FLOW") {
+    parsed.costs.status = CalculationStatus::kEstimated;
+    parsed.costs.version = "LEGACY-UNVERSIONED-ESTIMATED";
+    parsed.costs.schedule_digest.clear();
+    parsed.costs.settlement_key.clear();
+  }
   if ((parsed.action == "BUY" || parsed.action == "SELL") &&
       (parsed.price_paise <= 0 || parsed.notional_paise <= 0)) {
     if (error)
@@ -2069,7 +2809,8 @@ bool ParseAccountingPosting(const Event& event,
 bool ApplyAccountingPosting(const AccountingPosting& posting,
                             Portfolio* portfolio,
                             std::string* error) {
-  if (portfolio == nullptr || posting.schema_version != 1) {
+  if (portfolio == nullptr ||
+      (posting.schema_version != 1 && posting.schema_version != 2)) {
     if (error)
       *error = "accounting reducer requires a portfolio and schema 1";
     return false;

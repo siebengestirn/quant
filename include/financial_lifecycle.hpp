@@ -24,6 +24,12 @@ bool InitialReservation(accounting::BrokerFill::Side side,
                         Reservation* out,
                         std::string* error);
 
+bool InitialEstimatedBuyReservation(int64_t order_quantity,
+                                    quant::Money authorized_turnover,
+                                    const quant::CostBreakdown& costs,
+                                    Reservation* out,
+                                    std::string* error);
+
 bool ValidateReservation(const Reservation& reservation,
                          accounting::BrokerFill::Side side,
                          int64_t order_quantity,

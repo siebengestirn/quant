@@ -59,6 +59,7 @@ def test_paper_targets_feed_daily_paper_runner():
             high=Decimal("101"),
             low=Decimal("99"),
             close=Decimal("100"),
+            volume=1_000_000,
         )
         for day in (D1, D2)
         for name in ("calm", "wild")
@@ -74,9 +75,7 @@ def test_paper_targets_feed_daily_paper_runner():
 
 
 def test_paper_target_conversion_repairs_overweight_and_rejects_negative():
-    repaired = paper_targets_from_weight_history(
-        {D1: {"a": 0.8, "b": 0.8}}
-    )[D1]
+    repaired = paper_targets_from_weight_history({D1: {"a": 0.8, "b": 0.8}})[D1]
     assert sum(repaired.values(), Decimal("0")) <= Decimal("1")
     assert repaired["a"] == pytest.approx(0.5)
     with pytest.raises(ValueError, match="non-negative"):

@@ -52,6 +52,13 @@
     {
       "class": "policy",
       "owner": "maintainer",
+      "path": "contracts/broker-charge-schedule-v1.schema.json",
+      "purpose": "Versioned exact-integer broker charge schedule contract",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
       "path": "contracts/continuous-paper-architecture-v1.json",
       "purpose": "Machine-readable project record at contracts/continuous-paper-architecture-v1.json",
       "retention": "current"
@@ -131,6 +138,20 @@
       "owner": "QA",
       "path": "contracts/fixtures/accept-escaped-unicode-canonical.json",
       "purpose": "Machine-readable project record at contracts/fixtures/accept-escaped-unicode-canonical.json",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/charge-golden-v1.json",
+      "purpose": "Cross-language exact charge and rounding golden vectors",
+      "retention": "current"
+    },
+    {
+      "class": "test-fixture",
+      "owner": "QA",
+      "path": "contracts/fixtures/charge-schedule-upstox-nse-delivery-synthetic-v1.json",
+      "purpose": "Explicitly synthetic unqualified Upstox delivery charge schedule",
       "retention": "current"
     },
     {
@@ -660,6 +681,13 @@
     },
     {
       "class": "canonical-doc",
+      "owner": "maintainer",
+      "path": "docs/engineering/charge-model.md",
+      "purpose": "Shared exact charge, evidence, reservation and replay contract",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
       "owner": "architecture lead",
       "path": "docs/engineering/compliance-map.md",
       "purpose": "NIST SSDF, SA-11 and EO 14028 mapping with Indian counterparts and gap gates",
@@ -880,6 +908,13 @@
       "owner": "maintainer",
       "path": "python/src/nirnay/resources/schemas/research/simulation-run-record.v1.schema.json",
       "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/research/simulation-run-record.v1.schema.json",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/research/simulation-run-record.v2.schema.json",
+      "purpose": "Exact charge, residual order and execution quantity replay record v2",
       "retention": "current"
     },
     {

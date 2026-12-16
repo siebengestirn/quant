@@ -1,0 +1,256 @@
+{
+  "$defs": {
+    "evidence": {
+      "additionalProperties": false,
+      "properties": {
+        "capturedAtUtc": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "evidenceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceReference": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sourceSha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "sourceType": {
+          "enum": [
+            "SYNTHETIC_FIXTURE",
+            "QUALIFIED_BROKER_CHARGE_EVIDENCE"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "evidenceId",
+        "sourceType",
+        "sourceReference",
+        "capturedAtUtc",
+        "sourceSha256"
+      ],
+      "type": "object"
+    },
+    "rule": {
+      "additionalProperties": false,
+      "properties": {
+        "baseChargeTypes": {
+          "items": {
+            "enum": [
+              "BROKERAGE",
+              "STT",
+              "EXCHANGE",
+              "SEBI",
+              "GST",
+              "STAMP",
+              "DP",
+              "SLIPPAGE"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "basis": {
+          "enum": [
+            "TURNOVER",
+            "CHARGE_SUM",
+            "SETTLEMENT_EVENT"
+          ],
+          "type": "string"
+        },
+        "chargeType": {
+          "enum": [
+            "BROKERAGE",
+            "STT",
+            "EXCHANGE",
+            "SEBI",
+            "GST",
+            "STAMP",
+            "DP",
+            "SLIPPAGE"
+          ],
+          "type": "string"
+        },
+        "effectiveFrom": {
+          "format": "date",
+          "type": "string"
+        },
+        "effectiveTo": {
+          "format": "date",
+          "type": "string"
+        },
+        "evidenceIds": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "maximumPaise": {
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "minimumPaise": {
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rateDenominator": {
+          "maximum": 9223372036854775807,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "rateNumerator": {
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rounding": {
+          "enum": [
+            "EXACT",
+            "FLOOR",
+            "HALF_UP",
+            "NEAREST_RUPEE_HALF_UP"
+          ],
+          "type": "string"
+        },
+        "side": {
+          "enum": [
+            "BUY",
+            "SELL",
+            "BOTH"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "chargeType",
+        "side",
+        "basis",
+        "baseChargeTypes",
+        "rateNumerator",
+        "rateDenominator",
+        "minimumPaise",
+        "maximumPaise",
+        "rounding",
+        "effectiveFrom",
+        "effectiveTo",
+        "evidenceIds"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://nirnay.dev/contracts/broker-charge-schedule-v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "broker": {
+      "const": "UPSTOX"
+    },
+    "currency": {
+      "const": "INR"
+    },
+    "effectiveFrom": {
+      "format": "date",
+      "type": "string"
+    },
+    "effectiveTo": {
+      "format": "date",
+      "type": "string"
+    },
+    "evidenceQualification": {
+      "enum": [
+        "SYNTHETIC_UNQUALIFIED",
+        "QUALIFIED_BROKER_EVIDENCE"
+      ],
+      "type": "string"
+    },
+    "exchange": {
+      "const": "NSE"
+    },
+    "minorUnit": {
+      "const": "PAISE"
+    },
+    "product": {
+      "const": "DELIVERY"
+    },
+    "rules": {
+      "items": {
+        "$ref": "#/$defs/rule"
+      },
+      "maxItems": 8,
+      "minItems": 8,
+      "type": "array"
+    },
+    "scheduleDigest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "scheduleId": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "scheduleVersion": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "schemaVersion": {
+      "const": "broker-charge-schedule-v1"
+    },
+    "segment": {
+      "const": "CASH_EQUITY"
+    },
+    "settlementSemantics": {
+      "additionalProperties": false,
+      "properties": {
+        "dpAggregation": {
+          "const": "FIRST_SELL_PER_SETTLEMENT_DATE_AND_INSTRUMENT"
+        },
+        "dpEstimateOnly": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dpAggregation",
+        "dpEstimateOnly"
+      ],
+      "type": "object"
+    },
+    "sourceEvidence": {
+      "items": {
+        "$ref": "#/$defs/evidence"
+      },
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "scheduleId",
+    "scheduleVersion",
+    "scheduleDigest",
+    "broker",
+    "exchange",
+    "segment",
+    "product",
+    "currency",
+    "minorUnit",
+    "effectiveFrom",
+    "effectiveTo",
+    "evidenceQualification",
+    "sourceEvidence",
+    "settlementSemantics",
+    "rules"
+  ],
+  "title": "Versioned exact-integer broker charge schedule v1",
+  "type": "object"
+}

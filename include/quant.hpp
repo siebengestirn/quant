@@ -29,6 +29,7 @@ struct Event;
 struct OrderIntent;
 struct DailyRiskState;
 struct RegistryRevision;
+struct ChargeSchedule;
 
 namespace money_detail {
 
@@ -581,11 +582,73 @@ struct Ledger {
 enum class CalculationStatus {
   kCalculated,
   kEstimated,
+  kAssessed,
   kUnsupported,
   kInvalidInput,
   kOverflow,
 };
 const char* CalculationStatusName(CalculationStatus status);
+
+struct ChargeContext {
+  std::string broker;
+  std::string exchange;
+  std::string segment;
+  std::string product;
+  OrderSide side = OrderSide::kBuy;
+  std::string trade_date;
+  Money turnover;
+  std::string instrument_id;
+  std::string settlement_date;
+  bool dp_already_charged = false;
+  int64_t expected_schedule_version = 0;
+  std::string expected_schedule_digest;
+};
+
+struct ChargeSchedule {
+  std::string schedule_id;
+  int64_t schedule_version = 0;
+  std::string schedule_digest;
+  std::string broker;
+  std::string exchange;
+  std::string segment;
+  std::string product;
+  std::string effective_from;
+  std::string effective_to;
+  std::string evidence_qualification;
+  std::string canonical_document;
+
+  bool synthetic() const {
+    return evidence_qualification == "SYNTHETIC_UNQUALIFIED";
+  }
+};
+
+bool LoadChargeSchedule(const std::string& text,
+                        const std::string& expected_schedule_digest,
+                        ChargeSchedule* out,
+                        std::string* error);
+
+struct BrokerChargeLine {
+  std::string charge_type;
+  Money amount;
+  std::string source_evidence_sha256;
+};
+
+struct BrokerChargeEvidence {
+  std::string schedule_id;
+  int64_t schedule_version = 0;
+  std::string schedule_digest;
+  std::string raw_evidence_sha256;
+  std::vector<BrokerChargeLine> lines;
+};
+
+class QualifiedBrokerChargeEvidenceVerifier {
+ public:
+  virtual ~QualifiedBrokerChargeEvidenceVerifier() = default;
+  virtual bool Verify(const ChargeSchedule& schedule,
+                      const ChargeContext& context,
+                      const BrokerChargeEvidence& evidence,
+                      std::string* error) const = 0;
+};
 
 struct CostBreakdown {
   Money brokerage;
@@ -598,12 +661,15 @@ struct CostBreakdown {
   Money slippage;
   Money total;
   CalculationStatus status = CalculationStatus::kInvalidInput;
-  std::string version =
-      "ZERODHA-EQ-2026-11-25-v1 (DP settlement aggregation NOT IMPLEMENTED)";
+  std::string version = "LEGACY-UNVERSIONED-ESTIMATED";
+  std::string schedule_digest;
+  std::string settlement_key;
+  std::string error;
 
   bool usable() const {
     return (status == CalculationStatus::kCalculated ||
-            status == CalculationStatus::kEstimated) &&
+            status == CalculationStatus::kEstimated ||
+            status == CalculationStatus::kAssessed) &&
            brokerage.valid() && stt.valid() && exchange_fee.valid() &&
            gst.valid() && sebi.valid() && stamp.valid() && dp.valid() &&
            slippage.valid() && total.valid();
@@ -615,6 +681,17 @@ CostBreakdown EstimateCosts(Money turnover,
                             bool is_buy,
                             double slippage_bps,
                             bool charge_dp = true);
+CostBreakdown EstimateExactCharges(const ChargeSchedule& schedule,
+                                   const ChargeContext& context);
+CostBreakdown AssessBrokerCharges(
+    const ChargeSchedule& schedule,
+    const ChargeContext& context,
+    const BrokerChargeEvidence& evidence,
+    const QualifiedBrokerChargeEvidenceVerifier& verifier);
+bool FeeInclusiveBuyCash(Money turnover,
+                         const CostBreakdown& costs,
+                         Money* out,
+                         std::string* error);
 
 class CostAggregator {
  public:

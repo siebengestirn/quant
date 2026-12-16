@@ -1,0 +1,205 @@
+{
+  "cases": [
+    {
+      "caseId": "delivery-buy",
+      "context": {
+        "broker": "UPSTOX",
+        "dpAlreadyCharged": false,
+        "exchange": "NSE",
+        "instrumentId": "NSE-CASH-TEST",
+        "product": "DELIVERY",
+        "segment": "CASH_EQUITY",
+        "settlementDate": "2026-06-01",
+        "side": "BUY",
+        "tradeDate": "2026-06-01",
+        "turnoverPaise": 1000000
+      },
+      "expected": {
+        "componentsPaise": {
+          "BROKERAGE": 0,
+          "DP": 0,
+          "EXCHANGE": 30,
+          "GST": 5,
+          "SEBI": 1,
+          "SLIPPAGE": 1000,
+          "STAMP": 150,
+          "STT": 1000
+        },
+        "scheduleDigest": "95d76bee7282a2818caf0edf93346c58f3a6834567137258dac7ba1af22909ad",
+        "scheduleId": "upstox-nse-cash-equity-delivery-synthetic-v1",
+        "scheduleVersion": 1,
+        "settlementKey": null,
+        "status": "ESTIMATED",
+        "totalPaise": 2186
+      }
+    },
+    {
+      "caseId": "first-delivery-sell",
+      "context": {
+        "broker": "UPSTOX",
+        "dpAlreadyCharged": false,
+        "exchange": "NSE",
+        "instrumentId": "NSE-CASH-TEST",
+        "product": "DELIVERY",
+        "segment": "CASH_EQUITY",
+        "settlementDate": "2026-06-01",
+        "side": "SELL",
+        "tradeDate": "2026-06-01",
+        "turnoverPaise": 1000000
+      },
+      "expected": {
+        "componentsPaise": {
+          "BROKERAGE": 0,
+          "DP": 1534,
+          "EXCHANGE": 30,
+          "GST": 5,
+          "SEBI": 1,
+          "SLIPPAGE": 1000,
+          "STAMP": 0,
+          "STT": 1000
+        },
+        "scheduleDigest": "95d76bee7282a2818caf0edf93346c58f3a6834567137258dac7ba1af22909ad",
+        "scheduleId": "upstox-nse-cash-equity-delivery-synthetic-v1",
+        "scheduleVersion": 1,
+        "settlementKey": "2026-06-01|NSE-CASH-TEST",
+        "status": "ESTIMATED",
+        "totalPaise": 3570
+      }
+    },
+    {
+      "caseId": "subsequent-settlement-sell",
+      "context": {
+        "broker": "UPSTOX",
+        "dpAlreadyCharged": true,
+        "exchange": "NSE",
+        "instrumentId": "NSE-CASH-TEST",
+        "product": "DELIVERY",
+        "segment": "CASH_EQUITY",
+        "settlementDate": "2026-06-01",
+        "side": "SELL",
+        "tradeDate": "2026-06-01",
+        "turnoverPaise": 1000000
+      },
+      "expected": {
+        "componentsPaise": {
+          "BROKERAGE": 0,
+          "DP": 0,
+          "EXCHANGE": 30,
+          "GST": 5,
+          "SEBI": 1,
+          "SLIPPAGE": 1000,
+          "STAMP": 0,
+          "STT": 1000
+        },
+        "scheduleDigest": "95d76bee7282a2818caf0edf93346c58f3a6834567137258dac7ba1af22909ad",
+        "scheduleId": "upstox-nse-cash-equity-delivery-synthetic-v1",
+        "scheduleVersion": 1,
+        "settlementKey": null,
+        "status": "ESTIMATED",
+        "totalPaise": 2036
+      }
+    },
+    {
+      "caseId": "small-buy-stt-round-down",
+      "context": {
+        "broker": "UPSTOX",
+        "dpAlreadyCharged": false,
+        "exchange": "NSE",
+        "instrumentId": "NSE-CASH-TEST",
+        "product": "DELIVERY",
+        "segment": "CASH_EQUITY",
+        "settlementDate": "2026-06-01",
+        "side": "BUY",
+        "tradeDate": "2026-06-01",
+        "turnoverPaise": 50000
+      },
+      "expected": {
+        "componentsPaise": {
+          "BROKERAGE": 0,
+          "DP": 0,
+          "EXCHANGE": 1,
+          "GST": 0,
+          "SEBI": 0,
+          "SLIPPAGE": 50,
+          "STAMP": 7,
+          "STT": 100
+        },
+        "scheduleDigest": "95d76bee7282a2818caf0edf93346c58f3a6834567137258dac7ba1af22909ad",
+        "scheduleId": "upstox-nse-cash-equity-delivery-synthetic-v1",
+        "scheduleVersion": 1,
+        "settlementKey": null,
+        "status": "ESTIMATED",
+        "totalPaise": 158
+      }
+    },
+    {
+      "caseId": "small-sell-dp-estimate",
+      "context": {
+        "broker": "UPSTOX",
+        "dpAlreadyCharged": false,
+        "exchange": "NSE",
+        "instrumentId": "NSE-CASH-TEST",
+        "product": "DELIVERY",
+        "segment": "CASH_EQUITY",
+        "settlementDate": "2026-06-01",
+        "side": "SELL",
+        "tradeDate": "2026-06-01",
+        "turnoverPaise": 49999
+      },
+      "expected": {
+        "componentsPaise": {
+          "BROKERAGE": 0,
+          "DP": 1534,
+          "EXCHANGE": 1,
+          "GST": 0,
+          "SEBI": 0,
+          "SLIPPAGE": 50,
+          "STAMP": 0,
+          "STT": 0
+        },
+        "scheduleDigest": "95d76bee7282a2818caf0edf93346c58f3a6834567137258dac7ba1af22909ad",
+        "scheduleId": "upstox-nse-cash-equity-delivery-synthetic-v1",
+        "scheduleVersion": 1,
+        "settlementKey": "2026-06-01|NSE-CASH-TEST",
+        "status": "ESTIMATED",
+        "totalPaise": 1585
+      }
+    },
+    {
+      "caseId": "zero-buy",
+      "context": {
+        "broker": "UPSTOX",
+        "dpAlreadyCharged": false,
+        "exchange": "NSE",
+        "instrumentId": "NSE-CASH-TEST",
+        "product": "DELIVERY",
+        "segment": "CASH_EQUITY",
+        "settlementDate": "2026-06-01",
+        "side": "BUY",
+        "tradeDate": "2026-06-01",
+        "turnoverPaise": 0
+      },
+      "expected": {
+        "componentsPaise": {
+          "BROKERAGE": 0,
+          "DP": 0,
+          "EXCHANGE": 0,
+          "GST": 0,
+          "SEBI": 0,
+          "SLIPPAGE": 0,
+          "STAMP": 0,
+          "STT": 0
+        },
+        "scheduleDigest": "95d76bee7282a2818caf0edf93346c58f3a6834567137258dac7ba1af22909ad",
+        "scheduleId": "upstox-nse-cash-equity-delivery-synthetic-v1",
+        "scheduleVersion": 1,
+        "settlementKey": null,
+        "status": "ESTIMATED",
+        "totalPaise": 0
+      }
+    }
+  ],
+  "scheduleDigest": "95d76bee7282a2818caf0edf93346c58f3a6834567137258dac7ba1af22909ad",
+  "schedulePath": "contracts/fixtures/charge-schedule-upstox-nse-delivery-synthetic-v1.json",
+  "schemaVersion": "broker-charge-golden-v1"
+}

@@ -84,7 +84,8 @@
         "PR #139 corporate-action adjustment and lineage in legacy history loading; coordinated PIT-builder integration remains pending",
         "PR #146 strict signed dataset admission with v2 multi-instrument identity proofs, content-addressed evidence and calendar/action revision verification; external data qualification remains outstanding",
         "Coordinated PIT reference/snapshot artifacts with identity-bound signature v2, revised action-chain reconstruction and scoped evidence; authoritative external data qualification remains outstanding",
-        "q schema v4 carries capture, entitlement, observation vintage, journal event/sequence, provider and exact dataset-manifest-byte identity through journal projection, ingestion, checkpoints and replay; JSON IPC is closed and explicitly allowlisted, v4 tests are mandatory in native-q JUnit certification, and licensed native-q verification remains pending"
+        "q schema v4 carries capture, entitlement, observation vintage, journal event/sequence, provider and exact dataset-manifest-byte identity through journal projection, ingestion, checkpoints and replay; JSON IPC is closed and explicitly allowlisted, v4 tests are mandatory in native-q JUnit certification, and licensed native-q verification remains pending",
+        "F integration preserves the q v4 boundary while extending shared native charge scheduling and fee-inclusive lifecycle machinery; no dataset or entitlement qualification follows"
       ],
       "id": "NP-02",
       "implementation": [
@@ -173,7 +174,8 @@
         "PR #124 estimators (EWMA mean, shrinkage/PSD covariance) plus volatility and turnover constraints",
         "PR #143 estimator/optimizer integration with Decimal paper targets; historical-return integration retained explicitly as legacy",
         "Local PR E registered cross-sectional score calibration, lineage-bound forecasts, hard risk/liquidity/sector/name/turnover controls and deterministic Decimal targets; tests prove alpha sensitivity, binding constraints, replay and fail-closed rejection without strategy acceptance",
-        "Corrective E follow-up requires an independently retained forecast-receipt trust pin, recomputes score/alpha/covariance from immutable panel evidence, pins Decimal precision/rounding and exact value caps, and tests full-evidence replacement plus ambient-context adversarial cases"
+        "Corrective E follow-up requires an independently retained forecast-receipt trust pin, recomputes score/alpha/covariance from immutable panel evidence, pins Decimal precision/rounding and exact value caps, and tests full-evidence replacement plus ambient-context adversarial cases",
+        "F execution-realism integration updates portfolio paper fixtures to declare sufficient explicit volume; registered forecast trust and optimizer behavior remain unchanged"
       ],
       "id": "NP-04",
       "implementation": [
@@ -191,7 +193,8 @@
     },
     {
       "blockers": [
-        "NP-02 authoritative calendar/data for session operation"
+        "NP-02 authoritative calendar/data for session operation",
+        "Qualified settlement calendar for actual DP settlement dates"
       ],
       "business_outcome": "Daily decision lifecycle rehearsed locally with independent ledger; no broker writes",
       "depends_on": [
@@ -200,15 +203,20 @@
         "NP-04"
       ],
       "evidence": [
-        "PR #126 daily paper runner: next-open target execution, Decimal accounting, schema-validated run records"
+        "PR #126 daily paper runner: next-open target execution, Decimal accounting, schema-validated run records",
+        "Local PR F: exact-integer scheduled charges, exact volume participation, partial fills with position/negative-equity guards, typed residuals, exact opening price bands and schema-v2 deterministic replay; no broker qualification"
       ],
       "id": "NP-05",
       "implementation": [
         "python/src/nirnay/research/paper.py",
         "contracts/continuous-paper-architecture-v1.json",
-        "python/src/nirnay/resources/schemas/research/simulation-run-record.v1.schema.json"
+        "python/src/nirnay/resources/schemas/research/simulation-run-record.v1.schema.json",
+        "python/src/nirnay/resources/schemas/research/simulation-run-record.v2.schema.json",
+        "python/src/nirnay/finance/charges.py",
+        "contracts/broker-charge-schedule-v1.schema.json",
+        "docs/engineering/charge-model.md"
       ],
-      "next_capability": "Execution-realistic participation caps, partial fills, price/liquidity constraints, shared exact costs and restart/replay before continuous predeclared-session operation",
+      "next_capability": "Resume/restart verification, persistent multi-session operation and independent daily reconciliation across predeclared exchange sessions",
       "objective": "Continuous isolated paper/shadow operation across predeclared sessions with zero unexplained differences",
       "status": "IN_PROGRESS_LOCAL_DAILY_CORE"
     },
@@ -218,23 +226,29 @@
         "TD-045 authenticated snapshots",
         "TD-046 production verifier/transport",
         "TD-047 recovery/reconciliation",
-        "G9 broker approval"
+        "G9 broker approval",
+        "Qualified broker charge evidence and schedule-bound production order/risk envelopes"
       ],
       "business_outcome": "Every order traceable end-to-end with fee-inclusive accounting",
       "depends_on": [
         "NP-05"
       ],
       "evidence": [
-        "370 local execution checks historically; production broker qualification absent"
+        "370 local execution checks historically; production broker qualification absent",
+        "Local PR F: shared Python/C++ exact charge vectors, verifier-gated assessed boundary, fee-inclusive reservations and journal metadata replay; no real broker evidence"
       ],
       "id": "NP-06",
       "implementation": [
         "src/execution.cpp",
         "src/admission.cpp",
         "src/risk_authority.cpp",
-        "python/src/nirnay/research/paper.py"
+        "python/src/nirnay/research/paper.py",
+        "src/engine.cpp",
+        "src/financial_lifecycle.cpp",
+        "python/src/nirnay/finance/charges.py",
+        "docs/engineering/charge-model.md"
       ],
-      "next_capability": "Versioned exact-integer charge engine, then contract-note model/reconciliation and settlement evidence before external broker qualification",
+      "next_capability": "Contract-note model/reconciliation, settlement evidence and schedule-bound production order/risk envelopes before external broker qualification",
       "objective": "Production broker execution and reconciliation: authorization to ack to fills to fees to ledger to reconciliation, zero unexplained",
       "status": "BLOCKED_EXTERNAL_SUBSTRATE_LOCAL"
     },
@@ -348,11 +362,6 @@
     }
   ],
   "next_pr_sequence": [
-    {
-      "acceptance": "Consistent exact research, paper and financial costs with explicit estimated/assessed boundaries",
-      "id": "F",
-      "objective": "Shared exact-integer charge model"
-    },
     {
       "acceptance": "Independent trade-level and statement-level financial evidence comparison",
       "id": "G",
