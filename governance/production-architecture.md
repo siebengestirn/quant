@@ -128,8 +128,9 @@ PR H implements the local composition skeleton and migration boundary:
   never fall back to system time. Dispatch lease addition is overflow checked.
 - `scripts/execution_roles.sql` documents separate migration and runtime roles.
   The runtime role has table DML plus read-only migration-manifest access and no
-  DDL or migration-history writes. Test DSNs do not prove production role
-  isolation, TLS, backup/restore, or failover.
+  DDL or migration-history writes. Future tables default to read-only until an
+  administrator explicitly grants their DML. Test DSNs do not prove production
+  role isolation, TLS, backup/restore, or failover.
 - A healthy local runtime verifies projection health but exposes no dispatch or
   transport method. It remains `NO_ROUTE` because production trust, broker
   adapters, and independent approval are unavailable.

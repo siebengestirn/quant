@@ -3,8 +3,9 @@
 ## Separate authorities
 
 `NirnayRuntime` uses two distinct DSNs and role authorities. Schema deployment
-is an explicit `NirnayRuntime::DeploySchema` operation using the migration DSN.
-Normal runtime construction uses `ExecutionSchemaMode::kVerifyOnly` and performs
+is an explicit `NirnayRuntime::DeploySchema` operation using the migration DSN,
+after database clock health is validated. Normal runtime construction uses
+`ExecutionSchemaMode::kVerifyOnly` and performs
 no `CREATE`, `ALTER`, `DROP`, or migration advisory lock. Missing, old, future,
 or checksum-mismatched schemas fail closed.
 
@@ -17,8 +18,10 @@ existing versioned migrations through v9 and verifies their checksums.
 it is not executed by the runtime or tests. The migration role owns schema
 changes. The runtime role has table DML and read-only access to
 `execution.schema_migrations`, but cannot create schema objects or write
-migration history. Distinct DSNs are required even in local tests; test DSNs do
-not prove production role isolation, TLS, or administrator acceptance.
+migration history. New tables default to read-only for the runtime role until an
+administrator explicitly grants their DML, so future migrations cannot silently
+expand runtime authority. Distinct DSNs are required even in local tests; test
+DSNs do not prove production role isolation, TLS, or administrator acceptance.
 
 ## Time authority
 

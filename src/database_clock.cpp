@@ -209,8 +209,8 @@ bool ParsePostgresTimestampUtcNs(std::string_view timestamp, int64_t* utc_ns) {
 
   const int64_t days = DaysFromCivil(
       year, static_cast<unsigned>(month), static_cast<unsigned>(day));
-  const int64_t whole_seconds =
-      days * 86400 + hour * 3600 + minute * 60 + second - offset_seconds;
+  const int64_t whole_seconds = days * int64_t{86400} + int64_t{hour} * 3600 +
+                                int64_t{minute} * 60 + second - offset_seconds;
   constexpr int64_t maximum = std::numeric_limits<int64_t>::max();
   constexpr int64_t minimum = std::numeric_limits<int64_t>::min();
   constexpr int64_t maximum_whole_seconds = maximum / kNanosecondsPerSecond;

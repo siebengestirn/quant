@@ -8,7 +8,7 @@
 
 namespace nirnay {
 
-NirnayRuntime::NirnayRuntime(NirnayRuntimeConfig config) {
+NirnayRuntime::NirnayRuntime(const NirnayRuntimeConfig& config) {
   if (config.runtime_dsn.empty()) {
     throw std::invalid_argument("runtime database DSN is required");
   }
@@ -44,6 +44,13 @@ void NirnayRuntime::DeploySchema(const NirnayRuntimeConfig& config) {
   if (config.migration_dsn == config.runtime_dsn) {
     throw std::invalid_argument(
         "runtime and migration roles must use separate DSNs");
+  }
+  PostgresExecutionClock clock(config.runtime_dsn);
+  ExecutionClockAuthority authority(clock, config.max_clock_skew_ns);
+  int64_t authoritative_utc_ns = 0;
+  std::string error;
+  if (!authority.Read(&authoritative_utc_ns, &error)) {
+    throw std::runtime_error("schema deployment clock is unhealthy: " + error);
   }
   MigrateExecutionSchema(config.migration_dsn);
 }

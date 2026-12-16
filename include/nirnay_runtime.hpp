@@ -27,7 +27,7 @@ struct NirnayRuntimeHealth {
 
 class NirnayRuntime {
  public:
-  explicit NirnayRuntime(NirnayRuntimeConfig config);
+  explicit NirnayRuntime(const NirnayRuntimeConfig& config);
   ~NirnayRuntime();
 
   NirnayRuntime(const NirnayRuntime&) = delete;

@@ -68,6 +68,14 @@ void TestConfigurationValidation() {
         nirnay::NirnayRuntime::DeploySchema(config);
       },
       "deployment refuses shared runtime and migration roles");
+  ExpectThrow(
+      [] {
+        nirnay::NirnayRuntimeConfig config;
+        config.runtime_dsn = "nirnay_invalid_clock_option=true";
+        config.migration_dsn = "nirnay_invalid_migration_option=true";
+        nirnay::NirnayRuntime::DeploySchema(config);
+      },
+      "deployment validates clock health before migration");
 }
 
 void ResetSchema(const char* dsn) {
@@ -78,7 +86,8 @@ void ResetSchema(const char* dsn) {
     }
     throw std::runtime_error("runtime test database connection failed");
   }
-  PGresult* result = PQexec(connection, "DROP SCHEMA IF EXISTS execution CASCADE");
+  PGresult* result =
+      PQexec(connection, "DROP SCHEMA IF EXISTS execution CASCADE");
   if (result == nullptr || PQresultStatus(result) != PGRES_COMMAND_OK) {
     if (result != nullptr) {
       PQclear(result);
@@ -106,11 +115,8 @@ void TestDisposablePostgresRuntime() {
   config.runtime_dsn = runtime_dsn;
   config.migration_dsn = migration_dsn;
   config.application_name = "nirnay-runtime-test";
-  ExpectThrow(
-      [&config] {
-        nirnay::NirnayRuntime runtime(config);
-      },
-      "runtime refuses an absent schema without creating it");
+  ExpectThrow([&config] { nirnay::NirnayRuntime runtime(config); },
+              "runtime refuses an absent schema without creating it");
   nirnay::NirnayRuntime::DeploySchema(config);
   nirnay::NirnayRuntime runtime(config);
   Check(runtime.health().schema_verified &&
