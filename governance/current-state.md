@@ -353,7 +353,7 @@ its human-readable mirror. Milestone status against that contract:
 | NP-04 portfolio construction | Registered cross-sectional score-to-alpha forecasts, externally pinned receipts, panel-evidence recomputation, covariance/risk adjustment, hard liquidity/sector/name/turnover controls, context-pinned Decimal targets and per-position explanations implemented locally with replay/tamper tests; historical-return integration is legacy only, no strategy is accepted, and qualified NP-02/NP-03 inputs remain |
 | NP-05 paper/shadow operation | Daily paper runner, exact scheduled charges, volume participation caps, partial fills, residual orders, opening price bands and deterministic replay implemented locally; the Upstox schedule is synthetic, actual settlement-calendar and resume-loader support remain, and continuous/session operation is unproven |
 | NP-06 production broker execution | Shared exact charges, fee-inclusive reservations and pure contract-note/settlement reconciliation with exact trade/component/cash/position/DP differences implemented locally; qualified statement adapters, schedule-bound production order/risk envelopes and runtime prerequisites remain, with production blocked on NP-05 and external gates (TD-044–049) |
-| NP-07 production infrastructure/DR | Pending NP-06; `NirnayRuntime` not implemented |
+| NP-07 production infrastructure/DR | `NirnayRuntime`, exact database UTC, deployment-only migrations, verify-only schema checks and least-privilege role boundaries implemented locally; production trust, TLS, backup/restore, failover and independent acceptance remain external |
 | NP-08 independent G3/G8 | External; NOT ACCEPTED |
 | NP-09 G9 authorization | External; BLOCKED |
 | NP-10 G12 live-money authorization | External; NOT AUTHORIZED |
@@ -391,8 +391,8 @@ test helpers. Native-q certification requires the v4 lineage/recovery tests.
 Local C++ and offline contract evidence does not replace the licensed native-q
 runner or qualify any external dataset.
 
-The next coherent PR sequence is runtime, database time, and migration
-boundaries. No new
+The coherent PR sequence is complete through runtime, database time, and
+migration boundaries. No new
 strategy families, provider integrations, TradingView expansion, or repeated
 security/style work is planned without a new acceptance need. Passing tests
 alone are not product progress.

@@ -287,29 +287,49 @@ def check_json() -> list[str]:
 
 
 def check_sql_style() -> list[str]:
-    """Enforce scoped PostgreSQL safety rules in the execution source."""
-    path = ROOT / "src" / "execution.cpp"
-    if not path.is_file():
-        return ["src/execution.cpp missing for SQL style validation"]
-    text = path.read_text(encoding="utf-8")
+    """Enforce scoped PostgreSQL safety rules in execution and migration code."""
+    paths = (
+        "src/execution.cpp",
+        "src/execution_migrations.cpp",
+        "src/database_clock.cpp",
+    )
+    texts: dict[str, str] = {}
+    for relative in paths:
+        path = ROOT / relative
+        if not path.is_file():
+            return [f"{relative} missing for SQL style validation"]
+        texts[relative] = path.read_text(encoding="utf-8")
     errors: list[str] = []
     forbidden = (
         (r"\bSELECT\s+\*\s+FROM\b", "SELECT * is forbidden"),
         (r"PQexec\s*\([^;\n]*\+", "SQL concatenation is forbidden"),
     )
-    for pattern, message in forbidden:
-        for match in re.finditer(pattern, text, re.IGNORECASE):
-            errors.append(f"src/execution.cpp:{text.count(chr(10), 0, match.start()) + 1}: {message}")
-    required = {
-        "PQexecParams": "bound SQL parameters",
-        "SERIALIZABLE": "serializable financial transactions",
-        "pg_advisory_xact_lock": "transaction-scoped advisory lock",
-        "pg_advisory_lock": "session-scoped migration lock",
-        "execution.": "schema-qualified execution objects",
+    for relative, text in texts.items():
+        for pattern, message in forbidden:
+            for match in re.finditer(pattern, text, re.IGNORECASE):
+                line = text.count(chr(10), 0, match.start()) + 1
+                errors.append(f"{relative}:{line}: {message}")
+    required_by_path = {
+        "src/execution.cpp": {
+            "PQexecParams": "bound SQL parameters",
+            "SERIALIZABLE": "serializable financial transactions",
+            "pg_advisory_xact_lock": "transaction-scoped advisory lock",
+            "execution.": "schema-qualified execution objects",
+        },
+        "src/execution_migrations.cpp": {
+            "PQexecParams": "bound migration parameters",
+            "pg_advisory_lock": "session-scoped migration lock",
+            "execution.": "schema-qualified migration objects",
+        },
+        "src/database_clock.cpp": {
+            "clock_timestamp()": "authoritative database UTC",
+        },
     }
-    for token, description in required.items():
-        if token not in text:
-            errors.append(f"src/execution.cpp: missing {description}")
+    for relative, required in required_by_path.items():
+        text = texts[relative]
+        for token, description in required.items():
+            if token not in text:
+                errors.append(f"{relative}: missing {description}")
     return errors
 
 

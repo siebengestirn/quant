@@ -112,6 +112,9 @@ add_library(quant_core
   src/upstox_readonly.cpp
   src/execution.cpp
   src/execution_clock.cpp
+  src/execution_migrations.cpp
+  src/database_clock.cpp
+  src/nirnay_runtime.cpp
   src/signed_artifacts.cpp
   src/trust_root.cpp
   src/authenticated_registry.cpp
@@ -139,6 +142,9 @@ add_library(quant_core_legacy
   src/upstox_readonly.cpp
   src/execution.cpp
   src/execution_clock.cpp
+  src/execution_migrations.cpp
+  src/database_clock.cpp
+  src/nirnay_runtime.cpp
   src/signed_artifacts.cpp
   src/trust_root.cpp
   src/authenticated_registry.cpp
@@ -195,6 +201,14 @@ add_executable(quant_execution_clock_tests tests/execution_clock_tests.cpp)
 target_link_libraries(quant_execution_clock_tests PRIVATE quant_core)
 target_compile_options(quant_execution_clock_tests PRIVATE -Wall -Wextra)
 
+add_executable(quant_database_clock_tests tests/database_clock_tests.cpp)
+target_link_libraries(quant_database_clock_tests PRIVATE quant_core)
+target_compile_options(quant_database_clock_tests PRIVATE -Wall -Wextra)
+
+add_executable(quant_nirnay_runtime_tests tests/nirnay_runtime_tests.cpp)
+target_link_libraries(quant_nirnay_runtime_tests PRIVATE quant_core)
+target_compile_options(quant_nirnay_runtime_tests PRIVATE -Wall -Wextra)
+
 add_executable(quant_signed_artifact_tests tests/signed_artifacts_tests.cpp)
 target_link_libraries(quant_signed_artifact_tests PRIVATE quant_core)
 target_compile_options(quant_signed_artifact_tests PRIVATE -Wall -Wextra)
@@ -245,6 +259,8 @@ if(APPLE AND KDBX_ENABLED)
     quant_kdbx_safety_tests
     quant_execution_tests
     quant_execution_clock_tests
+    quant_database_clock_tests
+    quant_nirnay_runtime_tests
     quant_signed_artifact_tests
     quant_trust_root_tests
     quant_authenticated_registry_tests
@@ -285,6 +301,12 @@ add_test(NAME quant_financial_lifecycle COMMAND quant_financial_lifecycle_tests
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME quant_concurrency_tests COMMAND quant_concurrency_tests)
 add_test(NAME quant_execution_clock COMMAND quant_execution_clock_tests)
+add_test(NAME quant_database_clock COMMAND quant_database_clock_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_nirnay_runtime COMMAND quant_nirnay_runtime_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(quant_database_clock quant_nirnay_runtime
+  PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME quant_execution_authority COMMAND quant_execution_tests
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 set_tests_properties(quant_execution_authority PROPERTIES SKIP_RETURN_CODE 77)
@@ -313,7 +335,7 @@ if(QUANT_SANITIZERS)
   foreach(target quant_core quant_core_legacy quant quant_tests quant_contract
                  quant_kdbx_safety_tests quant_concurrency_tests quant_execution_tests
                  quant_execution_clock_tests
-                 quant_signed_artifact_tests quant_trust_root_tests
+                 quant_database_clock_tests quant_nirnay_runtime_tests quant_signed_artifact_tests quant_trust_root_tests
                  quant_authenticated_registry_tests quant_route_authority_tests
                  quant_exposure_tests quant_admission_tests quant_accounting_tests
                  quant_reconciliation_tests quant_financial_lifecycle_tests)
@@ -326,7 +348,7 @@ if(QUANT_THREAD_SANITIZER)
   foreach(target quant_core quant_core_legacy quant quant_tests quant_contract
                  quant_kdbx_safety_tests quant_concurrency_tests quant_execution_tests
                  quant_execution_clock_tests
-                 quant_signed_artifact_tests quant_trust_root_tests
+                 quant_database_clock_tests quant_nirnay_runtime_tests quant_signed_artifact_tests quant_trust_root_tests
                  quant_authenticated_registry_tests quant_route_authority_tests
                  quant_exposure_tests quant_admission_tests quant_accounting_tests
                  quant_reconciliation_tests quant_financial_lifecycle_tests)

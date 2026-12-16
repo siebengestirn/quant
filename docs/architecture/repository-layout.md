@@ -53,7 +53,8 @@ Status: APPROVED FOR INCREMENTAL IMPLEMENTATION, not production acceptance.
   research and research never imports providers.
 - C++ external dependencies are confined: curl/zlib only in
   `src/http_client.cpp` (transport boundary, TD-053), libpq only in
-  `src/execution.cpp`, OpenSSL only in `src/signed_artifacts.cpp` and
+  `src/execution.cpp`, `src/execution_migrations.cpp`, and
+  `src/database_clock.cpp`, OpenSSL only in `src/signed_artifacts.cpp` and
   `src/execution.cpp`, KDB-X header only in `src/kdbx.cpp`.
   `include/quant.hpp` depends only on the standard library.
 - Research depends on admitted datasets and provider-neutral canonical events.
@@ -66,7 +67,9 @@ Status: APPROVED FOR INCREMENTAL IMPLEMENTATION, not production acceptance.
 - KDB-X/q is an analytics consumer and projection, not an alternate order or
   financial authority.
 - Production composition owns transport selection. Tests never inject
-  production-selectable transports or verifiers.
+  production-selectable transports or verifiers. `NirnayRuntime` separates
+  migration and runtime DSNs, validates schema and database clock health before
+  use, and exposes no dispatch path while production evidence is unavailable.
 - Registry construction follows registry service, snapshot fetcher, then master.
   The master never imports its snapshot fetcher.
 

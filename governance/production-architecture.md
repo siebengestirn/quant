@@ -116,23 +116,40 @@ fills, fabricated account authority or a second shadow execution path.
 - A boolean `read_ok`, credential presence, a valid signature or a passing local
   test is never promoted to live authorization by itself.
 
+## Local runtime implementation boundary
+
+PR H implements the local composition skeleton and migration boundary:
+
+- `NirnayRuntime` requires distinct runtime and migration DSNs. Only its
+  explicit `DeploySchema` operation runs the versioned migration module; normal
+  store construction uses read-only `kVerifyOnly` schema/checksum verification.
+- `PostgresExecutionClock` supplies exact database UTC nanoseconds, while system
+  UTC and monotonic readings remain health evidence. Clock failures latch and
+  never fall back to system time. Dispatch lease addition is overflow checked.
+- `scripts/execution_roles.sql` documents separate migration and runtime roles.
+  The runtime role has table DML plus read-only migration-manifest access and no
+  DDL or migration-history writes. Test DSNs do not prove production role
+  isolation, TLS, backup/restore, or failover.
+- A healthy local runtime verifies projection health but exposes no dispatch or
+  transport method. It remains `NO_ROUTE` because production trust, broker
+  adapters, and independent approval are unavailable.
+
 ## Remaining refactor sequence
 
-1. Construction-time clock seam implemented (PR #119): injected-clock
-   validation at store construction with fail-closed reads, defaulting
-   to existing system-time behavior. Remaining item in this sequence:
-   supply a qualified production clock source from `NirnayRuntime`
-   once it lands; post-lock SQL fencing already revalidates leases.
-2. Implement `NirnayRuntime` as the only production composition root; keep
-   `src/main.cpp` read-only and explicitly `NO_ROUTE` by default.
+1. Construction-time clock seam, concrete database clock, and checked lease
+   arithmetic are implemented locally. Production clock-source qualification,
+   TLS, and independent recovery evidence remain open.
+2. `NirnayRuntime` is implemented as a fail-closed local composition root;
+   `src/main.cpp` remains read-only and explicitly `NO_ROUTE` by default.
 3. Implement authenticated Upstox account snapshots and order/fill adapters with
    bounded schemas and real response evidence. No blind resubmission.
 4. Qualify the production evidence verifier and actual Upstox execution adapter;
    independently reconstruct charges, cash and positions and reconcile contract
-   notes before any release decision. Local fill/evidence/replay tests are not
-   broker qualification.
-5. Separate migration/runtime database roles, verify TLS, test backup/restore
-   and failover, rerun all local CI lanes, and obtain independent acceptance.
+   notes before any release decision. Local fill/evidence/replay and pure
+   reconciliation tests are not broker qualification.
+5. Migration/runtime role separation is implemented locally. Verify production
+   roles and TLS, test backup/restore and failover, rerun all local CI lanes,
+   and obtain independent acceptance.
 6. Only after authentic broker/account/compliance approval may a separately
    reviewed production root enable a bounded real-money route. Enabling it is
    not implied by this architecture or any code completion milestone.

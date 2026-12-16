@@ -1,4 +1,6 @@
 #include "execution.hpp"
+#include "execution_clock.hpp"
+#include "execution_migrations.hpp"
 #include "quant.hpp"
 
 #include <libpq-fe.h>
@@ -15,6 +17,7 @@
 #include <cstring>
 #include <sstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -123,6 +126,19 @@ class FixtureDispatchPolicy final : public nirnay::DispatchAuthorizationPolicy {
 };
 
 FixtureDispatchPolicy allow_dispatch(true);
+
+class BoundaryClock final : public nirnay::ExecutionClock {
+ public:
+  nirnay::ExecutionClockSample Read() override {
+    if (!healthy)
+      return {};
+    return {now_utc_ns, now_utc_ns, monotonic_ns++};
+  }
+
+  int64_t now_utc_ns = 0;
+  int64_t monotonic_ns = 0;
+  bool healthy = true;
+};
 
 class ScriptedTransport final : public RouteTransport {
  public:
@@ -1201,6 +1217,82 @@ void RunDispatchExpiryContentionIntegration() {
   store.VerifyProjection();
 }
 
+void RunDispatchLeaseOverflowIntegration() {
+  constexpr int64_t kMaximum = std::numeric_limits<int64_t>::max();
+  const FixtureVerifier verifier;
+  const char* dsn = std::getenv("NIRNAY_TEST_POSTGRESQL_DSN");
+  {
+    BoundaryClock clock;
+    clock.now_utc_ns = kMaximum - 1;
+    PostgresExecutionStore store(
+        dsn, "nirnay-test-begin-lease-overflow", 2 * kSecNs, &clock, 0);
+    Reset(store);
+    RoutePermission permission = Permission();
+    permission.expires_at_utc_ns = kMaximum;
+    OrderProposal proposal = Proposal("lease-begin-overflow");
+    proposal.expires_at_utc_ns = kMaximum;
+    RiskAuthorization authorization =
+        Authorization(proposal, permission, "lease-begin-overflow");
+    authorization.expires_at_utc_ns = kMaximum;
+    authorization.signed_artifact.expires_at_ns = kMaximum;
+    const auto committed = store.CommitAuthorizedOrder(
+        permission, authorization, proposal, verifier);
+    bool rejected = false;
+    try {
+      (void)store.BeginDispatch(
+          committed, proposal, permission, verifier, "worker-lease-overflow");
+    } catch (const std::exception&) {
+      rejected = true;
+    }
+    const auto persisted = store.QueryCommittedOrder(proposal.proposal_id);
+    Check(rejected && persisted.has_value() &&
+              persisted->status == "COMMITTED" &&
+              persisted->dispatch_attempts == 0 &&
+              Scalar("SELECT COUNT(*) FROM execution.journal_events", "") == 1,
+          "BeginDispatch rejects lease-expiry overflow without mutation");
+  }
+  {
+    BoundaryClock clock;
+    clock.now_utc_ns = kMaximum - 60 * kSecNs;
+    PostgresExecutionStore store(
+        dsn, "nirnay-test-heartbeat-lease-overflow", 30 * kSecNs, &clock, 0);
+    Reset(store);
+    RoutePermission permission = Permission();
+    permission.expires_at_utc_ns = kMaximum;
+    OrderProposal proposal = Proposal("lease-heartbeat-overflow");
+    proposal.expires_at_utc_ns = kMaximum;
+    RiskAuthorization authorization =
+        Authorization(proposal, permission, "lease-heartbeat-overflow");
+    authorization.expires_at_utc_ns = kMaximum;
+    authorization.signed_artifact.expires_at_ns = kMaximum;
+    const auto committed = store.CommitAuthorizedOrder(
+        permission, authorization, proposal, verifier);
+    const auto prepared = store.BeginDispatch(
+        committed, proposal, permission, verifier, "worker-heartbeat-overflow");
+    Check(prepared.command.lease_expires_at_utc_ns == kMaximum - 30 * kSecNs,
+          "near-int64-maximum dispatch lease remains exact when in range");
+    ExecuteFixture("UPDATE execution.outbox SET lease_expires_at_utc_ns=" +
+                       std::to_string(kMaximum) + " WHERE proposal_id=$1",
+                   proposal.proposal_id);
+    clock.now_utc_ns = kMaximum - kSecNs;
+    bool rejected = false;
+    try {
+      (void)store.HeartbeatDispatch(prepared.command,
+                                    "worker-heartbeat-overflow");
+    } catch (const std::exception&) {
+      rejected = true;
+    }
+    Check(rejected &&
+              Scalar("SELECT lease_expires_at_utc_ns FROM execution.outbox "
+                     "WHERE proposal_id=$1",
+                     proposal.proposal_id) == kMaximum &&
+              Scalar("SELECT heartbeat_at_utc_ns FROM execution.outbox WHERE "
+                     "proposal_id=$1",
+                     proposal.proposal_id) == kMaximum - 60 * kSecNs,
+          "HeartbeatDispatch rejects lease-expiry overflow without mutation");
+  }
+}
+
 bool SqlRejected(const std::string& sql, const std::string& argument = "") {
   PGconn* connection = PQconnectdb(std::getenv("NIRNAY_TEST_POSTGRESQL_DSN"));
   const char* values[] = {argument.c_str()};
@@ -1717,6 +1809,137 @@ void RunMigrationIntegrityIntegration() {
                    "") == 0,
         "consolidated migration has one validated lifecycle schema");
   store.VerifyProjection();
+}
+
+void RunSchemaBoundaryIntegration() {
+  const char* dsn = std::getenv("NIRNAY_TEST_POSTGRESQL_DSN");
+  auto verify_only_rejected = [&]() {
+    try {
+      PostgresExecutionStore store(dsn,
+                                   "nirnay-test-schema-verify-only",
+                                   30000000000LL,
+                                   nullptr,
+                                   5000000000LL,
+                                   nirnay::ExecutionSchemaMode::kVerifyOnly);
+    } catch (const std::exception&) {
+      return true;
+    }
+    return false;
+  };
+
+  Check(!verify_only_rejected(),
+        "verify-only accepts the complete current V1-through-V9 schema");
+  for (int version = 1; version <= 9; ++version) {
+    const std::string argument = std::to_string(version);
+    const std::string checksum = TextScalar(
+        "SELECT checksum FROM execution.schema_migrations WHERE version=$1",
+        argument);
+    ExecuteFixture(
+        "UPDATE execution.schema_migrations SET checksum='incorrect' WHERE "
+        "version=$1",
+        argument);
+    Check(verify_only_rejected(),
+          "verify-only rejects a mismatched migration checksum");
+    ExecuteFixture(
+        "UPDATE execution.schema_migrations SET checksum=$1 WHERE version=" +
+            argument,
+        checksum);
+  }
+
+  const std::string v4_checksum = TextScalar(
+      "SELECT checksum FROM execution.schema_migrations WHERE version=$1", "4");
+  ExecuteFixture("DELETE FROM execution.schema_migrations WHERE version=4");
+  Check(verify_only_rejected(),
+        "verify-only rejects an old migration manifest");
+  ExecuteFixture(
+      "INSERT INTO "
+      "execution.schema_migrations(version,checksum,applied_at_utc_ns) "
+      "VALUES(4,$1,1)",
+      v4_checksum);
+
+  ExecuteFixture(
+      "INSERT INTO "
+      "execution.schema_migrations(version,checksum,applied_at_utc_ns) "
+      "VALUES(10,'future-schema',1)");
+  Check(verify_only_rejected(),
+        "verify-only rejects a future migration manifest");
+  ExecuteFixture("DELETE FROM execution.schema_migrations WHERE version=10");
+
+  ExecuteFixture(
+      "ALTER TABLE execution.schema_migrations RENAME TO "
+      "schema_migrations_saved");
+  Check(verify_only_rejected(),
+        "verify-only rejects an absent schema manifest");
+  ExecuteFixture(
+      "ALTER TABLE execution.schema_migrations_saved RENAME TO "
+      "schema_migrations");
+
+  PGconn* read_only = PQconnectdb(dsn);
+  PGresult* session = PQexec(read_only, "SET default_transaction_read_only=on");
+  const bool read_only_session =
+      session != nullptr && PQresultStatus(session) == PGRES_COMMAND_OK;
+  PQclear(session);
+  bool read_only_verified = false;
+  if (read_only_session) {
+    try {
+      nirnay::ConfigureExecutionSchema(
+          read_only, nirnay::ExecutionSchemaMode::kVerifyOnly);
+      read_only_verified = true;
+    } catch (const std::exception&) {
+    }
+  }
+  PQfinish(read_only);
+  Check(read_only_session && read_only_verified,
+        "verify-only succeeds with database writes disabled");
+
+  PGconn* lock_holder = PQconnectdb(dsn);
+  PGresult* lock = PQexec(
+      lock_holder,
+      "SELECT pg_advisory_lock(hashtext('nirnay.execution.schema.migration'))");
+  const bool lock_held =
+      lock != nullptr && PQresultStatus(lock) == PGRES_TUPLES_OK;
+  PQclear(lock);
+  bool verified_while_locked = false;
+  if (lock_held)
+    verified_while_locked = !verify_only_rejected();
+  PGresult* unlock = PQexec(
+      lock_holder,
+      "SELECT "
+      "pg_advisory_unlock(hashtext('nirnay.execution.schema.migration'))");
+  const bool unlocked = unlock != nullptr &&
+                        PQresultStatus(unlock) == PGRES_TUPLES_OK &&
+                        std::string(PQgetvalue(unlock, 0, 0)) == "t";
+  PQclear(unlock);
+  PQfinish(lock_holder);
+  Check(lock_held && verified_while_locked && unlocked,
+        "verify-only never waits for the migration advisory lock");
+
+  nirnay::MigrateExecutionSchema(dsn, "nirnay-test-deployment-migrations");
+  Check(!verify_only_rejected(),
+        "deployment migration entry point leaves a verifiable schema");
+
+  ExecuteFixture("DELETE FROM execution.schema_migrations WHERE version=8");
+  BoundaryClock unhealthy;
+  unhealthy.healthy = false;
+  bool clock_rejected = false;
+  try {
+    PostgresExecutionStore store(dsn,
+                                 "nirnay-test-clock-before-migration",
+                                 30000000000LL,
+                                 &unhealthy,
+                                 0);
+  } catch (const std::exception&) {
+    clock_rejected = true;
+  }
+  Check(clock_rejected &&
+            Scalar("SELECT COUNT(*) FROM execution.schema_migrations WHERE "
+                   "version=8",
+                   "") == 0,
+        "unhealthy injected clock fails before any schema migration");
+  PostgresExecutionStore repaired(dsn);
+  Check(!verify_only_rejected(),
+        "healthy migration repairs the interrupted fixture for later tests");
+  repaired.VerifyProjection();
 }
 
 void RunConcurrentVerificationIntegration() {
@@ -4788,8 +5011,10 @@ int main() {
     RunExternalIdentifierReadIntegration();
     RunReservationRaceIntegration();
     RunDispatchExpiryContentionIntegration();
+    RunDispatchLeaseOverflowIntegration();
     RunProjectionCorruptionIntegration();
     RunMigrationIntegrityIntegration();
+    RunSchemaBoundaryIntegration();
     RunConcurrentVerificationIntegration();
     RunJournalCorruptionIntegration();
     RunJournalMigrationIntegration();

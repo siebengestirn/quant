@@ -60,6 +60,16 @@ def test_sql_style_rejects_select_star_and_concatenation(
         "PQexec(connection, sql + user_supplied_suffix);\n",
         encoding="utf-8",
     )
+    migration = tmp_path / "src" / "execution_migrations.cpp"
+    migration.write_text(
+        "PQexecParams(connection.get(), sql.data(), 1, types.data(), "
+        "values.data(), nullptr, nullptr, 0);\n"
+        "SELECT pg_advisory_lock(hashtext($1));\n"
+        "SELECT id FROM execution.schema_migrations;\n",
+        encoding="utf-8",
+    )
+    clock = tmp_path / "src" / "database_clock.cpp"
+    clock.write_text("SELECT clock_timestamp();\n", encoding="utf-8")
     monkeypatch.setattr(STYLE, "ROOT", tmp_path)
 
     errors = STYLE.check_sql_style()
@@ -82,6 +92,16 @@ def test_sql_style_accepts_required_execution_controls(
         "SELECT id FROM execution.orders;\n",
         encoding="utf-8",
     )
+    migration = tmp_path / "src" / "execution_migrations.cpp"
+    migration.write_text(
+        "PQexecParams(connection.get(), sql.data(), 1, types.data(), "
+        "values.data(), nullptr, nullptr, 0);\n"
+        "SELECT pg_advisory_lock(hashtext($1));\n"
+        "SELECT id FROM execution.schema_migrations;\n",
+        encoding="utf-8",
+    )
+    clock = tmp_path / "src" / "database_clock.cpp"
+    clock.write_text("SELECT clock_timestamp();\n", encoding="utf-8")
     monkeypatch.setattr(STYLE, "ROOT", tmp_path)
 
     assert STYLE.check_sql_style() == []
