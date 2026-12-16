@@ -68,6 +68,10 @@ jobs:
         run: ctest --test-dir build --output-on-failure
       - name: PostgreSQL execution authority tests
         run: ./build/quant_execution_tests
+      - name: Database execution clock tests
+        run: ./build/quant_database_clock_tests
+      - name: Fail-closed runtime composition tests
+        run: ./build/quant_nirnay_runtime_tests
       - name: Signed artefact conformance tests
         run: ./build/quant_signed_artifact_tests
       - name: Trust-root lifecycle tests
@@ -135,6 +139,14 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: ./build-san/quant_execution_tests
+      - name: Run sanitizer database clock tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: ./build-san/quant_database_clock_tests
+      - name: Run sanitizer runtime composition tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: ./build-san/quant_nirnay_runtime_tests
       - name: Run sanitizer signed artefact tests
         env:
           ASAN_OPTIONS: detect_leaks=0

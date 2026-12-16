@@ -724,6 +724,13 @@
     {
       "class": "canonical-doc",
       "owner": "SRE",
+      "path": "docs/migrations/execution-runtime-roles.md",
+      "purpose": "Execution runtime, database clock and deployment-only migration role boundary",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "SRE",
       "path": "logs/README.md",
       "purpose": "Repository-local log hierarchy, retention boundary and credential policy",
       "retention": "current"
