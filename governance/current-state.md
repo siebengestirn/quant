@@ -352,7 +352,7 @@ its human-readable mirror. Milestone status against that contract:
 | NP-03 research acceptance engine | Acceptance gates, feature/strategy registries, cross-sectional scoring, registered search and registry-bound feature lineage implemented locally; research jobs now require the strict NP-02 evidence bundle; no strategy accepted and the first campaign awaits an NP-02 qualified release |
 | NP-04 portfolio construction | Registered cross-sectional score-to-alpha forecasts, externally pinned receipts, panel-evidence recomputation, covariance/risk adjustment, hard liquidity/sector/name/turnover controls, context-pinned Decimal targets and per-position explanations implemented locally with replay/tamper tests; historical-return integration is legacy only, no strategy is accepted, and qualified NP-02/NP-03 inputs remain |
 | NP-05 paper/shadow operation | Daily paper runner, exact scheduled charges, volume participation caps, partial fills, residual orders, opening price bands and deterministic replay implemented locally; the Upstox schedule is synthetic, actual settlement-calendar and resume-loader support remain, and continuous/session operation is unproven |
-| NP-06 production broker execution | Shared Python/C++ exact charges, verifier-gated assessed evidence, fee-inclusive lifecycle reservations and journal metadata replay implemented locally; real broker evidence, schedule-bound production order/risk envelopes, contract-note/settlement reconciliation and runtime prerequisites remain, with production blocked on NP-05 and external gates (TD-044–049) |
+| NP-06 production broker execution | Shared exact charges, fee-inclusive reservations and pure contract-note/settlement reconciliation with exact trade/component/cash/position/DP differences implemented locally; qualified statement adapters, schedule-bound production order/risk envelopes and runtime prerequisites remain, with production blocked on NP-05 and external gates (TD-044–049) |
 | NP-07 production infrastructure/DR | Pending NP-06; `NirnayRuntime` not implemented |
 | NP-08 independent G3/G8 | External; NOT ACCEPTED |
 | NP-09 G9 authorization | External; BLOCKED |
@@ -391,8 +391,8 @@ test helpers. Native-q certification requires the v4 lineage/recovery tests.
 Local C++ and offline contract evidence does not replace the licensed native-q
 runner or qualify any external dataset.
 
-The next coherent PR sequence is contract-note and settlement reconciliation;
-then runtime, database time, and migration boundaries. No new
+The next coherent PR sequence is runtime, database time, and migration
+boundaries. No new
 strategy families, provider integrations, TradingView expansion, or repeated
 security/style work is planned without a new acceptance need. Passing tests
 alone are not product progress.

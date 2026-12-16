@@ -120,6 +120,7 @@ add_library(quant_core
   src/admission.cpp
   src/risk_authority.cpp
   src/accounting.cpp
+  src/reconciliation.cpp
   src/financial_lifecycle.cpp
 )
 target_include_directories(quant_core PUBLIC
@@ -146,6 +147,7 @@ add_library(quant_core_legacy
   src/admission.cpp
   src/risk_authority.cpp
   src/accounting.cpp
+  src/reconciliation.cpp
   src/financial_lifecycle.cpp
 )
 target_include_directories(quant_core_legacy PUBLIC
@@ -221,6 +223,10 @@ add_executable(quant_accounting_tests tests/accounting_tests.cpp)
 target_link_libraries(quant_accounting_tests PRIVATE quant_core)
 target_compile_options(quant_accounting_tests PRIVATE -Wall -Wextra)
 
+add_executable(quant_reconciliation_tests tests/reconciliation_tests.cpp)
+target_link_libraries(quant_reconciliation_tests PRIVATE quant_core)
+target_compile_options(quant_reconciliation_tests PRIVATE -Wall -Wextra)
+
 add_executable(quant_financial_lifecycle_tests tests/financial_lifecycle_tests.cpp)
 target_link_libraries(quant_financial_lifecycle_tests PRIVATE quant_core)
 target_compile_options(quant_financial_lifecycle_tests PRIVATE -Wall -Wextra)
@@ -246,6 +252,7 @@ if(APPLE AND KDBX_ENABLED)
     quant_exposure_tests
     quant_admission_tests
     quant_accounting_tests
+    quant_reconciliation_tests
     quant_financial_lifecycle_tests
   )
   foreach(target ${QUANT_KDBX_EXECUTABLES})
@@ -271,6 +278,8 @@ add_test(NAME quant_cumulative_exposure COMMAND quant_exposure_tests
 add_test(NAME quant_signed_admission COMMAND quant_admission_tests
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME quant_accounting COMMAND quant_accounting_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_reconciliation COMMAND quant_reconciliation_tests
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME quant_financial_lifecycle COMMAND quant_financial_lifecycle_tests
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -307,7 +316,7 @@ if(QUANT_SANITIZERS)
                  quant_signed_artifact_tests quant_trust_root_tests
                  quant_authenticated_registry_tests quant_route_authority_tests
                  quant_exposure_tests quant_admission_tests quant_accounting_tests
-                 quant_financial_lifecycle_tests)
+                 quant_reconciliation_tests quant_financial_lifecycle_tests)
     target_compile_options(${target} PRIVATE
       -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=address,undefined)
@@ -320,7 +329,7 @@ if(QUANT_THREAD_SANITIZER)
                  quant_signed_artifact_tests quant_trust_root_tests
                  quant_authenticated_registry_tests quant_route_authority_tests
                  quant_exposure_tests quant_admission_tests quant_accounting_tests
-                 quant_financial_lifecycle_tests)
+                 quant_reconciliation_tests quant_financial_lifecycle_tests)
     target_compile_options(${target} PRIVATE
       -fsanitize=thread -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=thread)

@@ -235,7 +235,8 @@
       ],
       "evidence": [
         "370 local execution checks historically; production broker qualification absent",
-        "Local PR F: shared Python/C++ exact charge vectors, verifier-gated assessed boundary, fee-inclusive reservations and journal metadata replay; no real broker evidence"
+        "Local PR F: shared Python/C++ exact charge vectors, verifier-gated assessed boundary, fee-inclusive reservations and journal metadata replay; no real broker evidence",
+        "Local PR G: pure exact contract-note and settlement reconciliation over validated accounting entries and itemized charges, with 67 native checks for trade/component/cash/position/DP differences, duplicates, canonical dates/schedules, malformed sibling scopes, overflow and incomplete evidence; no qualified statements or financial mutation"
       ],
       "id": "NP-06",
       "implementation": [
@@ -246,9 +247,13 @@
         "src/engine.cpp",
         "src/financial_lifecycle.cpp",
         "python/src/nirnay/finance/charges.py",
-        "docs/engineering/charge-model.md"
+        "docs/engineering/charge-model.md",
+        "include/reconciliation.hpp",
+        "src/reconciliation.cpp",
+        "tests/reconciliation_tests.cpp",
+        "docs/engineering/reconciliation.md"
       ],
-      "next_capability": "Contract-note model/reconciliation, settlement evidence and schedule-bound production order/risk envelopes before external broker qualification",
+      "next_capability": "Authenticated statement adapters and schedule-bound production order/risk envelopes, then fail-closed runtime/database/migration composition before external broker qualification",
       "objective": "Production broker execution and reconciliation: authorization to ack to fills to fees to ledger to reconciliation, zero unexplained",
       "status": "BLOCKED_EXTERNAL_SUBSTRATE_LOCAL"
     },
@@ -362,11 +367,6 @@
     }
   ],
   "next_pr_sequence": [
-    {
-      "acceptance": "Independent trade-level and statement-level financial evidence comparison",
-      "id": "G",
-      "objective": "Contract-note and settlement reconciliation"
-    },
     {
       "acceptance": "Integrated fail-closed application foundation with authoritative time and separated schema authority",
       "id": "H",
