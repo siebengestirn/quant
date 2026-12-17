@@ -176,7 +176,8 @@
         "PR #143 estimator/optimizer integration with Decimal paper targets; historical-return integration retained explicitly as legacy",
         "Local PR E registered cross-sectional score calibration, lineage-bound forecasts, hard risk/liquidity/sector/name/turnover controls and deterministic Decimal targets; tests prove alpha sensitivity, binding constraints, replay and fail-closed rejection without strategy acceptance",
         "Corrective E follow-up requires an independently retained forecast-receipt trust pin, recomputes score/alpha/covariance from immutable panel evidence, pins Decimal precision/rounding and exact value caps, and tests full-evidence replacement plus ambient-context adversarial cases",
-        "F execution-realism integration updates portfolio paper fixtures to declare sufficient explicit volume; registered forecast trust and optimizer behavior remain unchanged"
+        "F execution-realism integration updates portfolio paper fixtures to declare sufficient explicit volume; registered forecast trust and optimizer behavior remain unchanged",
+        "Execution-timing correction updates portfolio-to-paper fixtures for explicit cash-buffer behavior while preserving forecast, optimizer and exact target semantics; portfolio input/forecast dataset binding remains a separate open integrity gate"
       ],
       "id": "NP-04",
       "implementation": [
