@@ -79,22 +79,35 @@ linear approximation. Each fill stores its integer components and schedule
 identity in the schema-validated run record, and those fields participate in
 replay hashes. Repeating a run from the same inputs recreates component amounts,
 cash, positions, DP decisions, and record bytes deterministically. New runs use
-`simulation-run-record.v2.schema.json` for itemized charges, residual orders and
-quantity totals. The v1 schema and its fill/cash-only emitted-digest projection
-remain unchanged for legacy replay; v2 is not a silent v1-compatible claim.
+schema v3 in `python/src/nirnay/resources/schemas/research/`, filename
+simulation-run-record.v3.schema.json, for immutable pre-open orders, itemized
+charges, residual orders and quantity
+totals. The v1/v2 schemas and their explicitly projected emitted digests remain
+unchanged for legacy replay; v3 is not a silent v1/v2-compatible claim.
 
-Daily execution uses `floor(volume * participation_numerator /
-participation_denominator)` as the eligible quantity for each instrument.
-Sells consume capacity before buys. Missing or zero volume produces no fill;
-there is no one-share override. `max_open_gap_bps` compares each execution open
-with that instrument's previous close using exact rational arithmetic; a missing
-reference or an excessive gap produces no fill. Unfilled targets remain typed
-residual orders with requested, filled and unfilled quantities, volume,
-participation capacity and a reason. `PARTIAL_UNFILLED` is non-completion
-evidence that blocks continuous admission, not an accepted transition or a mark
-of successful flat positions. Residuals and quantity totals participate in
-replay hashes. Automatic residual retry, continuous operation and a separate
-resume/replay loader remain outside this local implementation.
+The only implemented execution model is
+`DAILY_APPROXIMATION_PRIOR_CLOSE_V1`. It creates orders after the decision
+session closes, using decision-session equity and close prices plus the
+configured `cash_buffer_bps`. Its participation capacity is
+`floor(decision_session_volume * participation_numerator /
+participation_denominator)`. Neither the next session's open nor its completed
+volume can resize a submitted order. Next-session open prices determine only
+execution-time gap-band rejection, fill prices and cash-limited partial fills.
+This is a conservative daily proxy, not auction or intraday evidence; explicit
+auction, post-open and scheduled-participation models require their own
+qualified observations and are rejected rather than emulated with daily bars.
+
+Sells consume prior-session capacity before buys. Missing or zero prior-session
+volume produces no fill; there is no one-share override. `max_open_gap_bps`
+compares each execution open with the decision close using exact rational
+arithmetic. Unfilled submitted quantities remain typed residual orders with
+requested, filled and unfilled quantities, the liquidity reference date and
+volume, participation capacity and a reason. `PARTIAL_UNFILLED` is
+non-completion evidence that blocks continuous admission, not an accepted
+transition or a mark of successful flat positions. Orders, residuals and
+quantity totals participate in replay hashes. Automatic residual retry,
+continuous operation and a separate resume/replay loader remain outside this
+local implementation.
 
 C++ `Portfolio::Buy` and `Portfolio::Sell` continue to consume `CostBreakdown`.
 `FeeInclusiveBuyCash` accepts only a digest-bound estimated breakdown with

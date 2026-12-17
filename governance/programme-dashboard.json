@@ -205,7 +205,8 @@
       ],
       "evidence": [
         "PR #126 daily paper runner: next-open target execution, Decimal accounting, schema-validated run records",
-        "Local PR F: exact-integer scheduled charges, exact volume participation, partial fills with position/negative-equity guards, typed residuals, exact opening price bands and schema-v2 deterministic replay; no broker qualification"
+        "Local PR F: exact-integer scheduled charges, exact volume participation, partial fills with position/negative-equity guards, typed residuals, exact opening price bands and schema-v2 deterministic replay; no broker qualification",
+        "Assessment-driven execution-timing correction: schema-v3 orders are fixed from decision-close equity/prices, a configurable prior-price cash buffer and completed decision-session volume; next-session volume cannot alter orders or fills and next-session opens cannot retroactively resize orders, with v1/v2 replay projections preserved"
       ],
       "id": "NP-05",
       "implementation": [
@@ -213,11 +214,12 @@
         "contracts/continuous-paper-architecture-v1.json",
         "python/src/nirnay/resources/schemas/research/simulation-run-record.v1.schema.json",
         "python/src/nirnay/resources/schemas/research/simulation-run-record.v2.schema.json",
+        "python/src/nirnay/resources/schemas/research/simulation-run-record.v3.schema.json",
         "python/src/nirnay/finance/charges.py",
         "contracts/broker-charge-schedule-v1.schema.json",
         "docs/engineering/charge-model.md"
       ],
-      "next_capability": "Resume/restart verification, persistent multi-session operation and independent daily reconciliation across predeclared exchange sessions",
+      "next_capability": "Resume/restart verification, persistent multi-session operation and independent daily reconciliation across predeclared exchange sessions; auction or scheduled-participation execution requires separately qualified auction/intraday evidence rather than daily-bar proxies",
       "objective": "Continuous isolated paper/shadow operation across predeclared sessions with zero unexplained differences",
       "status": "IN_PROGRESS_LOCAL_DAILY_CORE"
     },
@@ -238,7 +240,8 @@
         "370 local execution checks historically; production broker qualification absent",
         "Local PR F: shared Python/C++ exact charge vectors, verifier-gated assessed boundary, fee-inclusive reservations and journal metadata replay; no real broker evidence",
         "H preserves signed order, accounting and reconciliation authority while separating deployment migrations and verify-only runtime construction; no production execution or route is enabled",
-        "Local PR G: pure exact contract-note and settlement reconciliation over validated accounting entries and itemized charges, with 67 native checks for trade/component/cash/position/DP differences, duplicates, canonical dates/schedules, malformed sibling scopes, overflow and incomplete evidence; no qualified statements or financial mutation"
+        "Local PR G: pure exact contract-note and settlement reconciliation over validated accounting entries and itemized charges, with 67 native checks for trade/component/cash/position/DP differences, duplicates, canonical dates/schedules, malformed sibling scopes, overflow and incomplete evidence; no qualified statements or financial mutation",
+        "Execution-timing correction preserves exact charge and reconciliation semantics while removing research-order look-ahead; it supplies no broker evidence or production qualification"
       ],
       "id": "NP-06",
       "implementation": [
@@ -432,7 +435,10 @@
       "name": "Portfolio management and risk"
     },
     "D": {
-      "debt": [],
+      "debt": [
+        "TD-056",
+        "TD-057"
+      ],
       "milestone": "NP-05",
       "name": "End-to-end simulation, paper and shadow operation"
     },

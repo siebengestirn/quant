@@ -672,6 +672,7 @@ def test_decimal_targets_execute_through_unchanged_paper_runner(tmp_path):
             fee_bps=Decimal("0"),
             spread_bps=Decimal("0"),
             impact_bps=Decimal("0"),
+            cash_buffer_bps=Decimal("0"),
         ),
         run_id="registered-signal-paper-targets",
     )
@@ -722,6 +723,7 @@ def test_fractional_prices_preserve_decimal_quantities_in_paper(tmp_path):
             fee_bps=Decimal("0"),
             spread_bps=Decimal("0"),
             impact_bps=Decimal("0"),
+            cash_buffer_bps=Decimal("0"),
         ),
     )
     assert result.positions == tuple(

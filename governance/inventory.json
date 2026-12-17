@@ -934,6 +934,13 @@
     {
       "class": "tooling-config",
       "owner": "maintainer",
+      "path": "python/src/nirnay/resources/schemas/research/simulation-run-record.v3.schema.json",
+      "purpose": "Temporally bound pre-open order, fill, residual and exact charge replay record v3",
+      "retention": "current"
+    },
+    {
+      "class": "tooling-config",
+      "owner": "maintainer",
       "path": "python/src/nirnay/resources/schemas/research/strategy-artifact.v1.json",
       "purpose": "Machine-readable project record at python/src/nirnay/resources/schemas/research/strategy-artifact.v1.json",
       "retention": "current"

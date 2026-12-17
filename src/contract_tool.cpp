@@ -404,7 +404,7 @@ int RunContractTool(int argc, char** argv) {
     }
     const quant::DatasetVerification result =
         quant::VerifyDataset(directory, &expected, &error);
-    const char* status;
+    const char* status = "UNKNOWN";
     switch (result.status) {
       case quant::DatasetStatus::kComplete:
         status = "COMPLETE";

@@ -24,7 +24,7 @@ SCHEMA_PATH = (
     / "resources"
     / "schemas"
     / "research"
-    / "simulation-run-record.v2.schema.json"
+    / "simulation-run-record.v3.schema.json"
 )
 CHARGE_SCHEDULE_PATH = (
     ROOT
@@ -73,6 +73,7 @@ def test_next_open_rebalance_exact_decimal_accounting():
         fee_bps=Decimal("2"),
         spread_bps=Decimal("1"),
         impact_bps=Decimal("1"),
+        cash_buffer_bps=Decimal("0"),
     )
     result = run_daily_paper(
         rows,
@@ -123,6 +124,7 @@ def test_sells_execute_before_buys_on_rebalance():
         fee_bps=Decimal("0"),
         spread_bps=Decimal("0"),
         impact_bps=Decimal("0"),
+        cash_buffer_bps=Decimal("0"),
     )
     result = run_daily_paper(
         rows,
@@ -218,6 +220,7 @@ def _scheduled_config(cash: str = "10000") -> PaperConfig:
         fee_bps=Decimal("0"),
         spread_bps=Decimal("0"),
         impact_bps=Decimal("0"),
+        cash_buffer_bps=Decimal("0"),
         charge_schedule=schedule,
         expected_schedule_version=schedule.schedule_version,
         expected_schedule_digest=schedule.digest,
@@ -306,6 +309,7 @@ def test_legacy_paper_model_is_explicitly_estimated() -> None:
 
 
 def _execution_config(**kwargs) -> PaperConfig:
+    kwargs.setdefault("cash_buffer_bps", Decimal("0"))
     return PaperConfig(
         starting_cash=Decimal("1000"),
         fee_bps=Decimal("0"),
@@ -375,8 +379,10 @@ def test_open_gap_band_is_exact_and_rejects_without_a_fill() -> None:
         {D1: {"A": Decimal("1")}},
         config=_execution_config(max_open_gap_bps=1000),
     )
+    assert accepted.orders[0].submitted_quantity == 10
     assert accepted.fills[0].quantity == 9
-    assert accepted.completion_status == "COMPLETE"
+    assert accepted.completion_status == "PARTIAL_UNFILLED"
+    assert accepted.residual_orders[0].reason == "INSUFFICIENT_CASH"
 
     rejected = run_daily_paper(
         [_row("A", D1, "100", "100"), _row("A", D2, "111", "100")],
@@ -386,31 +392,29 @@ def test_open_gap_band_is_exact_and_rejects_without_a_fill() -> None:
     assert rejected.fills == ()
     assert rejected.ending_cash == Decimal("1000")
     assert rejected.residual_orders[0].reason == "OPEN_PRICE_BAND"
-    assert rejected.residual_orders[0].unfilled_quantity == 9
+    assert rejected.residual_orders[0].unfilled_quantity == 10
     _validate_record(rejected.record)
 
 
-def test_open_gap_band_requires_an_instrument_specific_previous_close() -> None:
+def test_order_sizing_requires_an_instrument_specific_decision_close() -> None:
     rows = [
         _row("A", D1, "100", "100"),
         _row("A", D2, "100", "100"),
         _row("B", D2, "100", "100"),
     ]
-    result = run_daily_paper(
-        rows,
-        {D1: {"B": Decimal("1")}},
-        config=_execution_config(max_open_gap_bps=1000),
-    )
-    assert result.fills == ()
-    assert result.residual_orders[0].reason == "MISSING_OPEN_REFERENCE"
-    assert result.residual_orders[0].unfilled_quantity == 10
+    with pytest.raises(ValueError, match="missing decision bar for B"):
+        run_daily_paper(
+            rows,
+            {D1: {"B": Decimal("1")}},
+            config=_execution_config(max_open_gap_bps=1000),
+        )
 
 
 def test_sell_partial_fill_retains_position_and_residual() -> None:
     rows = [
         _row("A", D1, "10", "10"),
-        _row("A", D2, "10", "10"),
-        replace(_row("A", D3, "10", "10"), volume=10),
+        replace(_row("A", D2, "10", "10"), volume=10),
+        _row("A", D3, "10", "10"),
     ]
     result = run_daily_paper(
         rows,
@@ -462,16 +466,47 @@ def test_open_gap_comparison_avoids_decimal_subtraction_rounding() -> None:
     assert result.residual_orders[0].reason == "OPEN_PRICE_BAND"
 
 
-def test_v1_schema_remains_compatible_with_legacy_projection() -> None:
+def test_v1_and_v2_schemas_remain_compatible_with_legacy_projections() -> None:
     result = run_daily_paper(
         [_row("A", D1, "10", "10"), _row("A", D2, "10", "10")],
         {D1: {"A": Decimal("0.5")}},
         config=_execution_config(),
     )
-    assert result.record["schema_version"] == 2
-    legacy = {
+    assert result.record["schema_version"] == 3
+    v2 = {
         key: value
         for key, value in result.record.items()
+        if key not in {"order_rows", "orders_digest"}
+    }
+    v2["schema_version"] = 2
+    v2["residual_orders"] = [
+        {
+            key: value
+            for key, value in row.items()
+            if key != "liquidity_reference_date"
+        }
+        for row in v2["residual_orders"]
+    ]
+    v2["emitted_digest"] = content_hash(
+        {
+            "fills": v2["fill_rows"],
+            "cash_rows": v2["cash_rows"],
+            "residual_orders": v2["residual_orders"],
+        }
+    )
+    v2["record_sha256"] = content_hash(
+        {key: value for key, value in v2.items() if key != "record_sha256"}
+    )
+    v2_schema = json.loads(
+        SCHEMA_PATH.with_name(
+            "simulation-run-record.v2.schema.json"
+        ).read_text()
+    )
+    Draft202012Validator(v2_schema).validate(v2)
+
+    legacy = {
+        key: value
+        for key, value in v2.items()
         if key
         not in {
             "completion_status",
@@ -500,6 +535,89 @@ def test_v1_schema_remains_compatible_with_legacy_projection() -> None:
     Draft202012Validator(schema).validate(legacy)
 
 
+def test_execution_session_volume_cannot_change_preopen_orders_or_fills() -> (
+    None
+):
+    def run(execution_volume: int | None):
+        rows = [
+            replace(_row("A", D1, "10", "10"), volume=100),
+            replace(_row("A", D2, "10", "10"), volume=execution_volume),
+        ]
+        return run_daily_paper(
+            rows,
+            {D1: {"A": Decimal("1")}},
+            config=_execution_config(
+                participation_numerator=1,
+                participation_denominator=10,
+            ),
+            run_id="prior-liquidity-only",
+        )
+
+    zero_future_volume = run(0)
+    huge_future_volume = run(10**12)
+    missing_future_volume = run(None)
+    assert zero_future_volume.orders == huge_future_volume.orders
+    assert zero_future_volume.orders == missing_future_volume.orders
+    assert zero_future_volume.fills == huge_future_volume.fills
+    assert zero_future_volume.fills == missing_future_volume.fills
+    assert (
+        zero_future_volume.residual_orders == huge_future_volume.residual_orders
+    )
+    assert zero_future_volume.daily_states == huge_future_volume.daily_states
+    order = zero_future_volume.orders[0]
+    assert order.submitted_quantity == 100
+    assert order.participation_capacity == 10
+    assert order.liquidity_reference_date == D1
+    assert order.liquidity_reference_volume == 100
+    assert zero_future_volume.fills[0].quantity == 10
+    assert (
+        zero_future_volume.record["order_rows"]
+        == (huge_future_volume.record["order_rows"])
+    )
+
+
+def test_execution_open_cannot_retroactively_resize_submitted_order() -> None:
+    def run(open_price: str):
+        return run_daily_paper(
+            [
+                _row("A", D1, "100", "100"),
+                _row("A", D2, open_price, "100"),
+            ],
+            {D1: {"A": Decimal("0.5")}},
+            config=_execution_config(),
+            run_id="fixed-preopen-quantity",
+        )
+
+    unchanged = run("100")
+    gapped = run("105")
+    assert unchanged.orders == gapped.orders
+    assert unchanged.orders[0].submitted_quantity == 5
+    assert unchanged.orders[0].reference_price == Decimal("100")
+    assert unchanged.fills[0].quantity == gapped.fills[0].quantity == 5
+    assert gapped.fills[0].price == Decimal("105")
+    assert unchanged.fills[0].client_order_id == unchanged.orders[0].order_id
+    assert gapped.fills[0].client_order_id == gapped.orders[0].order_id
+
+
+def test_default_cash_buffer_sizes_orders_from_prior_reference_only() -> None:
+    result = run_daily_paper(
+        [_row("A", D1, "10", "10"), _row("A", D2, "10", "10")],
+        {D1: {"A": Decimal("1")}},
+        config=PaperConfig(
+            starting_cash=Decimal("1000"),
+            fee_bps=Decimal("0"),
+            spread_bps=Decimal("0"),
+            impact_bps=Decimal("0"),
+        ),
+    )
+    assert result.record["engine_config"]["cash_buffer_bps"] == "100"
+    assert result.orders[0].reference_price == Decimal("10")
+    assert result.orders[0].sizing_price == Decimal("10.10")
+    assert result.orders[0].submitted_quantity == 99
+    assert result.fills[0].quantity == 99
+    _validate_record(result.record)
+
+
 def test_execution_config_rejects_invalid_participation_and_gap_domains() -> (
     None
 ):
@@ -510,6 +628,10 @@ def test_execution_config_rejects_invalid_participation_and_gap_domains() -> (
         {"participation_numerator": True},
         {"max_open_gap_bps": -1},
         {"max_open_gap_bps": True},
+        {"cash_buffer_bps": Decimal("-1")},
+        {"cash_buffer_bps": Decimal("10001")},
+        {"cash_buffer_bps": True},
+        {"execution_model": "OPENING_AUCTION"},
     ):
         with pytest.raises(ValueError):
             _execution_config(**kwargs)

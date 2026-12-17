@@ -314,6 +314,8 @@ add_test(NAME quant_doctor COMMAND quant doctor
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME quant_validate COMMAND quant validate
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(quant_doctor quant_validate PROPERTIES
+  RESOURCE_LOCK quant_configured_journal_writer)
 add_test(NAME quant_research_intent_contract
   COMMAND quant_contract validate-intent
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/research-intent-valid.json)
