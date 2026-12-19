@@ -413,7 +413,7 @@ its human-readable mirror. Milestone status against that contract:
 | ID | Status |
 | --- | --- |
 | NP-01 scope lock | This section and the scope document |
-| NP-02 qualified daily data release | Strict scoped admission, identity-bound signature v2, coordinated reference/snapshot artifacts, revised corporate-action reconstruction and q schema v4 bar lineage are implemented locally; authoritative external captures, rights, licensed native-q verification and independent data qualification remain outstanding |
+| NP-02 qualified daily data release | Strict scoped admission, identity-bound signature v2, coordinated reference/snapshot artifacts, revised corporate-action reconstruction, fail-closed source-authority/capture intake, corporate-action source reconciliation and q schema v4 bar lineage are implemented locally; authoritative external captures, rights, licensed native-q verification and independent data qualification remain outstanding |
 | NP-03 research acceptance engine | Acceptance gates, feature/strategy registries, cross-sectional scoring, registered search and registry-bound feature lineage implemented locally; research jobs now require the strict NP-02 evidence bundle; no strategy accepted and the first campaign awaits an NP-02 qualified release |
 | NP-04 portfolio construction | Registered cross-sectional score-to-alpha forecasts, externally pinned receipts, panel-evidence recomputation, covariance/risk adjustment, hard liquidity/sector/name/turnover controls, context-pinned Decimal targets and per-position explanations implemented locally with replay/tamper tests; historical-return integration is legacy only, no strategy is accepted, and qualified NP-02/NP-03 inputs remain |
 | NP-05 paper/shadow operation | Daily paper runner, exact scheduled charges, volume participation caps, partial fills, residual orders, opening price bands and deterministic replay implemented locally; the Upstox schedule is synthetic, actual settlement-calendar and resume-loader support remain, and continuous/session operation is unproven |
@@ -455,6 +455,15 @@ and explicitly allowlisted; raw bar reads and checkpoint mutation are isolated
 test helpers. Native-q certification requires the v4 lineage/recovery tests.
 Local C++ and offline contract evidence does not replace the licensed native-q
 runner or qualify any external dataset.
+
+Fail-closed acquisition intake records account-specific source authority and
+capture provenance, archives exact raw and decoded bytes by content address,
+and registers every new capture as `UNVERIFIED`/`NOT_RUN`; it never promotes a
+capture to qualification. Corporate-action source reconciliation compares
+economic terms, respects knowledge cutoffs and verifies adjusted-series
+recomputation. These are local software capabilities exercised with synthetic
+fixtures only: no confirmed authority, authoritative capture, NSE calendar,
+corporate-action source or independently accepted dataset follows.
 
 The coherent PR sequence is complete through runtime, database time, and
 migration boundaries. No new

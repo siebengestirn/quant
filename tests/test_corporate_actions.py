@@ -661,3 +661,121 @@ def test_legacy_history_wiring_applies_adjusted_close(tmp_path):
         for error in blocked.status_errors
     )
     assert all("adjusted_close" not in row for row in blocked.history["AAA"])
+
+
+def test_reconcile_action_sources_compares_terms_not_provenance() -> None:
+    authoritative = (
+        _event(source="SYNTHETIC-NSE-CAPTURE", source_digest="a" * 64),
+    )
+    candidate = (
+        _event(source="SYNTHETIC-INTERNAL-LEDGER", source_digest="b" * 64),
+    )
+    report = ca.reconcile_action_sources(authoritative, candidate)
+    assert report.status == "PASS"
+    assert report.as_of is None
+    assert report.missing_action_ids == ()
+    assert report.unexpected_action_ids == ()
+    assert report.conflicts == ()
+    assert len(report.report_digest) == 64
+    again = ca.reconcile_action_sources(authoritative, candidate)
+    assert again == report
+    strict = ca.reconcile_action_sources(
+        authoritative, candidate, include_provenance=True
+    )
+    assert strict.status == "FAIL"
+    assert strict.conflicts == (
+        ("SYNTHETIC-ACTION-1", "source"),
+        ("SYNTHETIC-ACTION-1", "source_digest"),
+    )
+    payload = report.to_dict()
+    assert payload["status"] == "PASS"
+    assert "report_digest" not in payload
+
+
+def test_reconcile_action_sources_fails_on_missing_or_unexpected() -> None:
+    split = _event()
+    extra = _dividend(corporate_action_id="SYNTHETIC-ACTION-2")
+    missing = ca.reconcile_action_sources((split,), ())
+    assert missing.status == "FAIL"
+    assert missing.missing_action_ids == ("SYNTHETIC-ACTION-1",)
+    assert missing.unexpected_action_ids == ()
+    unexpected = ca.reconcile_action_sources((split,), (split, extra))
+    assert unexpected.status == "FAIL"
+    assert unexpected.missing_action_ids == ()
+    assert unexpected.unexpected_action_ids == ("SYNTHETIC-ACTION-2",)
+
+
+def test_reconcile_action_sources_fails_on_economic_conflict() -> None:
+    authoritative = (_event(),)
+    candidate = (_event(ratio=3.0, adjustment_version="synthetic-v2"),)
+    report = ca.reconcile_action_sources(authoritative, candidate)
+    assert report.status == "FAIL"
+    assert report.conflicts == (("SYNTHETIC-ACTION-1", "ratio"),)
+    assert report.authoritative_ledger_digest != (
+        report.candidate_ledger_digest
+    )
+
+
+def test_reconcile_action_sources_honours_knowledge_cutoff() -> None:
+    revision_one = _event()
+    revision_two = _event(
+        ratio=3.0,
+        revision=2,
+        adjustment_version="synthetic-v2",
+        observed_at="2023-12-02T05:00:00Z",
+        ingested_at="2023-12-02T06:00:00Z",
+    )
+    authoritative = (revision_one, revision_two)
+    before = "2023-12-02T00:00:00Z"
+    candidate_stale = (revision_one,)
+    matched = ca.reconcile_action_sources(
+        authoritative, candidate_stale, as_of=before
+    )
+    assert matched.status == "PASS"
+    assert matched.as_of == before
+    current = ca.reconcile_action_sources(authoritative, candidate_stale)
+    assert current.status == "FAIL"
+    assert current.conflicts == (("SYNTHETIC-ACTION-1", "ratio"),)
+    current_candidate = ca.reconcile_action_sources(
+        authoritative, (revision_two,)
+    )
+    assert current_candidate.status == "PASS"
+    assert current_candidate.conflicts == ()
+    with pytest.raises(ValueError, match="invalid as_of"):
+        ca.reconcile_action_sources(
+            authoritative, candidate_stale, as_of="not-a-date"
+        )
+
+
+def test_reconcile_action_sources_rejects_invalid_ledgers() -> None:
+    with pytest.raises(ValueError, match="authoritative|invalid"):
+        ca.reconcile_action_sources((_event(action_type="BOGUS"),), (_event(),))
+    duplicate = (_event(), _event(source="SYNTHETIC-OTHER"))
+    with pytest.raises(ValueError, match="duplicate event revision"):
+        ca.reconcile_action_sources((_event(),), duplicate)
+
+
+def test_verify_adjusted_series_detects_any_change() -> None:
+    bars = _bars()
+    ledger = ca.ActionLedger((_event(),))
+    series = ca.adjust_series(bars, ledger, VERSION, ID)
+    matched, digest = ca.verify_adjusted_series(
+        bars, series, ledger, ID
+    )
+    assert matched is True
+    assert digest == series.digest
+    tampered = series._replace(digest="0" * 64)
+    matched, recomputed = ca.verify_adjusted_series(
+        bars, tampered, ledger, ID
+    )
+    assert matched is False
+    assert recomputed == series.digest
+    different_bars = (ca.PriceBar(JAN1, 100.0), ca.PriceBar(JAN2, 121.0))
+    matched, _ = ca.verify_adjusted_series(
+        different_bars, series, ledger, ID
+    )
+    assert matched is False
+    with pytest.raises(ValueError, match="invalid known_as_of"):
+        ca.verify_adjusted_series(
+            bars, series, ledger, ID, known_as_of="not-a-date"
+        )

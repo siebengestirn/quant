@@ -825,6 +825,149 @@ def adjust_series(
     return result._replace(digest=_series_digest(result))
 
 
+RECONCILIATION_FIELDS: tuple[str, ...] = (
+    "canonical_instrument_id",
+    "action_type",
+    "record_date",
+    "ex_date",
+    "effective_date",
+    "payment_date",
+    "ratio",
+    "cash_amount",
+    "currency",
+    "successor_instrument_id",
+)
+PROVENANCE_FIELDS: tuple[str, ...] = ("source", "source_digest")
+
+
+class ActionReconciliationReport(NamedTuple):
+    """Deterministic comparison of two corporate-action event sources."""
+
+    status: str
+    as_of: str | None
+    authoritative_ledger_digest: str
+    candidate_ledger_digest: str
+    missing_action_ids: tuple[str, ...]
+    unexpected_action_ids: tuple[str, ...]
+    conflicts: tuple[tuple[str, str], ...]
+    report_digest: str
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the canonical report mapping without its digest field."""
+        return {
+            "status": self.status,
+            "as_of": self.as_of,
+            "authoritative_ledger_digest": self.authoritative_ledger_digest,
+            "candidate_ledger_digest": self.candidate_ledger_digest,
+            "missing_action_ids": list(self.missing_action_ids),
+            "unexpected_action_ids": list(self.unexpected_action_ids),
+            "conflicts": [list(pair) for pair in self.conflicts],
+        }
+
+
+def _effective_actions(
+    events: Sequence[ActionEvent], as_of: object = None
+) -> dict[str, ActionEvent]:
+    """Select the latest knowable revision per corporate action identifier."""
+    cutoff = None if as_of is None else _knowledge_cutoff(as_of)
+    if as_of is not None and cutoff is None:
+        raise ValueError("invalid as_of")
+    latest: dict[str, ActionEvent] = {}
+    for item in events:
+        if cutoff is not None and knowledge_time(item) > cutoff:
+            continue
+        current = latest.get(item.corporate_action_id)
+        if current is None or item.revision > current.revision:
+            latest[item.corporate_action_id] = item
+    return latest
+
+
+def reconcile_action_sources(
+    authoritative_events: Sequence[ActionEvent],
+    candidate_events: Sequence[ActionEvent],
+    *,
+    as_of: object = None,
+    include_provenance: bool = False,
+) -> ActionReconciliationReport:
+    """Compare effective action terms between two validated event sources.
+
+    Missing, unexpected or conflicting economic terms fail the reconciliation.
+    Provenance fields are compared only when ``include_provenance`` is true,
+    because an internal ledger and an exchange capture may legitimately carry
+    different source references for the same event terms.
+    """
+    for label, events in (
+        ("authoritative", authoritative_events),
+        ("candidate", candidate_events),
+    ):
+        errors = validate_ledger(events)
+        if errors:
+            raise ValueError(f"{label}: " + "; ".join(errors))
+    authoritative = _effective_actions(authoritative_events, as_of)
+    candidate = _effective_actions(candidate_events, as_of)
+    missing = tuple(sorted(set(authoritative) - set(candidate)))
+    unexpected = tuple(sorted(set(candidate) - set(authoritative)))
+    fields = RECONCILIATION_FIELDS + (
+        PROVENANCE_FIELDS if include_provenance else ()
+    )
+    conflicts: list[tuple[str, str]] = []
+    for action_id in sorted(set(authoritative) & set(candidate)):
+        left = authoritative[action_id]
+        right = candidate[action_id]
+        for field in fields:
+            if getattr(left, field) != getattr(right, field):
+                conflicts.append((action_id, field))
+    passed = not missing and not unexpected and not conflicts
+    as_of_text = None if as_of is None else str(as_of)
+    ordered_authoritative = tuple(
+        authoritative[key] for key in sorted(authoritative)
+    )
+    ordered_candidate = tuple(candidate[key] for key in sorted(candidate))
+    payload: dict[str, object] = {
+        "status": "PASS" if passed else "FAIL",
+        "as_of": as_of_text,
+        "authoritative_ledger_digest": ledger_digest(ordered_authoritative),
+        "candidate_ledger_digest": ledger_digest(ordered_candidate),
+        "missing_action_ids": list(missing),
+        "unexpected_action_ids": list(unexpected),
+        "conflicts": [list(pair) for pair in conflicts],
+    }
+    digest = hashlib.sha256(
+        json.dumps(
+            payload, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+    ).hexdigest()
+    return ActionReconciliationReport(
+        status=payload["status"],
+        as_of=as_of_text,
+        authoritative_ledger_digest=payload["authoritative_ledger_digest"],
+        candidate_ledger_digest=payload["candidate_ledger_digest"],
+        missing_action_ids=missing,
+        unexpected_action_ids=unexpected,
+        conflicts=tuple(conflicts),
+        report_digest=digest,
+    )
+
+
+def verify_adjusted_series(
+    raw_bars: Sequence[PriceBar],
+    series: AdjustedSeries,
+    ledger: ActionLedger,
+    canonical_instrument_id: str,
+    *,
+    known_as_of: object = None,
+) -> tuple[bool, str]:
+    """Recompute an adjusted series and report whether it matches exactly."""
+    recomputed = adjust_series(
+        raw_bars,
+        ledger,
+        series.adjustment_version,
+        canonical_instrument_id,
+        known_as_of=known_as_of,
+    )
+    return recomputed == series, recomputed.digest
+
+
 def load_ledger(path: str | Path) -> ActionLedger:
     """Load and validate an action ledger from a strict JSON document."""
     target = Path(path)

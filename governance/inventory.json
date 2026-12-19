@@ -1207,6 +1207,13 @@
     {
       "class": "policy",
       "owner": "maintainer",
+      "path": "contracts/authoritative-capture-v1.schema.json",
+      "purpose": "Machine-readable schema for authoritative source authority and capture manifests",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
       "path": "contracts/evidence-manifest-v1.schema.json",
       "purpose": "Machine-readable programme evidence manifest schema",
       "retention": "current"
