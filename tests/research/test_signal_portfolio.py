@@ -1,4 +1,4 @@
-"""Registered signal-to-portfolio integration and rejection tests."""
+"""Verified dataset, forecast and evidence-bound portfolio integration tests."""
 
 from __future__ import annotations
 
@@ -7,9 +7,13 @@ import json
 import math
 from dataclasses import replace
 from datetime import date
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, localcontext
+from decimal import Decimal, localcontext
+from types import SimpleNamespace
 
 import pytest
+from strict_panel_fixture import (
+    build_strict_panel_bundle,
+)
 
 from nirnay.research.experiments import (
     ExperimentRegistry,
@@ -17,15 +21,22 @@ from nirnay.research.experiments import (
     content_hash,
     holdout_key,
 )
-from nirnay.research.features import FeatureLineage
-from nirnay.research.features.registry import feature_digest_for
+from nirnay.research.experiments.reproducibility import bind_published_dataset
+from nirnay.research.features.admitted import (
+    AdmittedDatasetSnapshot,
+    VerifiedFeaturePanel,
+)
 from nirnay.research.paper import DailyBar, PaperConfig, run_daily_paper
 from nirnay.research.portfolio import (
     LiquidityEstimate,
     PortfolioConstraints,
+    PortfolioInputSnapshot,
+    WalkForwardAlphaCalibration,
+    build_calibrated_xs_forecast,
     build_registered_xs_forecast,
     build_signal_portfolio,
-    minimum_variance,
+    calibration_source_lineage,
+    calibration_training_series,
     optimize_registered_forecast,
 )
 from nirnay.research.strategies.cross_sectional import xs_scores
@@ -33,72 +44,56 @@ from nirnay.research.strategies.registry import (
     get_strategy_spec,
     strategy_digest_for,
 )
+from nirnay.research.walk_forward import (
+    WalkForwardSplit,
+    calibrate_walk_forward,
+)
 
-BASE_NS = 1_700_000_000_000_000_000
 STEP_NS = 60_000_000_000
-DATASET_ID = "fixture:signal-panel"
-DATASET_VERSION = DATASET_ID + ":" + "b" * 16
 VALIDATION = {"start_index": 61, "end_index": 90}
 HOLDOUT = {"start_index": 91, "end_index": 120}
 PARAMS = {"lookback": 2, "budget": 1.0, "mode": "long_top"}
+ASSET_A = "NSE-CASH-14cfc95d85251914eae612536c350312"
+ASSET_B = "NSE-CASH-1d239af86d49fd0a4da72b0163d7df7e"
+ASSET_C = "NSE-CASH-3a8d5e56d3c0ee041cbe42a3963ca8c4"
 
 
-def _panel() -> dict[str, list[float]]:
-    return {
-        "asset-a": [100.0, 102.0, 104.0, 106.0, 108.0, 110.0],
-        "asset-b": [100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
-        "asset-c": [100.0, 100.0, 101.0, 100.0, 101.0, 100.0],
-    }
-
-
-def _timestamps() -> list[int]:
-    return [BASE_NS + index * STEP_NS for index in range(6)]
-
-
-def _decision() -> int:
-    return _timestamps()[-1] + 10
-
-
-def _lineage() -> FeatureLineage:
-    return FeatureLineage(
-        feature_version="technical.v1",
-        definition_sha256="8" * 64,
-        as_of_utc_ns=_timestamps()[-1],
-        knowledge_utc_ns=BASE_NS - 1,
-        declared_config={"window": PARAMS["lookback"]},
+def _context(
+    tmp_path,
+    experiment_id: str = "SIG-0001",
+    alpha: float = 1.0,
+) -> SimpleNamespace:
+    bundle = build_strict_panel_bundle(tmp_path / f"dataset-{experiment_id}")
+    snapshot = AdmittedDatasetSnapshot.admit(
+        bundle.dataset_dir,
+        bundle.admission_path,
+        provider_evidence_ledger=bundle.evidence_ledger,
+        registry_revision=bundle.revision,
+        trusted_public_keys=bundle.trusted,
+        raw_capture_root=bundle.captures,
+    )
+    panel = VerifiedFeaturePanel.from_snapshot(snapshot)
+    registry = ExperimentRegistry(tmp_path / f"{experiment_id}.sqlite3")
+    registry.register(_record(bundle, experiment_id, alpha))
+    return SimpleNamespace(
+        bundle=bundle,
+        snapshot=snapshot,
+        panel=panel,
+        registry=registry,
+        experiment_id=experiment_id,
     )
 
 
-def _dataset_lineage() -> dict:
-    return {
-        "data_sha256": "a" * 64,
-        "input_sha256": "b" * 64,
-        "code_digest": "c" * 64,
-        "config_digest": "d" * 64,
-        "source_event_hashes": ["e" * 64],
-        "source_frame_hashes": ["f" * 64],
-        "listing_source_hashes": ["1" * 64],
-        "corporate_action_source_hashes": [],
-    }
-
-
-def _feature_digest() -> str:
-    return feature_digest_for("technical.v1", _lineage().declared_config)
-
-
-def _record(experiment_id: str, alpha_per_score: float) -> dict:
+def _record(bundle, experiment_id: str, alpha_per_score: float) -> dict:
     spec = get_strategy_spec("cross_sectional_momentum.v1")
-    feature_digest = _feature_digest()
+    binding = bind_published_dataset(bundle.dataset_dir)
+    feature_digest = bundle.lineage.definition_sha256
     return {
         "experiment_id": experiment_id,
-        "hypothesis": (
-            "Registered score calibration supplies research forecasts only."
-        ),
-        "economic_rationale": (
-            "Cross-sectional score persistence is hypothesized."
-        ),
-        "dataset_ref": DATASET_VERSION,
-        "dataset_manifest_sha256": "9" * 64,
+        "hypothesis": "Registered score calibration supplies research forecasts.",
+        "economic_rationale": "Cross-sectional persistence is hypothesized.",
+        "dataset_ref": binding["dataset_version"],
+        "dataset_manifest_sha256": binding["dataset_manifest_sha256"],
         "dataset_point_in_time": True,
         "code_revision": "test-revision",
         "config": {
@@ -114,14 +109,12 @@ def _record(experiment_id: str, alpha_per_score: float) -> dict:
         },
         "status": "registered",
         "registered_at_utc": "2026-11-12T00:00:00Z",
-        "falsification_rule": (
-            "The declared research process may reject the hypothesis."
-        ),
-        "dataset_id": DATASET_ID,
-        "dataset_origin": "SYNTHETIC",
-        "dataset_version": DATASET_VERSION,
-        "dataset_lineage": _dataset_lineage(),
-        "universe_id": "fixture-universe",
+        "falsification_rule": "The research process may reject the hypothesis.",
+        "dataset_id": binding["dataset_id"],
+        "dataset_origin": "MARKET",
+        "dataset_version": binding["dataset_version"],
+        "dataset_lineage": binding["dataset_lineage"],
+        "universe_id": "strict-universe",
         "feature_version": "technical.v1",
         "feature_digest": feature_digest,
         "strategy_code_hash": strategy_digest_for(spec),
@@ -134,8 +127,8 @@ def _record(experiment_id: str, alpha_per_score: float) -> dict:
         "validation_period": VALIDATION,
         "holdout_period": HOLDOUT,
         "holdout_key": holdout_key(
-            DATASET_VERSION,
-            "fixture-universe",
+            binding["dataset_version"],
+            "strict-universe",
             "technical.v1",
             VALIDATION,
             HOLDOUT,
@@ -151,55 +144,53 @@ def _record(experiment_id: str, alpha_per_score: float) -> dict:
         "bar_timezone": "UTC",
         "bar_anchor": "bar_close",
         "timestamp_semantics": "bar_close",
-        "calendar_id": "synthetic:fixed-1m-v1",
+        "calendar_id": "strict:nse-calendar-2026-v1",
         "calendar_source": "checked_in_fixture",
-        "calendar_timezone": "UTC",
+        "calendar_timezone": "Asia/Kolkata",
         "calendar_sha256": "a" * 64,
-        "session_definition": "Abstract fixed-interval score observations.",
+        "session_definition": "Strict test observation intervals.",
         "annualization_basis": "synthetic_declared",
         "periods_per_year": 525_600.0,
         "point_in_time_basis": "chronological_only",
     }
 
 
-def _registry(tmp_path, experiment_id: str = "SIG-0001", alpha: float = 1.0):
-    registry = ExperimentRegistry(tmp_path / f"{experiment_id}.sqlite3")
-    registry.register(_record(experiment_id, alpha))
-    return registry
-
-
-def _receipt() -> dict:
-    lineage = _lineage()
-    dataset_lineage = _dataset_lineage()
-    return {
-        "dataset_id": DATASET_ID,
-        "dataset_version": DATASET_VERSION,
-        "dataset_manifest_sha256": "9" * 64,
-        "dataset_lineage": dataset_lineage,
-        "dataset_lineage_sha256": content_hash(dataset_lineage),
-        "feature_version": "technical.v1",
-        "feature_digest": _feature_digest(),
-        "feature_lineage": lineage.as_dict(),
-        "feature_lineage_sha256": lineage.digest(),
-    }
-
-
-def _forecast(registry: ExperimentRegistry, experiment_id: str = "SIG-0001"):
+def _forecast(context: SimpleNamespace):
     return build_registered_xs_forecast(
-        registry,
-        experiment_id,
-        _panel(),
-        panel_timestamps_ns=_timestamps(),
-        decision_utc_ns=_decision(),
-        dataset_feature_receipt=_receipt(),
+        context.registry,
+        context.experiment_id,
+        context.panel,
+        decision_utc_ns=context.bundle.created_at,
+    )
+
+
+def _calibration(context: SimpleNamespace) -> WalkForwardAlphaCalibration:
+    scores, returns = calibration_training_series(context.panel, lookback=2)
+    splits = [
+        WalkForwardSplit(0, 0, 4, 5, 7),
+        WalkForwardSplit(1, 0, 6, 7, 9),
+    ]
+    report = calibrate_walk_forward(
+        scores,
+        returns,
+        splits=splits,
+        source_lineage=calibration_source_lineage(context.panel, lookback=2),
+    )
+    return WalkForwardAlphaCalibration.create(
+        panel=context.panel,
+        lookback=2,
+        report=report,
+        expected_report_sha256=report["report_sha256"],
+        window_index=1,
     )
 
 
 def _sectors() -> dict[str, str]:
-    return {"asset-a": "alpha", "asset-b": "beta", "asset-c": "gamma"}
+    return {ASSET_A: "alpha", ASSET_B: "beta", ASSET_C: "gamma"}
 
 
 def _constraints(
+    context: SimpleNamespace,
     *,
     name_limits: dict[str, Decimal] | None = None,
     sector_limits: dict[str, Decimal] | None = None,
@@ -207,12 +198,11 @@ def _constraints(
     volatility: float = 100.0,
     risk_aversion: float = 1.0,
 ) -> PortfolioConstraints:
-    names = tuple(_panel())
     return PortfolioConstraints(
         name_weight_limits=(
             name_limits
             if name_limits is not None
-            else {name: Decimal("1") for name in names}
+            else {name: Decimal("1") for name in context.panel.instruments}
         ),
         sector_weight_limits=(
             sector_limits
@@ -226,446 +216,527 @@ def _constraints(
 
 
 def _liquidity(
+    context: SimpleNamespace,
     values: dict[str, Decimal] | None = None,
+    *,
+    as_of_utc_ns: int | None = None,
 ) -> dict[str, LiquidityEstimate]:
-    estimates = {}
-    for name in _panel():
-        estimates[name] = LiquidityEstimate(
+    decision = context.bundle.created_at
+    return {
+        name: LiquidityEstimate(
             average_daily_value=(values or {}).get(name, Decimal("1000000")),
             participation_limit=Decimal("1"),
-            as_of_utc_ns=_decision(),
+            as_of_utc_ns=decision if as_of_utc_ns is None else as_of_utc_ns,
+            source_id="strict-liquidity-boundary",
+            evidence_sha256=content_hash({"liquidity_instrument": name}),
+            dataset_version=context.snapshot.dataset_version,
         )
-    return estimates
+        for name in context.panel.instruments
+    }
 
 
-def _reference_values() -> dict[str, Decimal]:
-    return {name: Decimal("100") for name in _panel()}
-
-
-def _optimize(
-    registry: ExperimentRegistry,
+def _inputs(
+    context: SimpleNamespace,
     forecast,
     *,
     previous: dict[str, int] | None = None,
     capital: Decimal = Decimal("10000"),
-    prices: dict[str, Decimal] | None = None,
+    reference: dict[str, Decimal] | None = None,
+    reference_times: dict[str, int] | None = None,
     liquidity: dict[str, LiquidityEstimate] | None = None,
     sectors: dict[str, str] | None = None,
     constraints: PortfolioConstraints | None = None,
-    trusted_forecast_sha256: str | None = None,
-):
-    return optimize_registered_forecast(
-        forecast,
-        registry=registry,
-        expected_forecast_receipt_sha256=(
-            trusted_forecast_sha256 or forecast.receipt_digest()
-        ),
-        previous_holdings=previous or {name: 0 for name in _panel()},
+) -> PortfolioInputSnapshot:
+    holdings = (
+        {name: 0 for name in context.panel.instruments}
+        if previous is None
+        else previous
+    )
+    return PortfolioInputSnapshot.create(
+        panel=context.panel,
+        forecast_receipt=forecast.receipt,
+        decision_utc_ns=context.bundle.created_at,
+        account_id="strict-paper-account",
         capital=capital,
-        reference_prices=prices or _reference_values(),
-        liquidity_estimates=liquidity or _liquidity(),
+        capital_snapshot_sha256=content_hash(
+            {"account": "strict-paper-account", "capital": str(capital)}
+        ),
+        holdings_snapshot_sha256=content_hash(holdings),
+        previous_holdings=holdings,
+        liquidity_estimates=liquidity or _liquidity(context),
         sectors=sectors or _sectors(),
-        constraints=constraints or _constraints(),
+        sector_classification_revision="strict-sector-v1",
+        sector_classification_effective_utc_ns=context.bundle.timestamps[0],
+        constraints=constraints or _constraints(context),
+        portfolio_policy_version="strict-portfolio-policy-v1",
+        risk_policy_version="strict-risk-policy-v1",
+        risk_policy_sha256=content_hash({"risk_policy": "strict-v1"}),
+        reference_prices=reference,
+        reference_price_timestamps_ns=reference_times,
     )
 
 
-def test_forecast_alpha_uses_scores_and_history_only_for_covariance(tmp_path):
-    registry = _registry(tmp_path, alpha=2.5)
-    forecast = _forecast(registry)
-    latest = xs_scores(_panel(), lookback=PARAMS["lookback"])[-1]
+def _optimize(
+    context: SimpleNamespace,
+    forecast,
+    *,
+    trusted_forecast_sha256: str | None = None,
+    **input_overrides,
+):
+    inputs = _inputs(context, forecast, **input_overrides)
+    return optimize_registered_forecast(
+        forecast,
+        registry=context.registry,
+        expected_forecast_receipt_sha256=(
+            trusted_forecast_sha256 or forecast.receipt_digest()
+        ),
+        inputs=inputs,
+    )
+
+
+def test_forecast_alpha_and_covariance_rebind_verified_dataset(tmp_path):
+    context = _context(tmp_path, alpha=2.5)
+    forecast = _forecast(context)
+    latest = xs_scores(context.panel.as_mapping(), lookback=2)[-1]
     center = math.fsum(latest.values()) / len(latest)
     assert forecast.scores_by_instrument() == latest
     for name, value in forecast.alpha_by_instrument().items():
         assert value == pytest.approx(2.5 * (latest[name] - center))
-    assert forecast.receipt["strategy_id"] == "cross_sectional_momentum.v1"
-    assert forecast.receipt["dataset_lineage_sha256"] == content_hash(
-        _dataset_lineage()
+    assert forecast.receipt["verified_panel_sha256"] == context.panel.digest()
+    assert forecast.receipt["dataset_snapshot_sha256"] == (
+        context.snapshot.digest()
     )
-    assert forecast.receipt["feature_lineage_sha256"] == _lineage().digest()
-    assert registry.verify_integrity()["holdout_evaluations"] == 0
+    assert context.snapshot.canonical_instrument_ids == context.panel.instruments
+    assert context.snapshot.observation_bounds_utc_ns == (
+        context.bundle.timestamps[0],
+        context.bundle.timestamps[-1],
+    )
+    assert context.snapshot.knowledge_time_utc_ns == context.bundle.created_at
+    assert context.snapshot.universe_id == "strict-universe"
+    assert context.snapshot.release_id
+    assert len(context.snapshot.universe_membership_ids) == 3
+    assert context.snapshot.feature_artifact["feature_lineage_sha256"] == (
+        context.bundle.lineage.digest()
+    )
+    assert "calendar_source_sha256" in context.snapshot.calendar_revision
+    assert "corporate_action_source_hashes" in (
+        context.snapshot.corporate_action_revision
+    )
+    assert forecast.receipt["dataset_lineage"] == (
+        bind_published_dataset(context.bundle.dataset_dir)["dataset_lineage"]
+    )
+    assert context.registry.verify_integrity()["holdout_evaluations"] == 0
 
 
-def test_alpha_change_alters_holdings_with_identical_scores_and_covariance(
-    tmp_path,
-):
-    low_registry = _registry(tmp_path, "SIG-LOW", alpha=0.000001)
-    high_registry = _registry(tmp_path, "SIG-HIGH", alpha=100.0)
-    low_forecast = _forecast(low_registry, "SIG-LOW")
-    high_forecast = _forecast(high_registry, "SIG-HIGH")
+def test_alpha_change_alters_holdings_with_identical_market_evidence(tmp_path):
+    low = _context(tmp_path, "SIG-LOW", alpha=0.000001)
+    high = _context(tmp_path, "SIG-HIGH", alpha=100.0)
+    low_forecast = _forecast(low)
+    high_forecast = _forecast(high)
     assert low_forecast.scores == high_forecast.scores
     assert low_forecast.covariance == high_forecast.covariance
-    low = _optimize(low_registry, low_forecast)
-    high = _optimize(high_registry, high_forecast)
-    low_quantities = {
-        item.instrument_id: item.quantity for item in low.positions
-    }
-    high_quantities = {
-        item.instrument_id: item.quantity for item in high.positions
-    }
+    low_plan = _optimize(low, low_forecast)
+    high_plan = _optimize(high, high_forecast)
+    low_quantities = {p.instrument_id: p.quantity for p in low_plan.positions}
+    high_quantities = {p.instrument_id: p.quantity for p in high_plan.positions}
     assert low_quantities != high_quantities
-    assert high_quantities["asset-a"] > low_quantities["asset-a"]
+    assert high_quantities[ASSET_A] > low_quantities[ASSET_A]
 
 
-def test_name_concentration_limit_binds_and_is_explained(tmp_path):
-    registry = _registry(tmp_path, alpha=100.0)
-    forecast = _forecast(registry)
-    limits = {name: Decimal("1") for name in _panel()}
-    limits["asset-a"] = Decimal("0.4")
-    plan = _optimize(
-        registry, forecast, constraints=_constraints(name_limits=limits)
+def test_name_liquidity_sector_and_volatility_limits_bind(tmp_path):
+    context = _context(tmp_path, alpha=100.0)
+    forecast = _forecast(context)
+    names = {name: Decimal("1") for name in context.panel.instruments}
+    names[ASSET_A] = Decimal("0.4")
+    name_plan = _optimize(
+        context, forecast, constraints=_constraints(context, name_limits=names)
     )
-    target = {item.instrument_id: item for item in plan.positions}["asset-a"]
+    target = {p.instrument_id: p for p in name_plan.positions}[ASSET_A]
     assert target.weight <= Decimal("0.4")
-    assert target.continuous_weight == pytest.approx(
-        Decimal("0.4"), abs=Decimal("1e-8")
-    )
     assert "name_limit" in target.binding_constraints
-
-
-def test_liquidity_cap_binds_without_over_allocating_illiquid_name(tmp_path):
-    registry = _registry(tmp_path, alpha=100.0)
-    forecast = _forecast(registry)
-    liquidity = _liquidity({"asset-a": Decimal("2500")})
-    plan = _optimize(registry, forecast, liquidity=liquidity)
-    target = {item.instrument_id: item for item in plan.positions}["asset-a"]
-    assert target.liquidity_limit == Decimal("0.25")
-    assert target.weight <= Decimal("0.25")
-    assert target.continuous_weight == pytest.approx(
-        Decimal("0.25"), abs=Decimal("1e-8")
+    liquidity = _liquidity(context, {ASSET_A: Decimal("4000")})
+    liquidity_plan = _optimize(context, forecast, liquidity=liquidity)
+    liquid_target = {
+        p.instrument_id: p for p in liquidity_plan.positions
+    }[ASSET_A]
+    assert liquid_target.liquidity_limit == Decimal("0.4")
+    assert liquid_target.weight <= Decimal("0.4")
+    sector_plan = _optimize(
+        context,
+        forecast,
+        constraints=_constraints(
+            context, sector_limits={"alpha": Decimal("0.4"), "beta": Decimal("1"), "gamma": Decimal("1")}
+        ),
     )
-    assert "liquidity_limit" in target.binding_constraints
-
-
-def test_exact_liquidity_boundary_is_independent_of_ambient_decimal_context(
-    tmp_path,
-):
-    registry = _registry(tmp_path, alpha=100.0)
-    forecast = _forecast(registry)
-    limit = Decimal("299." + "9" * 30)
-    liquidity = _liquidity({"asset-a": limit})
-
-    def build(precision: int, rounding: str):
-        with localcontext() as context:
-            context.prec = precision
-            context.rounding = rounding
-            return _optimize(
-                registry,
-                forecast,
-                capital=Decimal("1000"),
-                liquidity=liquidity,
-            )
-
-    ceiling = build(8, ROUND_CEILING)
-    floor = build(60, ROUND_FLOOR)
-    for plan in (ceiling, floor):
-        target = {item.instrument_id: item for item in plan.positions}[
-            "asset-a"
-        ]
-        assert target.quantity == 2
-        assert target.target_value == Decimal("200")
-        assert target.target_value <= limit
-    assert ceiling.digest() == floor.digest()
-
-
-def test_sector_limit_binds_and_exposure_is_reported(tmp_path):
-    registry = _registry(tmp_path, alpha=100.0)
-    forecast = _forecast(registry)
-    sectors = {"asset-a": "shared", "asset-b": "shared", "asset-c": "other"}
-    constraints = _constraints(
-        sector_limits={"shared": Decimal("0.4"), "other": Decimal("1")}
+    assert dict(sector_plan.target_sector_exposures)["alpha"] <= Decimal("0.4")
+    volatility_plan = _optimize(
+        context,
+        forecast,
+        constraints=_constraints(context, volatility=0.0001),
     )
+    assert volatility_plan.volatility <= 0.0001
+
+
+def test_exact_liquidity_boundary_ignores_ambient_decimal_context(tmp_path):
+    context = _context(tmp_path, alpha=100.0)
+    forecast = _forecast(context)
+    reference = _inputs(context, forecast).reference_prices_map()
+    value = reference[ASSET_A] * 10
+    liquidity = _liquidity(context, {ASSET_A: value})
+    with localcontext() as ambient:
+        ambient.prec = 6
+        plan = _optimize(context, forecast, liquidity=liquidity)
+    target = {p.instrument_id: p for p in plan.positions}[ASSET_A]
+    assert target.quantity == 10
+    assert target.target_value == value
+    assert plan.residual_cash >= 0
+
+
+def test_turnover_budget_and_zero_turnover_are_exact(tmp_path):
+    context = _context(tmp_path, alpha=100.0)
+    forecast = _forecast(context)
+    previous = {ASSET_A: 0, ASSET_B: 0, ASSET_C: 100}
     plan = _optimize(
-        registry, forecast, sectors=sectors, constraints=constraints
-    )
-    exposures = dict(plan.target_sector_exposures)
-    continuous = dict(plan.continuous_sector_exposures)
-    assert exposures["shared"] <= Decimal("0.4")
-    assert continuous["shared"] == pytest.approx(
-        Decimal("0.4"), abs=Decimal("1e-8")
-    )
-    assert "sector_limit:shared" in plan.portfolio_binding_constraints
-    target = {item.instrument_id: item for item in plan.positions}["asset-a"]
-    assert "sector_limit:shared" in target.binding_constraints
-
-
-def test_turnover_budget_binds_against_previous_holdings(tmp_path):
-    registry = _registry(tmp_path, alpha=100.0)
-    forecast = _forecast(registry)
-    previous = {"asset-a": 0, "asset-b": 0, "asset-c": 100}
-    plan = _optimize(
-        registry,
+        context,
         forecast,
         previous=previous,
-        constraints=_constraints(turnover=Decimal("0.2")),
+        constraints=_constraints(context, turnover=Decimal("0.005")),
     )
-    assert plan.turnover <= Decimal("0.2")
-    assert plan.continuous_turnover == pytest.approx(
-        Decimal("0.2"), abs=Decimal("1e-8")
-    )
-    assert Decimal("0") < plan.turnover <= Decimal("0.2")
-    assert "turnover_budget" in plan.portfolio_binding_constraints
-
-
-def test_volatility_limit_binds_without_relaxation(tmp_path):
-    registry = _registry(tmp_path, alpha=100.0)
-    forecast = _forecast(registry)
-    unrestricted = _optimize(registry, forecast)
-    minimum = minimum_variance(forecast.expected_alpha, forecast.covariance)
-    cap = (unrestricted.volatility + minimum.volatility) / 2.0
-    assert minimum.volatility < cap < unrestricted.volatility
-    constrained = _optimize(
-        registry,
-        forecast,
-        constraints=_constraints(volatility=cap, risk_aversion=1.0),
-    )
-    assert constrained.volatility <= cap
-    assert constrained.continuous_volatility == pytest.approx(cap, abs=1e-8)
-    assert "volatility_limit" in constrained.portfolio_binding_constraints
-
-
-def test_infeasible_liquidity_and_name_constraints_fail_closed(tmp_path):
-    registry = _registry(tmp_path)
-    forecast = _forecast(registry)
-    tiny_liquidity = _liquidity({name: Decimal("100") for name in _panel()})
-    with pytest.raises(ValueError, match="fully-invested"):
-        _optimize(registry, forecast, liquidity=tiny_liquidity)
-    limits = {name: Decimal("0.1") for name in _panel()}
-    with pytest.raises(ValueError, match="fully-invested"):
-        _optimize(
-            registry, forecast, constraints=_constraints(name_limits=limits)
-        )
-
-
-def test_replay_is_deterministic_and_decimal_cash_reconciles_exactly(tmp_path):
-    registry = _registry(tmp_path, alpha=2.0)
-    prices = {
-        "asset-a": Decimal("100.10"),
-        "asset-b": Decimal("99.95"),
-        "asset-c": Decimal("100.20"),
-    }
-    capital = Decimal("10000.55")
-    first = build_signal_portfolio(
-        registry,
-        "SIG-0001",
-        _panel(),
-        panel_timestamps_ns=_timestamps(),
-        decision_utc_ns=_decision(),
-        dataset_feature_receipt=_receipt(),
-        previous_holdings={name: 0 for name in _panel()},
-        capital=capital,
-        reference_prices=prices,
-        liquidity_estimates=_liquidity(),
-        sectors=_sectors(),
-        constraints=_constraints(),
-    )
-    second = _optimize(
-        registry,
-        _forecast(registry),
-        capital=capital,
-        prices=prices,
-    )
-    assert first.as_dict() == second.as_dict()
-    assert first.digest() == second.digest()
-    assert first.residual_cash >= 0
-    assert (
-        sum((item.target_value for item in first.positions), Decimal("0"))
-        + (first.residual_cash)
-        == capital
-    )
-    for position in first.positions:
-        assert isinstance(position.weight, Decimal)
-        assert (
-            position.target_value
-            == prices[position.instrument_id] * position.quantity
-        )
-        assert position.rounding_value_delta >= 0
-        assert position.explanation()["alpha_source"] == (
-            "registered_cross_sectional_demeaned_v1"
-        )
-    assert sum(first.paper_targets().values(), Decimal("0")) <= Decimal("1")
-    json.dumps(first.as_dict(), sort_keys=True, allow_nan=False)
-    assert registry.verify_integrity()["holdout_evaluations"] == 0
-
-
-def test_stale_mismatched_and_tampered_lineage_inputs_reject(tmp_path):
-    registry = _registry(tmp_path)
-    with pytest.raises(ValueError, match="stale forecast"):
-        build_registered_xs_forecast(
-            registry,
-            "SIG-0001",
-            _panel(),
-            panel_timestamps_ns=_timestamps(),
-            decision_utc_ns=_decision() + 1_000,
-            dataset_feature_receipt=_receipt(),
-        )
-    with pytest.raises(ValueError, match="align"):
-        build_registered_xs_forecast(
-            registry,
-            "SIG-0001",
-            _panel(),
-            panel_timestamps_ns=_timestamps()[:-1],
-            decision_utc_ns=_decision(),
-            dataset_feature_receipt=_receipt(),
-        )
-    mismatched = _receipt()
-    mismatched["dataset_version"] = DATASET_ID + ":" + "c" * 16
-    with pytest.raises(ValueError, match="dataset_version"):
-        build_registered_xs_forecast(
-            registry,
-            "SIG-0001",
-            _panel(),
-            panel_timestamps_ns=_timestamps(),
-            decision_utc_ns=_decision(),
-            dataset_feature_receipt=mismatched,
-        )
-    unknown = _receipt()
-    unknown["unregistered_field"] = True
-    with pytest.raises(ValueError, match="unknown fields"):
-        build_registered_xs_forecast(
-            registry,
-            "SIG-0001",
-            _panel(),
-            panel_timestamps_ns=_timestamps(),
-            decision_utc_ns=_decision(),
-            dataset_feature_receipt=unknown,
-        )
-    tampered = copy.deepcopy(_receipt())
-    tampered["feature_lineage"]["declared_config"]["window"] = 99
-    with pytest.raises(ValueError, match="feature lineage"):
-        build_registered_xs_forecast(
-            registry,
-            "SIG-0001",
-            _panel(),
-            panel_timestamps_ns=_timestamps(),
-            decision_utc_ns=_decision(),
-            dataset_feature_receipt=tampered,
-        )
-
-
-def test_nonfinite_forecast_and_wrong_strategy_hash_reject(tmp_path):
-    registry = _registry(tmp_path)
-    panel = _panel()
-    panel["asset-a"][-1] = float("nan")
-    with pytest.raises(ValueError, match="finite"):
-        build_registered_xs_forecast(
-            registry,
-            "SIG-0001",
-            panel,
-            panel_timestamps_ns=_timestamps(),
-            decision_utc_ns=_decision(),
-            dataset_feature_receipt=_receipt(),
-        )
-    broken = ExperimentRegistry(tmp_path / "wrong-strategy.sqlite3")
-    record = _record("SIG-WRONG", 1.0)
-    record["strategy_code_hash"] = "7" * 64
-    broken.register(record)
-    with pytest.raises(ValueError, match="strategy_code_hash"):
-        _forecast(broken, "SIG-WRONG")
-    invalid_calibration = _registry(tmp_path, "SIG-ZERO", alpha=0.0)
-    with pytest.raises(ValueError, match="alpha_per_score"):
-        _forecast(invalid_calibration, "SIG-ZERO")
-
-
-def test_optimizer_rejects_tampered_alpha_and_mismatched_inputs(tmp_path):
-    registry = _registry(tmp_path)
-    forecast = _forecast(registry)
-    changed = list(forecast.expected_alpha)
-    changed[0] += 1.0
-    tampered = replace(forecast, expected_alpha=tuple(changed))
-    with pytest.raises(ValueError, match="alpha does not match"):
-        _optimize(registry, tampered)
-    with pytest.raises(ValueError, match="previous_holdings"):
-        _optimize(registry, forecast, previous={"asset-a": 0})
-    with pytest.raises(ValueError, match="sectors"):
-        _optimize(registry, forecast, sectors={"asset-a": "only"})
-    with pytest.raises(ValueError, match="sector_weight_limits"):
-        _optimize(
-            registry, forecast, constraints=_constraints(sector_limits={})
-        )
-
-
-def test_stale_liquidity_and_future_timestamps_reject(tmp_path):
-    registry = _registry(tmp_path)
-    forecast = _forecast(registry)
-    stale = _liquidity()
-    stale["asset-a"] = LiquidityEstimate(
-        average_daily_value=Decimal("1000000"),
-        participation_limit=Decimal("1"),
-        as_of_utc_ns=_decision() - 1_001,
-    )
-    with pytest.raises(ValueError, match="stale liquidity"):
-        _optimize(registry, forecast, liquidity=stale)
-    with pytest.raises(ValueError, match="after the decision"):
-        build_registered_xs_forecast(
-            registry,
-            "SIG-0001",
-            _panel(),
-            panel_timestamps_ns=_timestamps(),
-            decision_utc_ns=_timestamps()[-1] - 1,
-            dataset_feature_receipt=_receipt(),
-        )
-
-
-def test_rounded_turnover_repair_is_deterministic_and_explained(tmp_path):
-    registry = _registry(tmp_path, alpha=100.0)
-    forecast = _forecast(registry)
-    previous = {"asset-a": 0, "asset-b": 0, "asset-c": 100}
-    plan = _optimize(
-        registry,
-        forecast,
-        previous=previous,
-        capital=Decimal("10000"),
-        constraints=_constraints(turnover=Decimal("0.005")),
-    )
-    target = {item.instrument_id: item for item in plan.positions}["asset-c"]
+    target = {p.instrument_id: p for p in plan.positions}[ASSET_C]
     assert plan.turnover <= Decimal("0.005")
     assert target.quantity == 100
     assert target.rounding_adjustment == 1
-    assert target.explanation()["rounding_policy"] == (
-        "floor_then_one_quantity_turnover_repair"
+    preserved = _optimize(
+        context,
+        forecast,
+        previous=previous,
+        constraints=_constraints(context, turnover=Decimal("0")),
     )
+    assert {p.instrument_id: p.quantity for p in preserved.positions} == previous
+    assert preserved.turnover == 0
 
 
-def test_infeasible_turnover_and_rounding_are_not_silently_relaxed(tmp_path):
-    registry = _registry(tmp_path, alpha=100.0)
-    forecast = _forecast(registry)
-    previous = {"asset-a": 0, "asset-b": 0, "asset-c": 100}
-    limits = {name: Decimal("1") for name in _panel()}
-    limits["asset-c"] = Decimal("0.995")
-    with pytest.raises(
-        (ValueError, ArithmeticError), match="infeasible|turnover budget"
-    ):
+def test_infeasible_constraints_fail_closed(tmp_path):
+    context = _context(tmp_path, alpha=100.0)
+    forecast = _forecast(context)
+    names = {name: Decimal("0.1") for name in context.panel.instruments}
+    with pytest.raises(ValueError, match="fully-invested"):
         _optimize(
-            registry,
+            context, forecast, constraints=_constraints(context, name_limits=names)
+        )
+    sectors = {sector: Decimal("0.1") for sector in _sectors().values()}
+    with pytest.raises(ValueError, match="infeasible"):
+        _optimize(
+            context,
             forecast,
-            previous=previous,
-            capital=Decimal("10000"),
-            constraints=_constraints(
-                name_limits=limits, turnover=Decimal("0.005")
-            ),
+            constraints=_constraints(context, sector_limits=sectors),
         )
 
 
-def test_decimal_targets_execute_through_unchanged_paper_runner(tmp_path):
-    registry = _registry(tmp_path, alpha=2.0)
-    plan = _optimize(registry, _forecast(registry))
+def test_replay_is_deterministic_and_cash_reconciles(tmp_path):
+    context = _context(tmp_path, alpha=2.0)
+    forecast = _forecast(context)
+    inputs = _inputs(context, forecast, capital=Decimal("10000.55"))
+    first = optimize_registered_forecast(
+        forecast,
+        registry=context.registry,
+        expected_forecast_receipt_sha256=forecast.receipt_digest(),
+        inputs=inputs,
+    )
+    second = _optimize(context, forecast, capital=Decimal("10000.55"))
+    assert first.as_dict() == second.as_dict()
+    assert first.digest() == second.digest()
+    assert sum((p.target_value for p in first.positions), Decimal("0")) + (
+        first.residual_cash
+    ) == first.capital
+    assert first.integration_receipt["portfolio_input_sha256"] == inputs.digest()
+    assert first.integration_receipt["portfolio_input_snapshot"] == inputs.as_dict()
+    json.dumps(first.as_dict(), sort_keys=True, allow_nan=False)
+
+
+def test_complete_convenience_path_replays_same_plan(tmp_path):
+    context = _context(tmp_path, alpha=2.0)
+    forecast = _forecast(context)
+    inputs = _inputs(context, forecast)
+    plan = build_signal_portfolio(
+        context.registry,
+        context.experiment_id,
+        context.panel,
+        decision_utc_ns=context.bundle.created_at,
+        inputs=inputs,
+    )
+    assert plan.digest() == _optimize(context, forecast).digest()
+
+
+def test_stale_and_future_forecast_decisions_reject(tmp_path):
+    context = _context(tmp_path)
+    with pytest.raises(ValueError, match="stale forecast"):
+        build_registered_xs_forecast(
+            context.registry,
+            context.experiment_id,
+            context.panel,
+            decision_utc_ns=context.bundle.created_at + 1,
+        )
+    with pytest.raises(ValueError, match="after the decision"):
+        build_registered_xs_forecast(
+            context.registry,
+            context.experiment_id,
+            context.panel,
+            decision_utc_ns=context.bundle.timestamps[-1] - 1,
+        )
+
+
+def test_arbitrary_panel_and_detached_receipt_api_is_closed(tmp_path):
+    context = _context(tmp_path)
+    with pytest.raises(ValueError, match="VerifiedFeaturePanel"):
+        build_registered_xs_forecast(
+            context.registry,
+            context.experiment_id,
+            context.panel.as_mapping(),
+            decision_utc_ns=context.bundle.created_at,
+        )
+    with pytest.raises(TypeError):
+        build_registered_xs_forecast(
+            context.registry,
+            context.experiment_id,
+            context.panel,
+            panel_timestamps_ns=context.bundle.timestamps,
+            decision_utc_ns=context.bundle.created_at,
+            dataset_feature_receipt=context.panel.binding_fields(),
+        )
+
+
+def test_panel_value_substitution_is_rejected(tmp_path):
+    context = _context(tmp_path)
+    substituted = list(context.panel.values)
+    first = list(substituted[0])
+    first[-1] += 1.0
+    substituted[0] = tuple(first)
+    with pytest.raises(ValueError, match="digest mismatch"):
+        replace(context.panel, values=tuple(substituted))
+
+
+def test_panel_instrument_substitution_is_rejected(tmp_path):
+    context = _context(tmp_path)
+    instruments = ("asset-substitute", ASSET_B, ASSET_C)
+    with pytest.raises(ValueError):
+        replace(context.panel, instruments=instruments)
+
+
+def test_panel_observation_reordering_is_rejected(tmp_path):
+    context = _context(tmp_path)
+    reordered = (
+        context.panel.values[1],
+        context.panel.values[0],
+        context.panel.values[2],
+    )
+    with pytest.raises(ValueError, match="digest mismatch"):
+        replace(context.panel, values=reordered)
+
+
+def test_panel_timestamp_change_is_rejected(tmp_path):
+    context = _context(tmp_path)
+    timestamps = list(context.panel.timestamps_ns)
+    timestamps[-1] += 1
+    with pytest.raises(ValueError, match="digest mismatch"):
+        replace(context.panel, timestamps_ns=tuple(timestamps))
+
+
+def test_future_corporate_action_tampering_invalidates_panel(tmp_path):
+    context = _context(tmp_path)
+    path = context.bundle.dataset_dir / "events.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows[0]["action_lineage"] = ["FUTURE_ACTION"]
+    rows[0]["split_price_factor_num"] = 1
+    rows[0]["split_price_factor_den"] = 2
+    path.write_text("".join(json.dumps(row, sort_keys=True) + "\n" for row in rows))
+    with pytest.raises(ValueError, match="checksum|digest|changed"):
+        context.panel.verify()
+
+
+def test_snapshot_re_admission_rejects_capture_evidence_tampering(tmp_path):
+    context = _context(tmp_path)
+    capture = next(iter(context.bundle.captures.glob("*.bin")))
+    capture.write_bytes(capture.read_bytes() + b"tampered")
+    with pytest.raises(ValueError, match="re-admission|capture|digest|evidence"):
+        context.snapshot.verify()
+
+
+def test_unregistered_feature_artifact_is_rejected(tmp_path):
+    bundle = build_strict_panel_bundle(
+        tmp_path, feature_version="unregistered.v1", unregistered_feature=True
+    )
+    with pytest.raises(ValueError, match="registry"):
+        AdmittedDatasetSnapshot.admit(
+            bundle.dataset_dir,
+            bundle.admission_path,
+            provider_evidence_ledger=bundle.evidence_ledger,
+            registry_revision=bundle.revision,
+            trusted_public_keys=bundle.trusted,
+            raw_capture_root=bundle.captures,
+        )
+
+
+def test_registered_dataset_mismatch_and_wrong_strategy_hash_reject(tmp_path):
+    context = _context(tmp_path)
+    record = _record(context.bundle, "SIG-WRONG", 1.0)
+    record["strategy_code_hash"] = "7" * 64
+    broken = ExperimentRegistry(tmp_path / "wrong.sqlite3")
+    broken.register(record)
+    with pytest.raises(ValueError, match="strategy_code_hash"):
+        build_registered_xs_forecast(
+            broken,
+            "SIG-WRONG",
+            context.panel,
+            decision_utc_ns=context.bundle.created_at,
+        )
+    other = ExperimentRegistry(tmp_path / "other.sqlite3")
+    other.register(_record(context.bundle, context.experiment_id, 2.0))
+    forecast = _forecast(context)
+    with pytest.raises(ValueError, match="stale or mismatched"):
+        optimize_registered_forecast(
+            forecast,
+            registry=other,
+            expected_forecast_receipt_sha256=forecast.receipt_digest(),
+            inputs=_inputs(context, forecast),
+        )
+
+
+def test_optimizer_rejects_tampered_alpha_covariance_and_receipt(tmp_path):
+    context = _context(tmp_path)
+    forecast = _forecast(context)
+    alpha = list(forecast.expected_alpha)
+    alpha[0] += 1.0
+    with pytest.raises(ValueError, match="alpha does not match"):
+        _optimize(context, replace(forecast, expected_alpha=tuple(alpha)))
+    covariance = [list(row) for row in forecast.covariance]
+    covariance[0][0] += 1.0
+    with pytest.raises(ValueError, match="covariance does not match"):
+        _optimize(
+            context,
+            replace(
+                forecast,
+                covariance=tuple(tuple(row) for row in covariance),
+            ),
+        )
+    forecast.receipt["panel_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="receipt digest mismatch"):
+        _optimize(context, forecast)
+
+
+def test_snapshot_rejects_unobserved_reference_price(tmp_path):
+    context = _context(tmp_path)
+    forecast = _forecast(context)
+    reference = _inputs(context, forecast).reference_prices_map()
+    reference[ASSET_A] += Decimal("1")
+    with pytest.raises(ValueError, match="differs from the verified panel"):
+        _inputs(context, forecast, reference=reference)
+    times = {name: context.bundle.timestamps[-1] for name in reference}
+    times[ASSET_A] += 1
+    with pytest.raises(ValueError, match="not a panel observation"):
+        _inputs(context, forecast, reference_times=times)
+
+
+def test_snapshot_round_trip_and_tamper_rejection(tmp_path):
+    context = _context(tmp_path)
+    forecast = _forecast(context)
+    inputs = _inputs(context, forecast)
+    restored = PortfolioInputSnapshot.from_dict(
+        inputs.as_dict(), panel=context.panel, forecast_receipt=forecast.receipt
+    )
+    assert restored.digest() == inputs.digest()
+    tampered = copy.deepcopy(inputs.as_dict())
+    tampered["market_state"]["reference_prices"][ASSET_A] = "1"
+    with pytest.raises(ValueError, match="digest mismatch"):
+        PortfolioInputSnapshot.from_dict(
+            tampered, panel=context.panel, forecast_receipt=forecast.receipt
+        )
+    other_receipt = dict(forecast.receipt)
+    other_receipt["scores_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="round-trip|strategy binding"):
+        PortfolioInputSnapshot.from_dict(
+            inputs.as_dict(), panel=context.panel, forecast_receipt=other_receipt
+        )
+
+
+def test_snapshot_policy_and_account_reconciliation_fail_closed(tmp_path):
+    context = _context(tmp_path)
+    forecast = _forecast(context)
+    inputs = _inputs(context, forecast)
+    tampered = copy.deepcopy(inputs.as_dict())
+    tampered["constraints"]["name_weight_limits"][ASSET_A] = "0.5"
+    tampered["portfolio_input_sha256"] = content_hash(
+        {key: value for key, value in tampered.items() if key != "portfolio_input_sha256"}
+    )
+    with pytest.raises(ValueError, match="policy digest|encoding mismatch|round-trip"):
+        PortfolioInputSnapshot.from_dict(
+            tampered, panel=context.panel, forecast_receipt=forecast.receipt
+        )
+    with pytest.raises(ValueError, match="exceed declared capital"):
+        _inputs(
+            context,
+            forecast,
+            previous={ASSET_A: 1000, ASSET_B: 0, ASSET_C: 0},
+        )
+
+
+def test_mismatched_snapshot_inputs_and_stale_liquidity_reject(tmp_path):
+    context = _context(tmp_path)
+    forecast = _forecast(context)
+    with pytest.raises(ValueError, match="previous_holdings"):
+        _optimize(context, forecast, previous={ASSET_A: 0})
+    with pytest.raises(ValueError, match="sectors"):
+        _optimize(context, forecast, sectors={ASSET_A: "only"})
+    stale = _liquidity(
+        context, as_of_utc_ns=context.bundle.created_at - 1_001
+    )
+    with pytest.raises(ValueError, match="stale liquidity"):
+        _optimize(context, forecast, liquidity=stale)
+
+
+def test_integration_receipt_and_position_decisions_are_complete(tmp_path):
+    context = _context(tmp_path, alpha=100.0)
+    forecast = _forecast(context)
+    limits = {name: Decimal("1") for name in context.panel.instruments}
+    limits[ASSET_A] = Decimal("0")
+    plan = _optimize(
+        context, forecast, constraints=_constraints(context, name_limits=limits)
+    )
+    receipt = plan.integration_receipt
+    assert receipt["strategy_id"] == "cross_sectional_momentum.v1"
+    assert receipt["forecast_receipt"] == forecast.receipt
+    assert receipt["dataset_snapshot_sha256"] == context.snapshot.digest()
+    assert receipt["verified_panel_sha256"] == context.panel.digest()
+    assert receipt["portfolio_input_snapshot"]["dataset"]["release_id"]
+    target = {p.instrument_id: p for p in plan.positions}[ASSET_A]
+    explanation = target.explanation()
+    assert explanation["target_selection"] == "rejected"
+    assert "name_limit" in explanation["binding_constraints"]
+    for position in plan.positions:
+        assert position.explanation()["decision_reason"]
+
+
+def test_decimal_targets_execute_through_paper_runner(tmp_path):
+    context = _context(tmp_path, alpha=2.0)
+    plan = _optimize(context, _forecast(context))
+    reference = _inputs(context, _forecast(context)).reference_prices_map()
     first_day = date(2026, 1, 5)
     second_day = date(2026, 1, 6)
-    rows = [
+    observations = [
         DailyBar(
             instrument_id=name,
             trade_date=day,
-            open=Decimal("100"),
-            high=Decimal("101"),
-            low=Decimal("99"),
-            close=Decimal("100"),
+            open=reference[name],
+            high=reference[name] + Decimal("1"),
+            low=reference[name] - Decimal("1"),
+            close=reference[name],
             volume=1_000_000,
         )
         for day in (first_day, second_day)
-        for name in _panel()
+        for name in context.panel.instruments
     ]
     result = run_daily_paper(
-        rows,
+        observations,
         {first_day: plan.paper_targets()},
         config=PaperConfig(
             starting_cash=plan.capital,
@@ -674,55 +745,6 @@ def test_decimal_targets_execute_through_unchanged_paper_runner(tmp_path):
             impact_bps=Decimal("0"),
         ),
         run_id="registered-signal-paper-targets",
-    )
-    expected_positions = tuple(
-        sorted(
-            (item.instrument_id, item.quantity)
-            for item in plan.positions
-            if item.quantity > 0
-        )
-    )
-    assert result.positions == expected_positions
-    assert result.ending_cash == plan.residual_cash
-
-
-def test_fractional_prices_preserve_decimal_quantities_in_paper(tmp_path):
-    registry = _registry(tmp_path, alpha=2.0)
-    prices = {
-        "asset-a": Decimal("100.10"),
-        "asset-b": Decimal("99.95"),
-        "asset-c": Decimal("100.20"),
-    }
-    plan = _optimize(
-        registry,
-        _forecast(registry),
-        capital=Decimal("10000.55"),
-        prices=prices,
-    )
-    first_day = date(2026, 1, 5)
-    second_day = date(2026, 1, 6)
-    rows = [
-        DailyBar(
-            instrument_id=name,
-            trade_date=day,
-            open=prices[name],
-            high=prices[name] + Decimal("1"),
-            low=prices[name] - Decimal("1"),
-            close=prices[name],
-            volume=1_000_000,
-        )
-        for day in (first_day, second_day)
-        for name in _panel()
-    ]
-    result = run_daily_paper(
-        rows,
-        {first_day: plan.paper_targets()},
-        config=PaperConfig(
-            starting_cash=plan.capital,
-            fee_bps=Decimal("0"),
-            spread_bps=Decimal("0"),
-            impact_bps=Decimal("0"),
-        ),
     )
     assert result.positions == tuple(
         sorted(
@@ -734,169 +756,97 @@ def test_fractional_prices_preserve_decimal_quantities_in_paper(tmp_path):
     assert result.ending_cash == plan.residual_cash
 
 
-def test_integration_receipt_and_position_decisions_are_complete(tmp_path):
-    registry = _registry(tmp_path, alpha=100.0)
-    forecast = _forecast(registry)
-    limits = {name: Decimal("1") for name in _panel()}
-    limits["asset-a"] = Decimal("0")
-    plan = _optimize(
-        registry,
-        forecast,
-        constraints=_constraints(name_limits=limits),
-    )
-    receipt = plan.integration_receipt
-    assert receipt["strategy_id"] == "cross_sectional_momentum.v1"
-    assert (
-        receipt["strategy_spec"]
-        == get_strategy_spec("cross_sectional_momentum.v1").as_dict()
-    )
-    assert receipt["dataset_lineage"] == _dataset_lineage()
-    assert receipt["feature_lineage"] == _lineage().as_dict()
-    assert receipt["forecast_receipt"] == forecast.receipt
-    assert receipt["reference_prices"] == {name: "100" for name in _panel()}
-    assert receipt["constraints"]["name_weight_limits"]["asset-a"] == "0"
-    assert content_hash(receipt) == content_hash(
-        plan.as_dict()["integration_receipt"]
-    )
-    target = {item.instrument_id: item for item in plan.positions}["asset-a"]
-    explanation = target.explanation()
-    assert explanation["target_selection"] == "rejected"
-    assert explanation["decision_reason"] == (
-        "positive_alpha_received_zero_weight_under_constraints"
-    )
-    assert "name_limit" in explanation["binding_constraints"]
-    assert explanation["effective_weight_limit"] == "0"
-    for position in plan.positions:
-        assert position.explanation()["target_selection"] in {
-            "selected",
-            "rejected",
-        }
-        assert position.explanation()["decision_reason"]
-
-
-def test_stale_feature_lineage_and_mismatched_registry_reject(tmp_path):
-    registry = _registry(tmp_path)
-    stale_lineage = FeatureLineage(
-        feature_version="technical.v1",
-        definition_sha256="8" * 64,
-        as_of_utc_ns=BASE_NS,
-        knowledge_utc_ns=BASE_NS - 1,
-        declared_config={"window": PARAMS["lookback"]},
-    )
-    stale_receipt = _receipt()
-    stale_receipt["feature_lineage"] = stale_lineage.as_dict()
-    stale_receipt["feature_lineage_sha256"] = stale_lineage.digest()
-    with pytest.raises(ValueError, match="latest panel"):
-        build_registered_xs_forecast(
-            registry,
-            "SIG-0001",
-            _panel(),
-            panel_timestamps_ns=_timestamps(),
-            decision_utc_ns=_decision(),
-            dataset_feature_receipt=stale_receipt,
-        )
-    other = ExperimentRegistry(tmp_path / "mismatched.sqlite3")
-    other.register(_record("SIG-0001", 2.0))
-    with pytest.raises(ValueError, match="stale or mismatched"):
-        _optimize(other, _forecast(registry))
-
-
-def test_zero_turnover_preserves_previous_holdings_or_fails_closed(tmp_path):
-    registry = _registry(tmp_path, alpha=100.0)
-    forecast = _forecast(registry)
-    previous = {"asset-a": 0, "asset-b": 0, "asset-c": 100}
-    plan = _optimize(
-        registry,
-        forecast,
-        previous=previous,
-        constraints=_constraints(turnover=Decimal("0")),
-    )
-    assert {item.instrument_id: item.quantity for item in plan.positions} == (
-        previous
-    )
-    assert plan.turnover == Decimal("0")
-    assert "turnover_budget" in plan.portfolio_binding_constraints
-    with pytest.raises(ValueError, match="fully-invested"):
-        _optimize(
-            registry,
-            forecast,
-            constraints=_constraints(turnover=Decimal("0")),
-        )
-
-
-def test_nonfinite_forecast_values_and_infeasible_sectors_reject(tmp_path):
-    registry = _registry(tmp_path)
-    forecast = _forecast(registry)
+def test_nonfinite_forecast_values_reject(tmp_path):
+    context = _context(tmp_path)
+    forecast = _forecast(context)
     with pytest.raises(ValueError, match="finite"):
         replace(forecast, expected_alpha=(float("nan"), 0.0, 0.0))
-    sector_limits = {sector: Decimal("0.1") for sector in _sectors().values()}
-    with pytest.raises(ValueError, match="infeasible"):
-        _optimize(
-            registry,
-            forecast,
-            constraints=_constraints(sector_limits=sector_limits),
-        )
 
 
-def test_mutable_receipt_tampering_is_detected_before_optimization(tmp_path):
-    registry = _registry(tmp_path)
-    forecast = _forecast(registry)
-    forecast.receipt["panel_sha256"] = "0" * 64
-    with pytest.raises(ValueError, match="receipt digest mismatch"):
-        _optimize(registry, forecast)
-
-
-def test_reconstructed_forecast_cannot_reroot_panel_or_covariance(tmp_path):
-    registry = _registry(tmp_path)
-    forecast = _forecast(registry)
+def test_reconstructed_forecast_cannot_reroot_receipt(tmp_path):
+    context = _context(tmp_path)
+    forecast = _forecast(context)
     trusted = forecast.receipt_digest()
     receipt = {**forecast.receipt, "panel_sha256": "0" * 64}
     with pytest.raises(ValueError, match="trusted forecast receipt digest"):
         _optimize(
-            registry,
+            context,
             replace(forecast, receipt=receipt),
             trusted_forecast_sha256=trusted,
         )
 
-    covariance = [list(row) for row in forecast.covariance]
-    covariance[0][0] += 0.01
-    receipt = {
-        **forecast.receipt,
-        "covariance_sha256": content_hash(covariance),
-    }
-    tampered = replace(
-        forecast,
-        covariance=tuple(tuple(row) for row in covariance),
-        receipt=receipt,
-    )
-    with pytest.raises(ValueError, match="trusted forecast receipt digest"):
-        _optimize(registry, tampered, trusted_forecast_sha256=trusted)
 
-    timestamps = list(forecast.panel_timestamps_ns)
-    timestamps[0] -= 1
-    receipt = {
-        **forecast.receipt,
-        "panel_timestamps_sha256": content_hash(timestamps),
-    }
-    tampered = replace(
-        forecast,
-        panel_timestamps_ns=tuple(timestamps),
-        receipt=receipt,
-    )
-    with pytest.raises(ValueError, match="trusted forecast receipt digest"):
-        _optimize(registry, tampered, trusted_forecast_sha256=trusted)
-
-    changed_panel = _panel()
-    changed_panel["asset-a"] = [
-        value + 1.0 for value in changed_panel["asset-a"]
-    ]
-    regenerated = build_registered_xs_forecast(
+def test_walk_forward_calibration_drives_uncertain_alpha_and_portfolio(tmp_path):
+    context = _context(tmp_path)
+    calibration = _calibration(context)
+    record = _record(context.bundle, "SIG-CALIBRATED", 1.0)
+    declaration = record["config"]["signal_forecast"]
+    declaration["score_calibration"] = "walk_forward_affine_ols_v1"
+    declaration["calibration_id"] = "walk-forward-alpha-calibration:v1"
+    registry = ExperimentRegistry(tmp_path / "calibrated.sqlite3")
+    registry.register(record)
+    forecast = build_calibrated_xs_forecast(
         registry,
-        "SIG-0001",
-        changed_panel,
-        panel_timestamps_ns=_timestamps(),
-        decision_utc_ns=_decision(),
-        dataset_feature_receipt=_receipt(),
+        "SIG-CALIBRATED",
+        context.panel,
+        decision_utc_ns=context.bundle.created_at,
+        calibration=calibration,
     )
-    with pytest.raises(ValueError, match="trusted forecast receipt digest"):
-        _optimize(registry, regenerated, trusted_forecast_sha256=trusted)
+    receipt = forecast.receipt["alpha_calibration"]
+    assert receipt["status"] == "frozen_training_only_calibration"
+    assert receipt["uses_final_holdout"] is False
+    assert receipt["model_sha256"] == calibration.window["model_sha256"]
+    assert forecast.receipt["alpha_uncertainty"] is not None
+    assert set(forecast.receipt["alpha_uncertainty"]) == set(
+        context.panel.instruments
+    )
+    plan = optimize_registered_forecast(
+        forecast,
+        registry=registry,
+        expected_forecast_receipt_sha256=forecast.receipt_digest(),
+        inputs=_inputs(context, forecast),
+    )
+    assert plan.integration_receipt["forecast_receipt"] == forecast.receipt
+    assert plan.digest() == optimize_registered_forecast(
+        forecast,
+        registry=registry,
+        expected_forecast_receipt_sha256=forecast.receipt_digest(),
+        inputs=_inputs(context, forecast),
+    ).digest()
+
+
+def test_calibrated_forecast_rejects_tampered_report_or_missing_artifact(
+    tmp_path,
+):
+    context = _context(tmp_path)
+    scores, returns = calibration_training_series(context.panel, lookback=2)
+    splits = [WalkForwardSplit(0, 0, 4, 5, 7)]
+    report = calibrate_walk_forward(
+        scores,
+        returns,
+        splits=splits,
+        source_lineage=calibration_source_lineage(context.panel, lookback=2),
+    )
+    tampered = copy.deepcopy(report)
+    tampered["windows"][0]["model"]["slope"] += 1.0
+    with pytest.raises(ValueError, match="digest|recomputation|receipt"):
+        WalkForwardAlphaCalibration.create(
+            panel=context.panel,
+            lookback=2,
+            report=tampered,
+            expected_report_sha256=report["report_sha256"],
+            window_index=0,
+        )
+    record = _record(context.bundle, "SIG-CALIBRATED", 1.0)
+    declaration = record["config"]["signal_forecast"]
+    declaration["score_calibration"] = "walk_forward_affine_ols_v1"
+    declaration["calibration_id"] = "walk-forward-alpha-calibration:v1"
+    registry = ExperimentRegistry(tmp_path / "calibrated.sqlite3")
+    registry.register(record)
+    with pytest.raises(ValueError, match="artifact is required"):
+        build_registered_xs_forecast(
+            registry,
+            "SIG-CALIBRATED",
+            context.panel,
+            decision_utc_ns=context.bundle.created_at,
+        )

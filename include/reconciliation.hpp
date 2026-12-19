@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nirnay {
@@ -53,6 +54,75 @@ struct ContractNoteTrade {
   int64_t net_cash_delta_paise = 0;
   std::string evidence_sha256;
 };
+
+class VerifiedContractNote;
+
+class QualifiedContractNoteVerifier {
+ public:
+  virtual ~QualifiedContractNoteVerifier() = default;
+  virtual bool Verify(const quant::ChargeSchedule& schedule,
+                      const ContractNoteTrade& trade,
+                      const std::string& source_artifact_id,
+                      const quant::BrokerChargeEvidence& evidence,
+                      std::string* error) const = 0;
+};
+
+class VerifiedContractNote {
+ public:
+  const ContractNoteTrade& trade() const noexcept {
+    return trade_;
+  }
+  const quant::ChargeSchedule& schedule() const noexcept {
+    return schedule_;
+  }
+  const quant::BrokerChargeEvidence& evidence() const noexcept {
+    return evidence_;
+  }
+  const std::string& source_artifact_id() const noexcept {
+    return source_artifact_id_;
+  }
+
+ private:
+  VerifiedContractNote(const quant::ChargeSchedule& schedule,
+                       const ContractNoteTrade& trade,
+                       std::string source_artifact_id,
+                       const quant::BrokerChargeEvidence& evidence)
+      : schedule_(schedule),
+        trade_(trade),
+        source_artifact_id_(std::move(source_artifact_id)),
+        evidence_(evidence) {
+  }
+
+  quant::ChargeSchedule schedule_;
+  ContractNoteTrade trade_;
+  std::string source_artifact_id_;
+  quant::BrokerChargeEvidence evidence_;
+
+  friend std::optional<VerifiedContractNote> VerifyContractNote(
+      const quant::ChargeSchedule& schedule,
+      const ContractNoteTrade& trade,
+      const std::string& source_artifact_id,
+      const quant::BrokerChargeEvidence& evidence,
+      const QualifiedContractNoteVerifier& verifier,
+      std::string* error);
+};
+
+bool ValidateExpectedAccountingCosts(const quant::CostBreakdown& costs,
+                                     std::string* error);
+
+bool ValidateAssessedContractNoteCharges(
+    const quant::ChargeSchedule& schedule,
+    const ContractNoteTrade& trade,
+    const quant::BrokerChargeEvidence& evidence,
+    std::string* error);
+
+std::optional<VerifiedContractNote> VerifyContractNote(
+    const quant::ChargeSchedule& schedule,
+    const ContractNoteTrade& trade,
+    const std::string& source_artifact_id,
+    const quant::BrokerChargeEvidence& evidence,
+    const QualifiedContractNoteVerifier& verifier,
+    std::string* error);
 
 struct SettlementKey {
   std::string legal_entity;
@@ -121,7 +191,7 @@ struct ReconciliationReport {
 
 ReconciliationReport Reconcile(
     const std::vector<ExpectedTrade>& expected_trades,
-    const std::vector<ContractNoteTrade>& contract_note_trades,
+    const std::vector<VerifiedContractNote>& contract_note_trades,
     const std::vector<SettlementStatementLine>& settlement_statement_lines,
     const std::vector<DpStatementLine>& dp_statement_lines);
 

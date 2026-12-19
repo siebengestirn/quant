@@ -72,7 +72,10 @@ run_pytest ci-security \
   tests/test_ci_security.py \
   tests/test_experiment_quarantine.py \
   tests/test_native_q_ci.py \
-  tests/test_supply_chain.py
+  tests/test_supply_chain.py \
+  tests/test_shell_entrypoints.py \
+  tests/test_test_density.py \
+  tests/test_evidence_manifest.py
 run_pytest clean-room tests/test_clean_room.py
 run_pytest release-bundle tests/test_release_bundle.py
 run_pytest release-state \

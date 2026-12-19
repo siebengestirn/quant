@@ -1,0 +1,107 @@
+{
+  "counting": {
+    "code_lines": "non_blank_physical_lines",
+    "native_tests": "static_native_check_and_test_invocations",
+    "python_tests": "active_static_test_functions_after_policy_deselection"
+  },
+  "groups": [
+    {
+      "code_extensions": [
+        ".py"
+      ],
+      "code_paths": [
+        "python/src",
+        "scripts"
+      ],
+      "counter": "python_tests",
+      "name": "python",
+      "test_extensions": [
+        ".py"
+      ],
+      "test_paths": [
+        "tests"
+      ]
+    },
+    {
+      "code_extensions": [
+        ".cpp",
+        ".hpp",
+        ".h"
+      ],
+      "code_paths": [
+        "src",
+        "include"
+      ],
+      "counter": "native_checks",
+      "name": "cpp",
+      "test_extensions": [
+        ".cpp",
+        ".hpp",
+        ".h"
+      ],
+      "test_paths": [
+        "tests"
+      ]
+    },
+    {
+      "code_extensions": [
+        ".q"
+      ],
+      "code_paths": [
+        "q"
+      ],
+      "counter": "python_tests",
+      "name": "q",
+      "test_extensions": [
+        ".py"
+      ],
+      "test_paths": [
+        "tests/test_kdbx.py"
+      ]
+    },
+    {
+      "code_extensions": [
+        ".sql",
+        ".cpp"
+      ],
+      "code_paths": [
+        "scripts/execution_roles.sql",
+        "src/execution.cpp",
+        "src/execution_migrations.cpp",
+        "src/database_clock.cpp"
+      ],
+      "counter": "native_checks",
+      "name": "postgresql",
+      "test_extensions": [
+        ".cpp"
+      ],
+      "test_paths": [
+        "tests/execution_tests.cpp",
+        "tests/database_clock_tests.cpp",
+        "tests/nirnay_runtime_tests.cpp",
+        "tests/accounting_tests.cpp",
+        "tests/financial_lifecycle_tests.cpp",
+        "tests/admission_tests.cpp",
+        "tests/exposure_tests.cpp"
+      ]
+    },
+    {
+      "code_extensions": [
+        ".sh"
+      ],
+      "code_paths": [
+        "scripts"
+      ],
+      "counter": "python_tests",
+      "name": "shell",
+      "test_extensions": [
+        ".py"
+      ],
+      "test_paths": [
+        "tests/test_shell_entrypoints.py"
+      ]
+    }
+  ],
+  "minimum_tests_per_100_code_lines": 1,
+  "schema_version": 1
+}

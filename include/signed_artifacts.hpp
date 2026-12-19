@@ -14,6 +14,8 @@ enum class ArtifactType {
   kRoutePermission,
   kInstrumentRegistryRelease,
   kRiskAuthorization,
+  kRuntimeDeployment,
+  kBrokerAccountSnapshot,
 };
 
 struct SignedArtifact {

@@ -67,7 +67,12 @@ def test_paper_targets_feed_daily_paper_runner():
     result = run_daily_paper(
         rows,
         targets,
-        config=PaperConfig(starting_cash=Decimal("10000")),
+        config=PaperConfig(
+            starting_cash=Decimal("10000"),
+            fee_bps=Decimal("0"),
+            spread_bps=Decimal("0"),
+            impact_bps=Decimal("0"),
+        ),
         run_id="paper-integration",
     )
     assert result.positions

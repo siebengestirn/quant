@@ -209,6 +209,10 @@ std::string ArtifactTypeName(ArtifactType type) {
       return "INSTRUMENT_REGISTRY_RELEASE";
     case ArtifactType::kRiskAuthorization:
       return "RISK_AUTHORIZATION";
+    case ArtifactType::kRuntimeDeployment:
+      return "RUNTIME_DEPLOYMENT";
+    case ArtifactType::kBrokerAccountSnapshot:
+      return "BROKER_ACCOUNT_SNAPSHOT";
   }
   Fail("unknown signed-artefact type");
 }
@@ -281,6 +285,10 @@ bool ParseSignedArtifact(const quant::Json& document,
       candidate.type = ArtifactType::kInstrumentRegistryRelease;
     else if (type == "RISK_AUTHORIZATION")
       candidate.type = ArtifactType::kRiskAuthorization;
+    else if (type == "RUNTIME_DEPLOYMENT")
+      candidate.type = ArtifactType::kRuntimeDeployment;
+    else if (type == "BROKER_ACCOUNT_SNAPSHOT")
+      candidate.type = ArtifactType::kBrokerAccountSnapshot;
     else
       Fail("stored signed artifact type is unsupported");
     const int64_t schema = integer("schema_version");

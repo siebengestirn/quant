@@ -3,15 +3,31 @@
 ## Authority and evidence boundary
 
 The reconciliation layer is a pure comparison over existing accounting entries,
-itemized charge breakdowns, contract-note lines, and settlement statements. It
-does not create fills, postings, cash, positions, reservations, or route
+itemized charge breakdowns, verified contract notes, and settlement statements.
+It does not create fills, postings, cash, positions, reservations, or route
 authority, and it does not maintain a parallel ledger. PostgreSQL remains the
 financial authority; this layer evaluates evidence supplied by a caller without
 mutating that authority.
 
-Synthetic native fixtures prove only comparison mechanics. They are not broker
-contract notes, depository statements, qualified charge evidence, or independent
-production acceptance. No authenticated statement adapter is included.
+`ValidateExpectedAccountingCosts` accepts only internal calculated or estimated
+expected costs. Contract-note charges use the separate
+`ValidateAssessedContractNoteCharges` boundary, which requires `kAssessed`,
+a `QUALIFIED_BROKER_EVIDENCE` schedule, exact schedule ID/version/digest
+binding, complete itemized broker evidence, and zero slippage. Estimated charges
+and
+modelled slippage cannot cross that boundary.
+
+`Reconcile` accepts `VerifiedContractNote` values rather than caller-constructed
+contract-note trades. `VerifyContractNote` constructs one only after local
+validation and approval by a `QualifiedContractNoteVerifier`. The verified
+value retains the exact source artifact identity, charge schedule, raw evidence
+digest, and itemized evidence so replay cannot silently substitute another
+document.
+
+Synthetic native fixtures prove comparison and verifier-boundary mechanics only.
+They are not broker contract notes, depository statements, qualified charge
+evidence, or independent production acceptance. No production statement adapter
+or real qualified assessed-evidence fixture is included.
 
 ## Trade-level rules
 

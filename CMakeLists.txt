@@ -115,6 +115,7 @@ add_library(quant_core
   src/execution_migrations.cpp
   src/database_clock.cpp
   src/nirnay_runtime.cpp
+  src/runtime_composition.cpp
   src/signed_artifacts.cpp
   src/trust_root.cpp
   src/authenticated_registry.cpp
@@ -145,6 +146,7 @@ add_library(quant_core_legacy
   src/execution_migrations.cpp
   src/database_clock.cpp
   src/nirnay_runtime.cpp
+  src/runtime_composition.cpp
   src/signed_artifacts.cpp
   src/trust_root.cpp
   src/authenticated_registry.cpp
@@ -245,6 +247,10 @@ add_executable(quant_financial_lifecycle_tests tests/financial_lifecycle_tests.c
 target_link_libraries(quant_financial_lifecycle_tests PRIVATE quant_core)
 target_compile_options(quant_financial_lifecycle_tests PRIVATE -Wall -Wextra)
 
+add_executable(quant_runtime_composition_tests tests/runtime_composition_tests.cpp)
+target_link_libraries(quant_runtime_composition_tests PRIVATE quant_core)
+target_compile_options(quant_runtime_composition_tests PRIVATE -Wall -Wextra)
+
 add_executable(quant_concurrency_tests tests/concurrency_tests.cpp)
 target_include_directories(quant_concurrency_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -299,6 +305,8 @@ add_test(NAME quant_reconciliation COMMAND quant_reconciliation_tests
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME quant_financial_lifecycle COMMAND quant_financial_lifecycle_tests
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME quant_runtime_composition COMMAND quant_runtime_composition_tests
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME quant_concurrency_tests COMMAND quant_concurrency_tests)
 add_test(NAME quant_execution_clock COMMAND quant_execution_clock_tests)
 add_test(NAME quant_database_clock COMMAND quant_database_clock_tests
@@ -314,6 +322,8 @@ add_test(NAME quant_doctor COMMAND quant doctor
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME quant_validate COMMAND quant validate
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(quant_unit_tests quant_doctor quant_validate PROPERTIES
+  RESOURCE_LOCK nirnay_repository_journal)
 add_test(NAME quant_research_intent_contract
   COMMAND quant_contract validate-intent
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/research-intent-valid.json)
@@ -338,7 +348,8 @@ if(QUANT_SANITIZERS)
                  quant_database_clock_tests quant_nirnay_runtime_tests quant_signed_artifact_tests quant_trust_root_tests
                  quant_authenticated_registry_tests quant_route_authority_tests
                  quant_exposure_tests quant_admission_tests quant_accounting_tests
-                 quant_reconciliation_tests quant_financial_lifecycle_tests)
+                 quant_reconciliation_tests quant_financial_lifecycle_tests
+                 quant_runtime_composition_tests)
     target_compile_options(${target} PRIVATE
       -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=address,undefined)
@@ -351,7 +362,8 @@ if(QUANT_THREAD_SANITIZER)
                  quant_database_clock_tests quant_nirnay_runtime_tests quant_signed_artifact_tests quant_trust_root_tests
                  quant_authenticated_registry_tests quant_route_authority_tests
                  quant_exposure_tests quant_admission_tests quant_accounting_tests
-                 quant_reconciliation_tests quant_financial_lifecycle_tests)
+                 quant_reconciliation_tests quant_financial_lifecycle_tests
+                 quant_runtime_composition_tests)
     target_compile_options(${target} PRIVATE
       -fsanitize=thread -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=thread)

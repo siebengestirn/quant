@@ -2,6 +2,7 @@
 
 #include "database_clock.hpp"
 #include "execution_migrations.hpp"
+#include "runtime_composition.hpp"
 
 #include <stdexcept>
 #include <utility>
@@ -30,6 +31,18 @@ NirnayRuntime::NirnayRuntime(const NirnayRuntimeConfig& config) {
   health_.blocking_reason =
       "production trust distribution, broker transport and independent "
       "approval are unavailable";
+  if (config.deployment != nullptr) {
+    ExecutionClockAuthority authority(*clock_, config.max_clock_skew_ns);
+    int64_t authoritative_utc_ns = 0;
+    std::string error;
+    if (!authority.Read(&authoritative_utc_ns, &error)) {
+      throw std::runtime_error("runtime composition clock is unhealthy: " +
+                               error);
+    }
+    control_plane_ = std::make_unique<NirnayRuntimeComposition>(
+        *config.deployment, authoritative_utc_ns);
+    health_.blocking_reason = control_plane_->health().blocking_reason;
+  }
 }
 
 NirnayRuntime::~NirnayRuntime() = default;
@@ -59,7 +72,15 @@ const NirnayRuntimeHealth& NirnayRuntime::health() const noexcept {
   return health_;
 }
 
+const NirnayRuntimeComposition* NirnayRuntime::control_plane() const noexcept {
+  return control_plane_.get();
+}
+
 void NirnayRuntime::VerifyProjection() {
+  if (control_plane_ != nullptr) {
+    control_plane_->VerifyOperationalProjection(*store_);
+    return;
+  }
   store_->VerifyProjection();
 }
 

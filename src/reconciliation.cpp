@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <exception>
 #include <map>
 #include <set>
 #include <string_view>
@@ -87,12 +88,17 @@ struct ChargeValues {
 bool ReadCharges(const quant::CostBreakdown& costs,
                  ChargeValues* out,
                  std::string* error,
-                 bool* overflow) {
+                 bool* overflow,
+                 bool assessed) {
   *overflow = false;
-  if (costs.status != quant::CalculationStatus::kCalculated &&
-      costs.status != quant::CalculationStatus::kEstimated &&
-      costs.status != quant::CalculationStatus::kAssessed) {
-    *error = "charge calculation status is not exact and usable";
+  const bool expected_status =
+      costs.status == quant::CalculationStatus::kCalculated ||
+      costs.status == quant::CalculationStatus::kEstimated;
+  if ((assessed && costs.status != quant::CalculationStatus::kAssessed) ||
+      (!assessed && !expected_status)) {
+    *error = assessed
+                 ? "contract-note charges must have assessed broker status"
+                 : "expected costs must be calculated or estimated internally";
     return false;
   }
   const std::array<quant::Money, 8> money_components = {
@@ -163,6 +169,76 @@ std::string ScheduleVersionText(const std::string& schedule_id,
   return schedule_id + "@" + std::to_string(schedule_version);
 }
 
+bool ReadAssessedContractNoteCharges(
+    const quant::ChargeSchedule& schedule,
+    const ContractNoteTrade& trade,
+    const quant::BrokerChargeEvidence& evidence,
+    ChargeValues* out,
+    std::string* error) {
+  ChargeValues values;
+  bool overflow = false;
+  if (!ReadCharges(trade.charges, &values, error, &overflow, true)) {
+    return false;
+  }
+  if (schedule.synthetic() ||
+      schedule.evidence_qualification != "QUALIFIED_BROKER_EVIDENCE") {
+    *error = "assessed charges require qualified non-synthetic broker evidence";
+    return false;
+  }
+  if (!IsToken(schedule.schedule_id) || schedule.schedule_version <= 0 ||
+      !IsLowerHexSha256(schedule.schedule_digest) ||
+      trade.schedule_id != schedule.schedule_id ||
+      trade.schedule_version != schedule.schedule_version ||
+      trade.charges.version != ScheduleVersionText(schedule.schedule_id,
+                                                   schedule.schedule_version) ||
+      trade.charges.schedule_digest != schedule.schedule_digest ||
+      evidence.schedule_id != schedule.schedule_id ||
+      evidence.schedule_version != schedule.schedule_version ||
+      evidence.schedule_digest != schedule.schedule_digest) {
+    *error = "assessed schedule identity, version, or digest is inconsistent";
+    return false;
+  }
+  if (!IsLowerHexSha256(evidence.raw_evidence_sha256) ||
+      trade.evidence_sha256 != evidence.raw_evidence_sha256) {
+    *error = "contract-note source evidence digest is not bound exactly";
+    return false;
+  }
+  if (values.components[7] != 0) {
+    *error = "estimated slippage is not an assessed broker charge";
+    return false;
+  }
+  static const std::map<std::string, std::size_t> kChargeComponents = {
+      {"BROKERAGE", 0},
+      {"STT", 1},
+      {"EXCHANGE", 2},
+      {"GST", 3},
+      {"SEBI", 4},
+      {"STAMP", 5},
+      {"DP", 6},
+  };
+  std::set<std::string> supplied;
+  for (const quant::BrokerChargeLine& line : evidence.lines) {
+    const auto component = kChargeComponents.find(line.charge_type);
+    int64_t amount = 0;
+    if (component == kChargeComponents.end() ||
+        !supplied.insert(line.charge_type).second ||
+        !line.amount.TryPaise(&amount) || amount < 0 ||
+        amount != values.components[component->second] ||
+        line.source_evidence_sha256 != evidence.raw_evidence_sha256) {
+      *error = "assessed charge evidence has invalid or substituted lines";
+      return false;
+    }
+  }
+  if (supplied.size() != kChargeComponents.size()) {
+    *error = "assessed charge evidence is not completely itemized";
+    return false;
+  }
+  if (out != nullptr) {
+    *out = values;
+  }
+  return true;
+}
+
 bool ComputeExpectedNetCash(accounting::BrokerFill::Side side,
                             int64_t gross,
                             int64_t fees,
@@ -197,7 +273,7 @@ ExpectedEvaluation EvaluateExpected(const ExpectedTrade& trade) {
     return result;
   }
   bool overflow = false;
-  if (!ReadCharges(trade.costs, &result.charges, &error, &overflow)) {
+  if (!ReadCharges(trade.costs, &result.charges, &error, &overflow, false)) {
     result.error_code = overflow ? DifferenceCode::kArithmeticOverflow
                                  : DifferenceCode::kMalformedEvidence;
     result.error_field = "charges";
@@ -252,8 +328,9 @@ struct NoteEvaluation {
   ChargeValues charges;
 };
 
-NoteEvaluation EvaluateNote(const ContractNoteTrade& trade) {
+NoteEvaluation EvaluateNote(const VerifiedContractNote& note) {
   NoteEvaluation result;
+  const ContractNoteTrade& trade = note.trade();
   result.source = &trade;
   std::string error;
   if (!ValidateFillShape(trade.fill, &error)) {
@@ -261,10 +338,8 @@ NoteEvaluation EvaluateNote(const ContractNoteTrade& trade) {
     result.error_detail = std::move(error);
     return result;
   }
-  bool overflow = false;
-  if (!ReadCharges(trade.charges, &result.charges, &error, &overflow)) {
-    result.error_code = overflow ? DifferenceCode::kArithmeticOverflow
-                                 : DifferenceCode::kMalformedEvidence;
+  if (!ReadAssessedContractNoteCharges(
+          note.schedule(), trade, note.evidence(), &result.charges, &error)) {
     result.error_field = "charges";
     result.error_detail = std::move(error);
     return result;
@@ -759,6 +834,62 @@ void AddDpDifference(ReconciliationReport* report,
 }
 
 }
+
+bool ValidateExpectedAccountingCosts(const quant::CostBreakdown& costs,
+                                     std::string* error) {
+  std::string discarded;
+  std::string* destination = error == nullptr ? &discarded : error;
+  ChargeValues values;
+  bool overflow = false;
+  if (!ReadCharges(costs, &values, destination, &overflow, false)) {
+    return false;
+  }
+  return true;
+}
+
+bool ValidateAssessedContractNoteCharges(
+    const quant::ChargeSchedule& schedule,
+    const ContractNoteTrade& trade,
+    const quant::BrokerChargeEvidence& evidence,
+    std::string* error) {
+  std::string discarded;
+  std::string* destination = error == nullptr ? &discarded : error;
+  return ReadAssessedContractNoteCharges(
+      schedule, trade, evidence, nullptr, destination);
+}
+
+std::optional<VerifiedContractNote> VerifyContractNote(
+    const quant::ChargeSchedule& schedule,
+    const ContractNoteTrade& trade,
+    const std::string& source_artifact_id,
+    const quant::BrokerChargeEvidence& evidence,
+    const QualifiedContractNoteVerifier& verifier,
+    std::string* error) {
+  std::string discarded;
+  std::string* destination = error == nullptr ? &discarded : error;
+  if (!IsToken(source_artifact_id)) {
+    *destination = "contract-note source artifact identity is invalid";
+    return std::nullopt;
+  }
+  if (!ReadAssessedContractNoteCharges(
+          schedule, trade, evidence, nullptr, destination)) {
+    return std::nullopt;
+  }
+  try {
+    if (!verifier.Verify(
+            schedule, trade, source_artifact_id, evidence, destination)) {
+      if (destination->empty()) {
+        *destination = "qualified contract-note evidence was rejected";
+      }
+      return std::nullopt;
+    }
+  } catch (const std::exception& exception) {
+    *destination = exception.what();
+    return std::nullopt;
+  }
+  return VerifiedContractNote(schedule, trade, source_artifact_id, evidence);
+}
+
 const char* StatusName(Status status) noexcept {
   switch (status) {
     case Status::kMatched:
@@ -811,7 +942,7 @@ const char* DifferenceCodeName(DifferenceCode code) noexcept {
 
 ReconciliationReport Reconcile(
     const std::vector<ExpectedTrade>& expected_trades,
-    const std::vector<ContractNoteTrade>& contract_note_trades,
+    const std::vector<VerifiedContractNote>& contract_note_trades,
     const std::vector<SettlementStatementLine>& settlement_statement_lines,
     const std::vector<DpStatementLine>& dp_statement_lines) {
   ReconciliationReport report;
@@ -850,10 +981,10 @@ ReconciliationReport Reconcile(
   std::vector<NoteEvaluation> notes;
   notes.reserve(contract_note_trades.size());
   std::map<TradeKey, std::vector<std::size_t>> notes_by_key;
-  for (const auto& trade : contract_note_trades) {
-    notes.push_back(EvaluateNote(trade));
-    notes_by_key[{trade.fill.broker, trade.fill.execution_id}].push_back(
-        notes.size() - 1);
+  for (const auto& note : contract_note_trades) {
+    notes.push_back(EvaluateNote(note));
+    notes_by_key[{note.trade().fill.broker, note.trade().fill.execution_id}]
+        .push_back(notes.size() - 1);
   }
 
   std::set<TradeKey> trade_keys;

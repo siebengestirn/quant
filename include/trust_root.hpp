@@ -16,6 +16,8 @@ struct TrustedSnapshot {
 TrustedSnapshot ReadTrustedSnapshot(const quant::Json& document,
                                     std::optional<uint64_t> previous_epoch);
 
+std::string TrustedSnapshotDocumentDigest(const quant::Json& document);
+
 ArtifactVerificationContext TrustVerificationContext(
     const TrustedSnapshot& snapshot,
     ArtifactType expected_type,

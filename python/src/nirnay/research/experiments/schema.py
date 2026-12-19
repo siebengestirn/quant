@@ -100,6 +100,25 @@ _LINEAGE_LIST_FIELDS = (
     "listing_source_hashes",
     "corporate_action_source_hashes",
 )
+_EXTENDED_LINEAGE_OPTIONAL_HASH_FIELDS = (
+    "reference_artifact_sha256",
+    "coordinated_snapshot_sha256",
+    "calendar_digest",
+    "calendar_source_sha256",
+    "universe_artifact_digest",
+    "universe_visible_digest",
+    "universe_decision_digest",
+    "corporate_action_snapshot_digest",
+)
+_EXTENDED_LINEAGE_FIELDS = frozenset(
+    {
+        *_LINEAGE_HASH_FIELDS,
+        *_LINEAGE_LIST_FIELDS,
+        *_EXTENDED_LINEAGE_OPTIONAL_HASH_FIELDS,
+        "knowledge_mode",
+        "snapshot_knowledge_utc_ns",
+    }
+)
 _PERIOD_KEYS = {
     frozenset({"start_index", "end_index"}),
     frozenset({"start_ns", "end_ns"}),
@@ -796,9 +815,21 @@ def validate_registered_experiment(record: dict[str, Any]) -> None:
     _require_sha256(record["strategy_code_hash"], "strategy_code_hash")
 
     lineage = record["dataset_lineage"]
-    expected_lineage = set(_LINEAGE_HASH_FIELDS) | set(_LINEAGE_LIST_FIELDS)
-    if not isinstance(lineage, dict) or set(lineage) != expected_lineage:
-        raise ExperimentError("dataset_lineage must contain exactly the manifest digest fields")
+    legacy_lineage = set(_LINEAGE_HASH_FIELDS) | set(_LINEAGE_LIST_FIELDS)
+    expected_lineage = (
+        _EXTENDED_LINEAGE_FIELDS
+        if record["dataset_origin"] == "MARKET"
+        else legacy_lineage
+    )
+    lineage_fields = set(lineage) if isinstance(lineage, dict) else set()
+    valid_lineage = lineage_fields == expected_lineage or (
+        record["dataset_origin"] == "SYNTHETIC"
+        and lineage_fields == _EXTENDED_LINEAGE_FIELDS
+    )
+    if not isinstance(lineage, dict) or not valid_lineage:
+        raise ExperimentError(
+            "dataset_lineage does not match the origin's manifest contract"
+        )
     for field in _LINEAGE_HASH_FIELDS:
         _require_sha256(lineage[field], f"dataset_lineage.{field}")
     for field in _LINEAGE_LIST_FIELDS:
@@ -806,6 +837,21 @@ def validate_registered_experiment(record: dict[str, Any]) -> None:
             raise ExperimentError(f"dataset_lineage.{field} must be a list")
         for digest in lineage[field]:
             _require_sha256(digest, f"dataset_lineage.{field}")
+    if set(lineage) == _EXTENDED_LINEAGE_FIELDS:
+        if lineage["knowledge_mode"] not in {
+            "LEGACY_PER_EVENT",
+            "COORDINATED_SNAPSHOT",
+        }:
+            raise ExperimentError("dataset_lineage.knowledge_mode is invalid")
+        for field in _EXTENDED_LINEAGE_OPTIONAL_HASH_FIELDS:
+            value = lineage[field]
+            if value is not None:
+                _require_sha256(value, f"dataset_lineage.{field}")
+        knowledge = lineage["snapshot_knowledge_utc_ns"]
+        if knowledge is not None and (type(knowledge) is not int or knowledge <= 0):
+            raise ExperimentError(
+                "dataset_lineage.snapshot_knowledge_utc_ns is invalid"
+            )
 
     search_space = record["search_space"]
     if not isinstance(search_space, dict) or not isinstance(search_space.get("family"), str):
