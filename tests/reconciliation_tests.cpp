@@ -6,6 +6,7 @@
 #include <exception>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -24,6 +25,7 @@ using nirnay::reconciliation::SettlementComparison;
 using nirnay::reconciliation::SettlementStatementLine;
 using nirnay::reconciliation::Status;
 using nirnay::reconciliation::TradeComparison;
+using nirnay::reconciliation::VerifiedContractNote;
 
 int checks = 0;
 int failures = 0;
@@ -86,11 +88,11 @@ ExpectedTrade MakeExpected(BrokerFill::Side side,
       trade.entry.fill.quantity * trade.entry.fill.price_paise;
   trade.entry.entry_sha256 = std::string(64, 'c');
   trade.settlement_date = "2026-06-02";
-  trade.costs.status = quant::CalculationStatus::kAssessed;
+  trade.costs.status = quant::CalculationStatus::kCalculated;
   trade.costs.version = "schedule-1@7";
   trade.costs.schedule_digest = std::string(64, 'd');
   const int64_t dp = side == BrokerFill::Side::kSell ? 19 : 0;
-  SetCostComponents(&trade, {11, 12, 13, 14, 15, 16, dp, 17});
+  SetCostComponents(&trade, {28, 12, 13, 14, 15, 16, dp, 0});
   return trade;
 }
 
@@ -110,6 +112,7 @@ ContractNoteTrade MakeNote(const ExpectedTrade& expected) {
   note.gross_paise =
       expected.entry.fill.quantity * expected.entry.fill.price_paise;
   note.charges = expected.costs;
+  note.charges.status = quant::CalculationStatus::kAssessed;
   note.schedule_id = "schedule-1";
   note.schedule_version = 7;
   note.settlement_date = expected.settlement_date;
@@ -148,6 +151,97 @@ DpStatementLine MakeDpLine(const ExpectedTrade& expected,
   return line;
 }
 
+class TestContractNoteVerifier final
+    : public nirnay::reconciliation::QualifiedContractNoteVerifier {
+ public:
+  explicit TestContractNoteVerifier(bool accept = true) : accept_(accept) {
+  }
+
+  bool Verify(const quant::ChargeSchedule&,
+              const ContractNoteTrade&,
+              const std::string&,
+              const quant::BrokerChargeEvidence&,
+              std::string* error) const override {
+    if (!accept_ && error != nullptr) {
+      *error = "synthetic test verifier rejected source authentication";
+    }
+    return accept_;
+  }
+
+ private:
+  bool accept_;
+};
+
+quant::ChargeSchedule MakeVerifiedSchedule(const ContractNoteTrade& note) {
+  quant::ChargeSchedule schedule;
+  schedule.schedule_id = note.schedule_id;
+  schedule.schedule_version = note.schedule_version;
+  schedule.schedule_digest = note.charges.schedule_digest;
+  schedule.evidence_qualification = "QUALIFIED_BROKER_EVIDENCE";
+  return schedule;
+}
+
+quant::BrokerChargeEvidence MakeVerifiedEvidence(
+    const ContractNoteTrade& note) {
+  quant::BrokerChargeEvidence evidence;
+  evidence.schedule_id = note.schedule_id;
+  evidence.schedule_version = note.schedule_version;
+  evidence.schedule_digest = note.charges.schedule_digest;
+  evidence.raw_evidence_sha256 = note.evidence_sha256;
+  const std::array<std::string_view, 7> names = {
+      "BROKERAGE", "STT", "EXCHANGE", "GST", "SEBI", "STAMP", "DP"};
+  const std::array<quant::Money, 7> amounts = {
+      note.charges.brokerage,
+      note.charges.stt,
+      note.charges.exchange_fee,
+      note.charges.gst,
+      note.charges.sebi,
+      note.charges.stamp,
+      note.charges.dp,
+  };
+  for (std::size_t index = 0; index < names.size(); ++index) {
+    quant::BrokerChargeLine line;
+    line.charge_type = std::string(names[index]);
+    line.amount = amounts[index];
+    line.source_evidence_sha256 = note.evidence_sha256;
+    evidence.lines.push_back(std::move(line));
+  }
+  return evidence;
+}
+
+VerifiedContractNote VerifyForTest(const ContractNoteTrade& note,
+                                   bool verifier_accepts = true) {
+  const quant::ChargeSchedule schedule = MakeVerifiedSchedule(note);
+  const quant::BrokerChargeEvidence evidence = MakeVerifiedEvidence(note);
+  const TestContractNoteVerifier verifier(verifier_accepts);
+  std::string error;
+  auto verified = nirnay::reconciliation::VerifyContractNote(
+      schedule,
+      note,
+      "synthetic-contract-note-source-v1",
+      evidence,
+      verifier,
+      &error);
+  if (!verified.has_value()) {
+    throw std::runtime_error("contract-note verification failed: " + error);
+  }
+  return *verified;
+}
+
+ReconciliationReport ReconcileEvidence(
+    const std::vector<ExpectedTrade>& expected,
+    const std::vector<ContractNoteTrade>& notes,
+    const std::vector<SettlementStatementLine>& settlements,
+    const std::vector<DpStatementLine>& dp_lines) {
+  std::vector<VerifiedContractNote> verified;
+  verified.reserve(notes.size());
+  for (const ContractNoteTrade& note : notes) {
+    verified.push_back(VerifyForTest(note));
+  }
+  return nirnay::reconciliation::Reconcile(
+      expected, verified, settlements, dp_lines);
+}
+
 ReconciliationReport ReconcileOne(const ExpectedTrade& expected,
                                   const ContractNoteTrade& note) {
   const std::vector<SettlementStatementLine> settlements = {
@@ -157,8 +251,7 @@ ReconciliationReport ReconcileOne(const ExpectedTrade& expected,
   if (dp != 0) {
     dp_lines.push_back(MakeDpLine(expected, dp));
   }
-  return nirnay::reconciliation::Reconcile(
-      {expected}, {note}, settlements, dp_lines);
+  return ReconcileEvidence({expected}, {note}, settlements, dp_lines);
 }
 
 bool HasCode(const ReconciliationReport& report, DifferenceCode code) {
@@ -251,7 +344,7 @@ void TestEveryChargeFieldMismatch() {
     quant::Money quant::CostBreakdown::* member;
     const char* field;
   };
-  const std::array<ChargeCase, 9> cases = {
+  const std::array<ChargeCase, 8> cases = {
       ChargeCase{&quant::CostBreakdown::brokerage, "brokerage_paise"},
       ChargeCase{&quant::CostBreakdown::stt, "stt_paise"},
       ChargeCase{&quant::CostBreakdown::exchange_fee, "exchange_fee_paise"},
@@ -259,7 +352,6 @@ void TestEveryChargeFieldMismatch() {
       ChargeCase{&quant::CostBreakdown::sebi, "sebi_paise"},
       ChargeCase{&quant::CostBreakdown::stamp, "stamp_paise"},
       ChargeCase{&quant::CostBreakdown::dp, "dp_paise"},
-      ChargeCase{&quant::CostBreakdown::slippage, "slippage_paise"},
       ChargeCase{&quant::CostBreakdown::total, "charge_total_paise"},
   };
   const ExpectedTrade expected = MakeExpected(BrokerFill::Side::kSell);
@@ -341,7 +433,7 @@ void TestDuplicateMissingAndExtraTrades() {
 
   report = ReconcileOne(expected, note);
   Check(report.trades.size() == 1, "single trade comparison has one identity");
-  const ReconciliationReport duplicate = nirnay::reconciliation::Reconcile(
+  const ReconciliationReport duplicate = ReconcileEvidence(
       {expected}, {note, note}, {MakeSettlementLine(expected)}, {});
   Check(duplicate.status == Status::kIncomplete &&
             HasCode(duplicate, DifferenceCode::kDuplicateContractNoteTrade) &&
@@ -353,7 +445,7 @@ void TestDuplicateMissingAndExtraTrades() {
   ++plus.gross_paise;
   ContractNoteTrade minus = note;
   --minus.gross_paise;
-  const ReconciliationReport conflicting = nirnay::reconciliation::Reconcile(
+  const ReconciliationReport conflicting = ReconcileEvidence(
       {expected}, {plus, minus}, {MakeSettlementLine(expected)}, {});
   Check(
       conflicting.status == Status::kIncomplete &&
@@ -362,9 +454,8 @@ void TestDuplicateMissingAndExtraTrades() {
           CountField(conflicting, "gross_paise") == 2,
       "offsetting duplicate trade errors remain separate and cannot net away");
 
-  const ReconciliationReport duplicate_expected =
-      nirnay::reconciliation::Reconcile(
-          {expected, expected}, {note}, {MakeSettlementLine(expected)}, {});
+  const ReconciliationReport duplicate_expected = ReconcileEvidence(
+      {expected, expected}, {note}, {MakeSettlementLine(expected)}, {});
   Check(duplicate_expected.status == Status::kIncomplete &&
             HasCode(duplicate_expected,
                     DifferenceCode::kDuplicateExpectedTrade) &&
@@ -373,8 +464,8 @@ void TestDuplicateMissingAndExtraTrades() {
                  .expected_cash_delta_paise.has_value(),
         "duplicate expected evidence prevents a unique settlement expectation");
 
-  const ReconciliationReport missing = nirnay::reconciliation::Reconcile(
-      {expected}, {}, {MakeSettlementLine(expected)}, {});
+  const ReconciliationReport missing =
+      ReconcileEvidence({expected}, {}, {MakeSettlementLine(expected)}, {});
   Check(missing.status == Status::kIncomplete &&
             HasCode(missing, DifferenceCode::kMissingContractNoteTrade),
         "missing contract-note trade is incomplete");
@@ -382,10 +473,10 @@ void TestDuplicateMissingAndExtraTrades() {
   const ExpectedTrade other_expected =
       MakeExpected(BrokerFill::Side::kBuy, "execution-0002");
   const ReconciliationReport extra =
-      nirnay::reconciliation::Reconcile({expected},
-                                        {note, MakeNote(other_expected)},
-                                        {MakeSettlementLine(expected)},
-                                        {});
+      ReconcileEvidence({expected},
+                        {note, MakeNote(other_expected)},
+                        {MakeSettlementLine(expected)},
+                        {});
   const TradeComparison* original_comparison =
       FindTrade(extra, "execution-0001");
   const TradeComparison* extra_comparison = FindTrade(extra, "execution-0002");
@@ -402,7 +493,7 @@ void TestDpAggregation() {
   ExpectedTrade first = MakeExpected(BrokerFill::Side::kSell, "execution-0001");
   ExpectedTrade second =
       MakeExpected(BrokerFill::Side::kSell, "execution-0002");
-  SetCostComponents(&second, {11, 12, 13, 14, 15, 16, 0, 17});
+  SetCostComponents(&second, {28, 12, 13, 14, 15, 16, 0, 0});
   const ContractNoteTrade first_note = MakeNote(first);
   const ContractNoteTrade second_note = MakeNote(second);
   SettlementStatementLine settlement = MakeSettlementLine(first);
@@ -411,7 +502,7 @@ void TestDpAggregation() {
   settlement.position_delta = -14;
   const std::vector<DpStatementLine> dp_lines = {MakeDpLine(first, 10, '0'),
                                                  MakeDpLine(first, 9, '1')};
-  const ReconciliationReport report = nirnay::reconciliation::Reconcile(
+  const ReconciliationReport report = ReconcileEvidence(
       {first, second}, {first_note, second_note}, {settlement}, dp_lines);
   Check(report.status == Status::kMatched && report.differences.empty() &&
             report.settlements.size() == 1 &&
@@ -426,10 +517,10 @@ void TestDpAggregation() {
         "DP statement lines aggregate by account instrument and date");
 
   const ReconciliationReport wrong_dp =
-      nirnay::reconciliation::Reconcile({first, second},
-                                        {first_note, second_note},
-                                        {settlement},
-                                        {MakeDpLine(first, 18)});
+      ReconcileEvidence({first, second},
+                        {first_note, second_note},
+                        {settlement},
+                        {MakeDpLine(first, 18)});
   Check(wrong_dp.status == Status::kMismatch &&
             HasCode(wrong_dp, DifferenceCode::kDpAmountMismatch) &&
             wrong_dp.dp_charges[0].expected_dp_paise == 19 &&
@@ -445,7 +536,7 @@ void TestCashAndPositionDifferences() {
   ++actual.cash_delta_paise;
   ++actual.position_delta;
   const ReconciliationReport report =
-      nirnay::reconciliation::Reconcile({expected}, {note}, {actual}, {});
+      ReconcileEvidence({expected}, {note}, {actual}, {});
   Check(report.status == Status::kMismatch &&
             HasCode(report, DifferenceCode::kSettlementCashMismatch) &&
             HasCode(report, DifferenceCode::kSettlementPositionMismatch),
@@ -461,7 +552,7 @@ void TestCashAndPositionDifferences() {
         "values");
 
   const ReconciliationReport missing =
-      nirnay::reconciliation::Reconcile({expected}, {note}, {}, {});
+      ReconcileEvidence({expected}, {note}, {}, {});
   Check(missing.status == Status::kIncomplete &&
             HasCode(missing, DifferenceCode::kMissingSettlement) &&
             missing.settlements[0].expected_cash_delta_paise == -86513 &&
@@ -471,7 +562,7 @@ void TestCashAndPositionDifferences() {
 
   SettlementStatementLine extra_line = MakeSettlementLine(expected);
   extra_line.key.account_id = "account-extra";
-  const ReconciliationReport extra = nirnay::reconciliation::Reconcile(
+  const ReconciliationReport extra = ReconcileEvidence(
       {expected}, {note}, {MakeSettlementLine(expected), extra_line}, {});
   Check(extra.status == Status::kMismatch &&
             HasCode(extra, DifferenceCode::kUnexpectedSettlement),
@@ -487,8 +578,7 @@ void TestOverflow() {
   expected.entry.fill.price_paise = 2;
   note.fill.quantity = kMax;
   note.fill.price_paise = 2;
-  ReconciliationReport report =
-      nirnay::reconciliation::Reconcile({expected}, {note}, {}, {});
+  ReconciliationReport report = ReconcileEvidence({expected}, {note}, {}, {});
   Check(report.status == Status::kIncomplete &&
             HasCode(report, DifferenceCode::kArithmeticOverflow) &&
             HasField(report, "gross_paise"),
@@ -502,9 +592,10 @@ void TestOverflow() {
   SetCostComponents(&expected, {1, 0, 0, 0, 0, 0, 0, 0});
   note.fill = expected.entry.fill;
   note.charges = expected.costs;
+  note.charges.status = quant::CalculationStatus::kAssessed;
   note.gross_paise = kMax;
   note.net_cash_delta_paise = 0;
-  report = nirnay::reconciliation::Reconcile({expected}, {note}, {}, {});
+  report = ReconcileEvidence({expected}, {note}, {}, {});
   Check(report.status == Status::kIncomplete &&
             HasCode(report, DifferenceCode::kArithmeticOverflow) &&
             HasField(report, "net_cash_delta_paise"),
@@ -518,7 +609,7 @@ void TestOverflow() {
   note = MakeNote(expected);
   SettlementStatementLine actual = MakeSettlementLine(expected);
   actual.cash_delta_paise = kMin;
-  report = nirnay::reconciliation::Reconcile({expected}, {note}, {actual}, {});
+  report = ReconcileEvidence({expected}, {note}, {actual}, {});
   Check(report.status == Status::kIncomplete &&
             HasCode(report, DifferenceCode::kArithmeticOverflow) &&
             report.settlements[0].expected_cash_delta_paise == kMax &&
@@ -563,10 +654,10 @@ void TestMalformedStatementSiblingScopes() {
   DpStatementLine malformed_dp = dp;
   malformed_dp.dp_paise = -1;
   const ReconciliationReport report =
-      nirnay::reconciliation::Reconcile({expected},
-                                        {MakeNote(expected)},
-                                        {settlement, malformed_settlement},
-                                        {dp, malformed_dp});
+      ReconcileEvidence({expected},
+                        {MakeNote(expected)},
+                        {settlement, malformed_settlement},
+                        {dp, malformed_dp});
   Check(report.settlements.size() == 1 &&
             report.settlements[0].status == Status::kIncomplete,
         "malformed settlement evidence invalidates its valid sibling scope");
@@ -576,16 +667,16 @@ void TestMalformedStatementSiblingScopes() {
 
   SettlementStatementLine bad_date = settlement;
   bad_date.key.settlement_date = "0000-01-01";
-  const ReconciliationReport date_report = nirnay::reconciliation::Reconcile(
-      {expected}, {MakeNote(expected)}, {bad_date}, {});
+  const ReconciliationReport date_report =
+      ReconcileEvidence({expected}, {MakeNote(expected)}, {bad_date}, {});
   Check(date_report.status == Status::kIncomplete &&
             HasCode(date_report, DifferenceCode::kMalformedEvidence),
         "settlement statement dates use exchange calendar bounds");
 
   DpStatementLine bad_dp_date = dp;
   bad_dp_date.key.settlement_date = "0000-01-01";
-  const ReconciliationReport dp_date_report = nirnay::reconciliation::Reconcile(
-      {expected}, {MakeNote(expected)}, {}, {bad_dp_date});
+  const ReconciliationReport dp_date_report =
+      ReconcileEvidence({expected}, {MakeNote(expected)}, {}, {bad_dp_date});
   Check(dp_date_report.status == Status::kIncomplete &&
             HasCode(dp_date_report, DifferenceCode::kMalformedEvidence),
         "DP statement dates use exchange calendar bounds");
@@ -605,23 +696,28 @@ void TestIncompleteEvidenceAndStatusBehavior() {
   const ExpectedTrade expected = MakeExpected(BrokerFill::Side::kBuy);
   ContractNoteTrade note = MakeNote(expected);
   note.evidence_sha256.clear();
-  ReconciliationReport report = ReconcileOne(expected, note);
-  Check(report.status == Status::kIncomplete &&
-            HasCode(report, DifferenceCode::kMalformedEvidence) &&
-            HasField(report, "evidence_sha256") &&
-            report.trades[0].status == Status::kIncomplete,
-        "missing contract-note evidence is incomplete rather than mismatched");
+  bool rejected = false;
+  try {
+    (void)VerifyForTest(note);
+  } catch (const std::runtime_error&) {
+    rejected = true;
+  }
+  Check(rejected,
+        "missing contract-note evidence cannot cross the verified boundary");
 
   note = MakeNote(expected);
   note.charges.gst = quant::Money::Invalid();
-  report = ReconcileOne(expected, note);
-  Check(report.status == Status::kIncomplete &&
-            HasCode(report, DifferenceCode::kMalformedEvidence),
-        "invalid integer money evidence is incomplete");
+  rejected = false;
+  try {
+    (void)VerifyForTest(note);
+  } catch (const std::runtime_error&) {
+    rejected = true;
+  }
+  Check(rejected, "invalid integer money cannot be verified as assessed");
 
   note = MakeNote(expected);
   note.fill.raw_evidence_sha256 = std::string(64, '0');
-  report = ReconcileOne(expected, note);
+  ReconciliationReport report = ReconcileOne(expected, note);
   Check(report.status == Status::kIncomplete &&
             HasCode(report, DifferenceCode::kConflictingEvidence),
         "conflicting execution evidence is explicit and incomplete");
@@ -631,12 +727,12 @@ void TestIncompleteEvidenceAndStatusBehavior() {
   ContractNoteTrade first_note = MakeNote(expected);
   ++first_note.net_cash_delta_paise;
   ContractNoteTrade second_note = MakeNote(second);
-  second_note.evidence_sha256.clear();
+  second_note.settlement_date = "0000-01-01";
   SettlementStatementLine settlement = MakeSettlementLine(expected);
   settlement.cash_delta_paise =
       ExpectedNetCash(expected) + ExpectedNetCash(second);
   settlement.position_delta = 14;
-  report = nirnay::reconciliation::Reconcile(
+  report = ReconcileEvidence(
       {expected, second}, {first_note, second_note}, {settlement}, {});
   const TradeComparison* first_comparison = FindTrade(report, "execution-0001");
   const TradeComparison* second_comparison =
@@ -649,8 +745,7 @@ void TestIncompleteEvidenceAndStatusBehavior() {
         "status retains per-trade mismatch and fail-closed aggregate "
         "incompleteness");
 
-  const ReconciliationReport empty =
-      nirnay::reconciliation::Reconcile({}, {}, {}, {});
+  const ReconciliationReport empty = ReconcileEvidence({}, {}, {}, {});
   Check(empty.status == Status::kIncomplete &&
             HasCode(empty, DifferenceCode::kMissingExpectedEvidence) &&
             HasCode(empty, DifferenceCode::kMissingContractNoteTrade),
@@ -662,6 +757,95 @@ void TestIncompleteEvidenceAndStatusBehavior() {
             std::string_view(nirnay::reconciliation::StatusName(
                 Status::kIncomplete)) == "INCOMPLETE",
         "public status names are stable uppercase contract values");
+}
+
+void TestExpectedAndAssessedEvidenceBoundaries() {
+  ExpectedTrade expected = MakeExpected(BrokerFill::Side::kBuy);
+  std::string error;
+  Check(nirnay::reconciliation::ValidateExpectedAccountingCosts(expected.costs,
+                                                                &error),
+        "calculated internal expected costs are accepted");
+  expected.costs.status = quant::CalculationStatus::kEstimated;
+  Check(nirnay::reconciliation::ValidateExpectedAccountingCosts(expected.costs,
+                                                                &error),
+        "estimated internal expected costs remain explicitly supported");
+  expected.costs.status = quant::CalculationStatus::kAssessed;
+  Check(!nirnay::reconciliation::ValidateExpectedAccountingCosts(expected.costs,
+                                                                 &error),
+        "assessed broker charges cannot replace internal expected costs");
+
+  const ContractNoteTrade note = MakeNote(expected);
+  quant::ChargeSchedule schedule = MakeVerifiedSchedule(note);
+  quant::BrokerChargeEvidence evidence = MakeVerifiedEvidence(note);
+  Check(nirnay::reconciliation::ValidateAssessedContractNoteCharges(
+            schedule, note, evidence, &error),
+        "fully itemized assessed evidence passes exact local validation");
+  const VerifiedContractNote verified = VerifyForTest(note);
+  Check(verified.source_artifact_id() == "synthetic-contract-note-source-v1" &&
+            verified.evidence().raw_evidence_sha256 == note.evidence_sha256,
+        "verified note retains exact authenticated source identity");
+
+  ContractNoteTrade changed = note;
+  changed.charges.status = quant::CalculationStatus::kEstimated;
+  Check(
+      !nirnay::reconciliation::ValidateAssessedContractNoteCharges(
+          schedule, changed, evidence, &error),
+      "estimated charges cannot masquerade as assessed contract-note charges");
+  changed = note;
+  changed.charges.slippage = quant::Money::FromPaise(1);
+  Check(!nirnay::reconciliation::ValidateAssessedContractNoteCharges(
+            schedule, changed, evidence, &error),
+        "slippage cannot be inserted into assessed broker charges");
+
+  schedule.evidence_qualification = "SYNTHETIC_UNQUALIFIED";
+  Check(!nirnay::reconciliation::ValidateAssessedContractNoteCharges(
+            schedule, note, evidence, &error),
+        "synthetic schedules cannot authenticate production assessed charges");
+  schedule = MakeVerifiedSchedule(note);
+  schedule.schedule_id = "other-schedule";
+  Check(!nirnay::reconciliation::ValidateAssessedContractNoteCharges(
+            schedule, note, evidence, &error),
+        "assessed schedule ID must match exactly");
+  schedule = MakeVerifiedSchedule(note);
+  ++schedule.schedule_version;
+  Check(!nirnay::reconciliation::ValidateAssessedContractNoteCharges(
+            schedule, note, evidence, &error),
+        "assessed schedule version must match exactly");
+  schedule = MakeVerifiedSchedule(note);
+  schedule.schedule_digest = std::string(64, '0');
+  Check(!nirnay::reconciliation::ValidateAssessedContractNoteCharges(
+            schedule, note, evidence, &error),
+        "assessed schedule digest must match exactly");
+
+  evidence.lines.pop_back();
+  Check(!nirnay::reconciliation::ValidateAssessedContractNoteCharges(
+            schedule, note, evidence, &error),
+        "incomplete itemized broker evidence is rejected");
+  evidence = MakeVerifiedEvidence(note);
+  evidence.lines[0].amount =
+      quant::Money::FromPaise(evidence.lines[0].amount.paise() + 1);
+  Check(!nirnay::reconciliation::ValidateAssessedContractNoteCharges(
+            schedule, note, evidence, &error),
+        "itemized evidence cannot substitute a different charge amount");
+  evidence = MakeVerifiedEvidence(note);
+  evidence.raw_evidence_sha256 = std::string(64, '0');
+  Check(!nirnay::reconciliation::ValidateAssessedContractNoteCharges(
+            schedule, note, evidence, &error),
+        "source artifact tampering breaks exact evidence binding");
+
+  evidence = MakeVerifiedEvidence(note);
+  bool rejected = false;
+  try {
+    (void)VerifyForTest(note, false);
+  } catch (const std::runtime_error&) {
+    rejected = true;
+  }
+  Check(rejected, "qualified verifier rejection prevents note construction");
+  const TestContractNoteVerifier verifier;
+  auto missing_source = nirnay::reconciliation::VerifyContractNote(
+      schedule, note, "", evidence, verifier, &error);
+  Check(!missing_source.has_value(),
+        "verified notes require an authenticated source artifact identity");
 }
 
 }
@@ -679,6 +863,7 @@ int main() {
     TestMalformedStatementSiblingScopes();
     TestAccountingEntryAuthority();
     TestIncompleteEvidenceAndStatusBehavior();
+    TestExpectedAndAssessedEvidenceBoundaries();
   } catch (const std::exception& exception) {
     ++failures;
     std::cout << "FAIL: reconciliation test exception: " << exception.what()

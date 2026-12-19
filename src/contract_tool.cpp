@@ -404,7 +404,7 @@ int RunContractTool(int argc, char** argv) {
     }
     const quant::DatasetVerification result =
         quant::VerifyDataset(directory, &expected, &error);
-    const char* status;
+    const char* status = "FAILED";
     switch (result.status) {
       case quant::DatasetStatus::kComplete:
         status = "COMPLETE";
@@ -418,6 +418,9 @@ int RunContractTool(int argc, char** argv) {
       case quant::DatasetStatus::kFailed:
         status = "FAILED";
         break;
+      default:
+        std::cerr << "dataset verification returned an invalid status\n";
+        return 2;
     }
     quant::Json::Object output;
     output["status"] = quant::Json::String(status);

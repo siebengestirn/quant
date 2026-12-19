@@ -134,6 +134,13 @@ PR H implements the local composition skeleton and migration boundary:
 - A healthy local runtime verifies projection health but exposes no dispatch or
   transport method. It remains `NO_ROUTE` because production trust, broker
   adapters, and independent approval are unavailable.
+- `NirnayRuntimeComposition` now authenticates a pinned trust root, signed
+  deployment, route/risk composition, instrument release and broker-account
+  snapshot, and requires broker-execution and contract-note verifier interfaces.
+  It composes only a no-transport gateway and marks recovery healthy after
+  projection verification. Signed deployment pins `NO_ROUTE`, `DISABLED`, and
+  `live_trading_enabled=false`; local verifier fixtures are not production key
+  custody, broker adapters, or independent acceptance.
 
 ## Remaining refactor sequence
 

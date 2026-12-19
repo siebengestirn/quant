@@ -763,7 +763,7 @@ def run_audit_disposition_evidence() -> dict:
             "reason": reason,
         }
     run_argv = [
-        "python3",
+        sys.executable,
         str(AUDIT_DISPOSITION_SCRIPT),
         "verify",
         "--input",

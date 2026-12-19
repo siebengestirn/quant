@@ -256,6 +256,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "liquidity_date": {
+          "type": "string"
+        },
         "order_id": {
           "minLength": 1,
           "type": "string"
@@ -297,17 +300,18 @@
         }
       },
       "required": [
-        "order_id",
         "decision_date",
         "execution_date",
-        "instrument_id",
-        "side",
-        "requested_quantity",
         "filled_quantity",
-        "unfilled_quantity",
-        "volume",
+        "instrument_id",
+        "liquidity_date",
+        "order_id",
         "participation_capacity",
-        "reason"
+        "reason",
+        "requested_quantity",
+        "side",
+        "unfilled_quantity",
+        "volume"
       ],
       "type": "object"
     }
@@ -332,7 +336,8 @@
     "completion_status": {
       "enum": [
         "COMPLETE",
-        "PARTIAL_UNFILLED"
+        "PARTIAL_UNFILLED",
+        "PENDING_EXECUTION"
       ]
     },
     "config_hash": {

@@ -122,17 +122,25 @@ def entry_from_snapshot_pin(pin: dict) -> ProviderEvidenceEntry:
         ),
         capture_timestamp_utc=str(pin.get("captured_at_utc", UNKNOWN)),
         market_date=str(pin.get("market_date", UNKNOWN)),
-        entitlement_ref="",
-        licensing_and_retention_status=UNKNOWN,
+        entitlement_ref=str(pin.get("entitlement_ref", "")),
+        licensing_and_retention_status=str(
+            pin.get("licensing_and_retention_status", UNKNOWN)
+        ),
         raw_sha256=str(pin.get("original_sha256", UNKNOWN)),
         decoded_sha256=str(pin.get("decoded_sha256", UNKNOWN)),
         schema_version=str(pin.get("schema_version", UNKNOWN)),
-        fetcher_commit=UNKNOWN,
+        fetcher_commit=str(pin.get("fetcher_commit", UNKNOWN)),
         original_bytes=int(pin.get("original_bytes", 0)),
         decoded_bytes=int(pin.get("decoded_bytes", 0)),
-        validation_status=ValidationStatus.UNVERIFIED.value,
-        reconciliation_status=ReconciliationStatus.NOT_RUN.value,
-        reconciliation_report_digest=UNKNOWN,
+        validation_status=str(
+            pin.get("validation_status", ValidationStatus.UNVERIFIED.value)
+        ),
+        reconciliation_status=str(
+            pin.get("reconciliation_status", ReconciliationStatus.NOT_RUN.value)
+        ),
+        reconciliation_report_digest=str(
+            pin.get("reconciliation_report_digest", UNKNOWN)
+        ),
         parent_artifact_digests=(),
         revision=1,
         supersedes=None,

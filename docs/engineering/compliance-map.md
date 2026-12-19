@@ -38,6 +38,24 @@ qualification still requires the external gates in
 No directly equivalent Indian SBOM mandate was identified; SBOM
 generation is adopted voluntarily following EO 14028 practice.
 
+## Retail algorithmic-trading source register
+
+The production compliance review includes SEBI's 4 February 2025 retail algo
+framework, NSE's 5 May 2025 implementation standards, and NSE Circular
+NSE/INSP/77559 dated 20 November 2026. The November clarification distinguishes
+self-developing tech-savvy retail clients from other arrangements, requires a
+broker undertaking, and addresses static-IP/client-hosted and broker-hosted
+models. It does not establish Nirnay's classification or eligibility.
+
+The current Upstox API usage policy permits private long-term storage and
+research but forbids third-party redistribution. Published rate limits and
+static-IP requirements do not replace exchange registration, algo tagging,
+risk controls, or account-specific written approval. Source captures and
+hashes are pinned in `governance/external-references/manifest.json`; account
+and architecture questions are open in
+`governance/broker-qualification/upstox-architecture-qualification.json`.
+An Indian securities-law professional must review the precise arrangement.
+
 ## Nirnay Prime mapping
 
 | Practice | Implementation and evidence |

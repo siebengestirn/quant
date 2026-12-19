@@ -1,0 +1,100 @@
+{
+  "$id": "https://nirnay.local/contracts/evidence-manifest-v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "properties": {
+    "environment_identity": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "evidence_id": {
+      "pattern": "^[A-Z0-9][A-Z0-9._:-]*$",
+      "type": "string"
+    },
+    "evidence_type": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "execution_timestamp": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "input_digests": {
+      "additionalProperties": {
+        "pattern": "^[0-9a-f]{64}$",
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "limitations": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "operator_identity": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "programme_milestone": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "result": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "review_timestamp": {
+      "format": "date-time",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "reviewer": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "signature_or_attestation": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "software_version": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "source_commit": {
+      "pattern": "^[0-9a-f]{40}$",
+      "type": "string"
+    },
+    "source_identity": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "test_command": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "evidence_id",
+    "programme_milestone",
+    "evidence_type",
+    "source_identity",
+    "source_commit",
+    "input_digests",
+    "software_version",
+    "environment_identity",
+    "execution_timestamp",
+    "operator_identity",
+    "test_command",
+    "result",
+    "limitations",
+    "reviewer",
+    "review_timestamp",
+    "signature_or_attestation"
+  ],
+  "title": "Nirnay programme evidence manifest",
+  "type": "object"
+}

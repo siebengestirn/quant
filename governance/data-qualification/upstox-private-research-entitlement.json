@@ -1,0 +1,34 @@
+{
+  "account_specific_status": "PENDING_WRITTEN_UPSTOX_CONFIRMATION",
+  "documented_policy": {
+    "historical_intraday_and_live_for_own_analysis": true,
+    "long_term_raw_and_normalized_storage_for_private_use": true,
+    "paper_trading_for_private_use": true,
+    "private_backtesting_ml_microstructure_and_slippage_research": true,
+    "public_or_third_party_display": false,
+    "redistribution_to_third_parties": false
+  },
+  "environment_identity": "Private local research environment; no public data service",
+  "evidence_id": "UPSTOX-PRIVATE-RESEARCH-DATA-2026-001",
+  "evidence_type": "PROVIDER_DATA_ENTITLEMENT",
+  "execution_timestamp": "2026-12-18T17:18:19Z",
+  "input_digests": {
+    "governance/external-references/upstox-api-usage-policy.html": "e79554563250cc81335b098df229aadd51a12157ae518d48f6a72630bba3fa44"
+  },
+  "limitations": [
+    "Published general policy does not prove applicability to this account or its API scopes.",
+    "Instrument-master, historical REST, continuous WebSocket, and order/account APIs require separate entitlement and completeness evidence.",
+    "Private working archives must not be published or redistributed as market-data products.",
+    "No qualified NSE dataset release follows from this policy reference alone."
+  ],
+  "operator_identity": "Local implementation agent; not an independent reviewer",
+  "programme_milestone": "NP-02",
+  "result": "PENDING_ACCOUNT_SPECIFIC_EXTERNAL_QUALIFICATION",
+  "review_timestamp": null,
+  "reviewer": "UNASSIGNED",
+  "signature_or_attestation": "NOT_ATTESTED",
+  "software_version": "0.6.0",
+  "source_commit": "96a9abe2a9ad4bb6f589a4bff1ca3be09da19839",
+  "source_identity": "Upstox API Usage Policy",
+  "test_command": "Written Upstox account and entitlement confirmation required; no local test substitutes"
+}

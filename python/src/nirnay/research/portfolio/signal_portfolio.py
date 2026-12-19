@@ -20,8 +20,19 @@ from nirnay.research.experiments.schema import (
     validate_registered_experiment,
 )
 from nirnay.research.experiments.store import ExperimentRegistry
+from nirnay.research.features.admitted import VerifiedFeaturePanel
 from nirnay.research.features.lineage import assert_feature_lineage
 from nirnay.research.features.registry import feature_digest_for
+from nirnay.research.portfolio.alpha_calibration import (
+    WalkForwardAlphaCalibration,
+)
+from nirnay.research.portfolio.input_snapshot import (
+    LiquidityEstimate,
+    PortfolioInputSnapshot,
+)
+from nirnay.research.portfolio.input_snapshot import (
+    PortfolioConstraints as PortfolioConstraints,
+)
 from nirnay.research.portfolio.mean_variance import (
     constrained_mean_variance,
     estimate_covariance,
@@ -49,6 +60,9 @@ _DATASET_FIELDS = frozenset(
         "feature_digest",
         "feature_lineage",
         "feature_lineage_sha256",
+        "dataset_snapshot_sha256",
+        "verified_panel_sha256",
+        "dataset_as_of_ns",
     }
 )
 _DECLARATION_FIELDS = frozenset(
@@ -59,6 +73,7 @@ _DECLARATION_FIELDS = frozenset(
         "covariance_window",
         "covariance_shrinkage",
         "max_age_ns",
+        "calibration_id",
     }
 )
 _RECEIPT_FIELDS = frozenset(
@@ -80,6 +95,8 @@ _RECEIPT_FIELDS = frozenset(
         "covariance_sha256",
         "as_of_utc_ns",
         "decision_utc_ns",
+        "alpha_calibration",
+        "alpha_uncertainty",
         *_DATASET_FIELDS,
     }
 )
@@ -160,10 +177,10 @@ def _strategy_declaration(row: Any) -> tuple[StrategySpec, dict, dict]:
             "strategy_params are outside the registered search space"
         )
     declaration = config.get("signal_forecast")
-    if (
-        not isinstance(declaration, dict)
-        or set(declaration) != _DECLARATION_FIELDS
-    ):
+    if not isinstance(declaration, dict) or set(declaration) not in {
+        _DECLARATION_FIELDS,
+        _DECLARATION_FIELDS - {"calibration_id"},
+    }:
         raise ValueError(
             "registered config.signal_forecast has an invalid shape"
         )
@@ -172,8 +189,16 @@ def _strategy_declaration(row: Any) -> tuple[StrategySpec, dict, dict]:
         or type(declaration["schema_version"]) is not int
     ):
         raise ValueError("signal_forecast.schema_version must be 1")
-    if declaration["score_calibration"] != "cross_sectional_demeaned_v1":
+    if declaration["score_calibration"] not in {
+        "cross_sectional_demeaned_v1",
+        "walk_forward_affine_ols_v1",
+    }:
         raise ValueError("unsupported registered score calibration")
+    if declaration["score_calibration"] == "walk_forward_affine_ols_v1":
+        if declaration.get("calibration_id") != (
+            "walk-forward-alpha-calibration:v1"
+        ):
+            raise ValueError("registered walk-forward calibration is required")
     if _number(declaration["alpha_per_score"], "alpha_per_score") <= 0.0:
         raise ValueError("alpha_per_score must be positive")
     if (
@@ -196,18 +221,14 @@ def _strategy_declaration(row: Any) -> tuple[StrategySpec, dict, dict]:
 
 def _dataset_binding(
     row: Any,
-    receipt: Mapping,
+    panel: VerifiedFeaturePanel,
     *,
-    as_of_utc_ns: int,
     lookback: int,
-) -> None:
-    if not isinstance(receipt, Mapping):
-        raise ValueError("dataset/feature receipt must be an object")
-    supplied = {
-        name: receipt[name] for name in _DATASET_FIELDS if name in receipt
-    }
-    if set(supplied) != _DATASET_FIELDS:
-        raise ValueError("dataset/feature receipt has missing fields")
+) -> dict[str, Any]:
+    if not isinstance(panel, VerifiedFeaturePanel):
+        raise ValueError("panel must be a VerifiedFeaturePanel")
+    panel.verify()
+    supplied = panel.binding_fields()
     body = row.body
     for name in (
         "dataset_id",
@@ -219,36 +240,38 @@ def _dataset_binding(
     ):
         if supplied[name] != body.get(name):
             raise ValueError(
-                f"dataset/feature receipt {name} mismatches registration"
+                f"verified panel {name} mismatches registration"
             )
     if supplied["dataset_lineage_sha256"] != content_hash(
         body["dataset_lineage"]
     ):
         raise ValueError("dataset lineage receipt digest mismatch")
     lineage = supplied["feature_lineage"]
-    if not isinstance(lineage, dict):
-        raise ValueError("feature_lineage must be an object")
     assert_feature_lineage(
         lineage,
         supplied["feature_lineage_sha256"],
-        event_utc_ns=as_of_utc_ns,
+        created_at_utc_ns=panel.source_snapshot.created_at_utc_ns,
     )
     if lineage["feature_version"] != body["feature_version"]:
         raise ValueError("feature lineage version mismatches registration")
-    if lineage["as_of_utc_ns"] != as_of_utc_ns:
-        raise ValueError(
-            "feature lineage as-of time must match the latest panel"
-        )
     if lineage["declared_config"] != {"window": lookback}:
         raise ValueError(
             "feature lineage window mismatches registered lookback"
         )
+    if lineage["as_of_utc_ns"] > panel.timestamps_ns[0]:
+        raise ValueError("feature lineage follows a panel observation")
     expected_feature_digest = feature_digest_for(
         body["feature_version"], lineage["declared_config"]
     )
     if supplied["feature_digest"] != expected_feature_digest:
         raise ValueError("feature registry digest mismatches feature lineage")
-
+    if body.get("dataset_origin") != "MARKET":
+        raise ValueError("verified forecasts require a MARKET dataset")
+    if body.get("universe_id") != panel.source_snapshot.admission_receipt[
+        "universe_id"
+    ]:
+        raise ValueError("verified panel universe mismatches registration")
+    return supplied
 
 def _expected_alphas(
     scores: Sequence[float], alpha_per_score: float
@@ -297,6 +320,10 @@ class RegisteredForecast:
     receipt: dict[str, Any]
     panel: tuple[tuple[str, tuple[float, ...]], ...]
     panel_timestamps_ns: tuple[int, ...]
+    verified_panel: VerifiedFeaturePanel = field(repr=False)
+    alpha_calibration: WalkForwardAlphaCalibration | None = field(
+        default=None, repr=False
+    )
     _receipt_sha256: str = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -375,6 +402,20 @@ class RegisteredForecast:
             self.decision_utc_ns,
         )
         object.__setattr__(self, "panel_timestamps_ns", timestamps)
+        if not isinstance(self.verified_panel, VerifiedFeaturePanel):
+            raise ValueError("forecast requires its VerifiedFeaturePanel")
+        if self.verified_panel.instruments != self.instruments:
+            raise ValueError("verified panel instruments mismatch forecast")
+        if self.verified_panel.timestamps_ns != timestamps:
+            raise ValueError("verified panel timestamps mismatch forecast")
+        if self.verified_panel.values != tuple(
+            values for _name, values in self.panel
+        ):
+            raise ValueError("verified panel values mismatch forecast")
+        if self.alpha_calibration is not None and not isinstance(
+            self.alpha_calibration, WalkForwardAlphaCalibration
+        ):
+            raise ValueError("invalid walk-forward alpha calibration")
         if (
             not isinstance(self.receipt, dict)
             or set(self.receipt) != _RECEIPT_FIELDS
@@ -393,59 +434,6 @@ class RegisteredForecast:
     def receipt_digest(self) -> str:
         """Return the trust pin a caller must retain independently for replay."""
         return content_hash(self.receipt)
-
-
-@dataclass(frozen=True, slots=True)
-class LiquidityEstimate:
-    """Point-in-time traded-value estimate and maximum target participation."""
-
-    average_daily_value: Decimal
-    participation_limit: Decimal
-    as_of_utc_ns: int
-
-    def __post_init__(self) -> None:
-        value = _decimal(self.average_daily_value, "average_daily_value")
-        participation = _decimal(
-            self.participation_limit, "participation_limit"
-        )
-        if value <= 0:
-            raise ValueError("average_daily_value must be positive")
-        if not _ZERO < participation <= _ONE:
-            raise ValueError("participation_limit must be within (0, 1]")
-        _positive_timestamp(self.as_of_utc_ns, "liquidity as_of_utc_ns")
-        object.__setattr__(self, "average_daily_value", value)
-        object.__setattr__(self, "participation_limit", participation)
-
-
-@dataclass(frozen=True, slots=True)
-class PortfolioConstraints:
-    """Hard name, sector, turnover and volatility limits for one decision."""
-
-    name_weight_limits: Mapping[str, Decimal]
-    sector_weight_limits: Mapping[str, Decimal]
-    turnover_budget: Decimal
-    max_volatility: float
-    risk_aversion: float = 1.0
-    max_iterations: int = 2000
-    tolerance: float = 1e-10
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.name_weight_limits, Mapping):
-            raise ValueError("name_weight_limits must be a mapping")
-        if not isinstance(self.sector_weight_limits, Mapping):
-            raise ValueError("sector_weight_limits must be a mapping")
-        turnover = _decimal(self.turnover_budget, "turnover_budget")
-        if not _ZERO <= turnover <= Decimal("2"):
-            raise ValueError("turnover_budget must be within [0, 2]")
-        if _number(self.max_volatility, "max_volatility") <= 0.0:
-            raise ValueError("max_volatility must be positive")
-        if _number(self.risk_aversion, "risk_aversion") <= 0.0:
-            raise ValueError("risk_aversion must be positive")
-        if type(self.max_iterations) is not int or self.max_iterations <= 0:
-            raise ValueError("max_iterations must be a positive integer")
-        if _number(self.tolerance, "tolerance") <= 0.0:
-            raise ValueError("tolerance must be positive")
-        object.__setattr__(self, "turnover_budget", turnover)
 
 
 @dataclass(frozen=True, slots=True)
@@ -615,49 +603,49 @@ def _panel_timestamps(
     return values
 
 
-def build_registered_xs_forecast(
+def _build_forecast(
     registry: ExperimentRegistry,
     experiment_id: str,
-    panel: Mapping[str, Sequence[float]],
+    panel: VerifiedFeaturePanel,
     *,
-    panel_timestamps_ns: Sequence[int],
     decision_utc_ns: int,
-    dataset_feature_receipt: Mapping,
+    calibration: WalkForwardAlphaCalibration | None,
 ) -> RegisteredForecast:
-    """Build registered alpha and covariance from the latest panel."""
+    """Build registered alpha only from an admitted, verified dataset panel."""
     decision = _positive_timestamp(decision_utc_ns, "decision_utc_ns")
     row = _registered_record(registry, experiment_id)
     spec, params, declaration = _strategy_declaration(row)
-    if not isinstance(panel, Mapping) or not panel:
-        raise ValueError("panel must be a non-empty mapping")
-    aligned_scores = xs_scores(panel, lookback=params["lookback"])
-    canonical_panel = {
-        name: [float(value) for value in panel[name]] for name in sorted(panel)
-    }
-    expected_size = len(next(iter(canonical_panel.values())))
-    timestamps = _panel_timestamps(panel_timestamps_ns, expected_size, decision)
+    if not isinstance(panel, VerifiedFeaturePanel):
+        raise ValueError("panel must be a VerifiedFeaturePanel")
+    supplied = _dataset_binding(row, panel, lookback=params["lookback"])
+    timestamps = _panel_timestamps(
+        panel.timestamps_ns, len(panel.timestamps_ns), decision
+    )
     as_of = timestamps[-1]
     if decision - as_of > declaration["max_age_ns"]:
         raise ValueError(
             "stale forecast observations exceed registered max_age_ns"
         )
-    if (
-        not isinstance(dataset_feature_receipt, Mapping)
-        or set(dataset_feature_receipt) != _DATASET_FIELDS
-    ):
-        raise ValueError(
-            "dataset/feature receipt has missing or unknown fields"
-        )
-    _dataset_binding(
-        row,
-        dataset_feature_receipt,
-        as_of_utc_ns=as_of,
-        lookback=params["lookback"],
-    )
+    canonical_panel = panel.as_mapping()
+    aligned_scores = xs_scores(canonical_panel, lookback=params["lookback"])
+    expected_size = len(timestamps)
     latest = aligned_scores[-1]
     instruments = tuple(sorted(latest))
+    if instruments != panel.instruments:
+        raise ValueError("score instruments differ from the verified panel")
     scores = tuple(float(latest[name]) for name in instruments)
-    alpha = _expected_alphas(scores, float(declaration["alpha_per_score"]))
+    if calibration is None:
+        if declaration["score_calibration"] != "cross_sectional_demeaned_v1":
+            raise ValueError("registered calibration artifact is required")
+        alpha = _expected_alphas(scores, float(declaration["alpha_per_score"]))
+        uncertainty = None
+    else:
+        if declaration["score_calibration"] != "walk_forward_affine_ols_v1":
+            raise ValueError("forecast registration rejects calibrated alpha")
+        if calibration.source_snapshot_digest != panel.snapshot_digest():
+            raise ValueError("calibration dataset snapshot mismatch")
+        alpha = calibration.expected_alpha(scores)
+        uncertainty = calibration.uncertainty(instruments, scores)
     covariance_window = declaration["covariance_window"]
     if covariance_window > expected_size - 1:
         raise ValueError("covariance_window exceeds available panel returns")
@@ -676,9 +664,7 @@ def build_registered_xs_forecast(
         tuple(float(value) for value in row_values)
         for row_values in covariance.tolist()
     )
-    static = _static_receipt(
-        row, spec, params, declaration, dataset_feature_receipt
-    )
+    static = _static_receipt(row, spec, params, declaration, supplied)
     receipt = {
         **static,
         "panel_sha256": content_hash(canonical_panel),
@@ -694,6 +680,10 @@ def build_registered_xs_forecast(
         ),
         "as_of_utc_ns": as_of,
         "decision_utc_ns": decision,
+        "alpha_calibration": (
+            calibration.receipt_fields() if calibration is not None else None
+        ),
+        "alpha_uncertainty": uncertainty,
     }
     return RegisteredForecast(
         instruments=instruments,
@@ -707,6 +697,47 @@ def build_registered_xs_forecast(
             (name, tuple(canonical_panel[name])) for name in instruments
         ),
         panel_timestamps_ns=timestamps,
+        verified_panel=panel,
+        alpha_calibration=calibration,
+    )
+
+
+def build_registered_xs_forecast(
+    registry: ExperimentRegistry,
+    experiment_id: str,
+    panel: VerifiedFeaturePanel,
+    *,
+    decision_utc_ns: int,
+) -> RegisteredForecast:
+    """Build a forecast using the registered fixed score scale."""
+    return _build_forecast(
+        registry,
+        experiment_id,
+        panel,
+        decision_utc_ns=decision_utc_ns,
+        calibration=None,
+    )
+
+
+def build_calibrated_xs_forecast(
+    registry: ExperimentRegistry,
+    experiment_id: str,
+    panel: VerifiedFeaturePanel,
+    *,
+    decision_utc_ns: int,
+    calibration: WalkForwardAlphaCalibration,
+) -> RegisteredForecast:
+    """Build a forecast from a frozen, dataset-bound calibration window."""
+    if not isinstance(calibration, WalkForwardAlphaCalibration):
+        raise ValueError("calibration must be WalkForwardAlphaCalibration")
+    if calibration.verified_panel_digest != panel.digest():
+        raise ValueError("calibration verified panel mismatch")
+    return _build_forecast(
+        registry,
+        experiment_id,
+        panel,
+        decision_utc_ns=decision_utc_ns,
+        calibration=calibration,
     )
 
 
@@ -733,13 +764,13 @@ def _revalidate_forecast(
     receipt = forecast.receipt
     row = _registered_record(registry, receipt["experiment_id"])
     spec, params, declaration = _strategy_declaration(row)
-    _dataset_binding(
-        row,
-        receipt,
-        as_of_utc_ns=forecast.as_of_utc_ns,
-        lookback=params["lookback"],
+    supplied = _dataset_binding(
+        row, forecast.verified_panel, lookback=params["lookback"]
     )
-    expected_static = _static_receipt(row, spec, params, declaration, receipt)
+    for name, value in supplied.items():
+        if receipt.get(name) != value:
+            raise ValueError(f"forecast receipt {name} binding mismatch")
+    expected_static = _static_receipt(row, spec, params, declaration, supplied)
     for name, value in expected_static.items():
         if receipt[name] != value:
             raise ValueError(f"forecast receipt {name} is stale or mismatched")
@@ -768,13 +799,28 @@ def _revalidate_forecast(
     )
     if forecast.scores != expected_scores:
         raise ValueError("forecast scores do not match panel evidence")
-    expected_alpha = _expected_alphas(
-        expected_scores, float(declaration["alpha_per_score"])
-    )
+    if forecast.alpha_calibration is None:
+        expected_alpha = _expected_alphas(
+            expected_scores, float(declaration["alpha_per_score"])
+        )
+        expected_uncertainty = None
+        expected_calibration = None
+    else:
+        expected_alpha = forecast.alpha_calibration.expected_alpha(
+            expected_scores
+        )
+        expected_uncertainty = forecast.alpha_calibration.uncertainty(
+            forecast.instruments, expected_scores
+        )
+        expected_calibration = forecast.alpha_calibration.receipt_fields()
     if forecast.expected_alpha != expected_alpha:
         raise ValueError(
             "forecast alpha does not match registered score calibration"
         )
+    if receipt["alpha_uncertainty"] != expected_uncertainty:
+        raise ValueError("forecast alpha uncertainty receipt mismatch")
+    if receipt["alpha_calibration"] != expected_calibration:
+        raise ValueError("forecast calibration receipt mismatch")
     covariance_window = declaration["covariance_window"]
     expected_size = len(forecast.panel_timestamps_ns)
     if covariance_window > expected_size - 1:
@@ -832,22 +878,26 @@ def optimize_registered_forecast(
     *,
     registry: ExperimentRegistry,
     expected_forecast_receipt_sha256: str,
-    previous_holdings: Mapping[str, int],
-    capital: Decimal,
-    reference_prices: Mapping[str, Decimal],
-    liquidity_estimates: Mapping[str, LiquidityEstimate],
-    sectors: Mapping[str, str],
-    constraints: PortfolioConstraints,
+    inputs: PortfolioInputSnapshot,
 ) -> SignalPortfolioPlan:
-    """Optimize with an independently retained forecast-receipt trust pin.
+    """Optimize only against a complete evidence-bound input snapshot.
 
-    ``expected_forecast_receipt_sha256`` must come from
-    ``RegisteredForecast.receipt_digest()`` at the trusted build boundary and
-    be retained outside any reconstructed or deserialized forecast object.
+    ``expected_forecast_receipt_sha256`` must be retained independently from
+    the trusted forecast build boundary. The snapshot rebinds that forecast to
+    its admitted dataset and all exact market, account and policy inputs.
     """
     _revalidate_forecast(registry, forecast, expected_forecast_receipt_sha256)
-    if not isinstance(constraints, PortfolioConstraints):
-        raise ValueError("constraints must be PortfolioConstraints")
+    if not isinstance(inputs, PortfolioInputSnapshot):
+        raise ValueError("inputs must be a PortfolioInputSnapshot")
+    inputs.verify(
+        panel=forecast.verified_panel, forecast_receipt=forecast.receipt
+    )
+    previous_holdings = inputs.previous_holdings_map()
+    capital = inputs.capital
+    reference_prices = inputs.reference_prices_map()
+    liquidity_estimates = inputs.liquidity_map()
+    sectors = inputs.sectors_map()
+    constraints = inputs.constraints()
     instruments = forecast.instruments
     previous = _exact_keys(previous_holdings, instruments, "previous_holdings")
     prices = _exact_keys(reference_prices, instruments, "reference_prices")
@@ -961,8 +1011,12 @@ def optimize_registered_forecast(
         if previous_total > capital_value:
             raise ValueError("previous holdings exceed declared capital")
         previous_cash = capital_value - previous_total
+        if previous_cash != inputs.cash:
+            raise ValueError("portfolio snapshot account cash mismatch")
         integration_receipt = {
             "schema_version": 1,
+            "portfolio_input_snapshot": inputs.as_dict(),
+            "portfolio_input_sha256": inputs.digest(),
             "forecast_receipt": dict(forecast.receipt),
             "strategy_id": forecast.receipt["strategy_id"],
             "strategy_spec": dict(forecast.receipt["strategy_spec"]),
@@ -1309,35 +1363,21 @@ def optimize_registered_forecast(
 def build_signal_portfolio(
     registry: ExperimentRegistry,
     experiment_id: str,
-    panel: Mapping[str, Sequence[float]],
+    panel: VerifiedFeaturePanel,
     *,
-    panel_timestamps_ns: Sequence[int],
     decision_utc_ns: int,
-    dataset_feature_receipt: Mapping,
-    previous_holdings: Mapping[str, int],
-    capital: Decimal,
-    reference_prices: Mapping[str, Decimal],
-    liquidity_estimates: Mapping[str, LiquidityEstimate],
-    sectors: Mapping[str, str],
-    constraints: PortfolioConstraints,
+    inputs: PortfolioInputSnapshot,
 ) -> SignalPortfolioPlan:
-    """Run the complete registered-score to exact-paper-target decision path."""
+    """Run the verified dataset-to-exact-paper-target decision path."""
     forecast = build_registered_xs_forecast(
         registry,
         experiment_id,
         panel,
-        panel_timestamps_ns=panel_timestamps_ns,
         decision_utc_ns=decision_utc_ns,
-        dataset_feature_receipt=dataset_feature_receipt,
     )
     return optimize_registered_forecast(
         forecast,
         registry=registry,
         expected_forecast_receipt_sha256=forecast.receipt_digest(),
-        previous_holdings=previous_holdings,
-        capital=capital,
-        reference_prices=reference_prices,
-        liquidity_estimates=liquidity_estimates,
-        sectors=sectors,
-        constraints=constraints,
+        inputs=inputs,
     )

@@ -13,7 +13,12 @@ from jsonschema import Draft202012Validator
 
 from nirnay.finance.charges import load_charge_schedule
 from nirnay.research.experiments.schema import content_hash
-from nirnay.research.paper import DailyBar, PaperConfig, run_daily_paper
+from nirnay.research.paper import (
+    DailyBar,
+    PaperCheckpoint,
+    PaperConfig,
+    run_daily_paper,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = (
@@ -143,20 +148,44 @@ def test_sells_execute_before_buys_on_rebalance():
     _validate_record(result.record)
 
 
-def test_buy_quantity_is_reduced_to_affordable_cash():
-    rows = [_row("A", D1, "10", "10"), _row("A", D2, "10", "10")]
+def test_unaffordable_buy_is_all_or_nothing_and_never_downsized():
     config = PaperConfig(
         starting_cash=Decimal("100"),
         fee_bps=Decimal("1000"),
         spread_bps=Decimal("0"),
         impact_bps=Decimal("0"),
     )
+    rows = [_row("A", D1, "10", "10"), _row("A", D2, "10", "10")]
     result = run_daily_paper(
         rows, {D1: {"A": Decimal("1")}}, config=config, run_id="paper-afford"
     )
-    assert result.fills[0].quantity == 9
-    assert result.ending_cash == Decimal("1")
-    assert result.positions == (("A", 9),)
+    assert result.fills == ()
+    assert result.positions == ()
+    assert result.ending_cash == Decimal("100")
+    assert result.orders[0].requested_quantity == 10
+    residual = result.residual_orders[0]
+    assert residual.requested_quantity == 10
+    assert residual.filled_quantity == 0
+    assert residual.unfilled_quantity == 10
+    assert residual.reason == "INSUFFICIENT_CASH"
+    assert result.completion_status == "PARTIAL_UNFILLED"
+    _validate_record(result.record)
+
+    cheaper = [_row("A", D1, "10", "10"), _row("A", D2, "9", "9")]
+    filled = run_daily_paper(
+        cheaper,
+        {D1: {"A": Decimal("1")}},
+        config=config,
+        run_id="paper-afford",
+    )
+    assert [(fill.side, fill.quantity) for fill in filled.fills] == [
+        ("buy", 10)
+    ]
+    assert filled.orders[0].requested_quantity == 10
+    assert filled.ending_cash == Decimal("1")
+    assert filled.positions == (("A", 10),)
+    assert filled.completion_status == "COMPLETE"
+    _validate_record(filled.record)
 
 
 def test_flat_run_has_empty_fills_and_valid_record():
@@ -372,45 +401,58 @@ def test_missing_and_zero_volume_never_create_a_one_share_fill() -> None:
 def test_open_gap_band_is_exact_and_rejects_without_a_fill() -> None:
     accepted = run_daily_paper(
         [_row("A", D1, "100", "100"), _row("A", D2, "110", "100")],
-        {D1: {"A": Decimal("1")}},
-        config=_execution_config(max_open_gap_bps=1000),
+        {D1: {"A": Decimal("0.5")}},
+        config=PaperConfig(
+            starting_cash=Decimal("2000"),
+            fee_bps=Decimal("0"),
+            spread_bps=Decimal("0"),
+            impact_bps=Decimal("0"),
+            max_open_gap_bps=1000,
+        ),
     )
-    assert accepted.fills[0].quantity == 9
+    assert accepted.orders[0].requested_quantity == 10
+    assert accepted.fills[0].quantity == 10
     assert accepted.completion_status == "COMPLETE"
 
     rejected = run_daily_paper(
         [_row("A", D1, "100", "100"), _row("A", D2, "111", "100")],
-        {D1: {"A": Decimal("1")}},
-        config=_execution_config(max_open_gap_bps=1000),
+        {D1: {"A": Decimal("0.5")}},
+        config=PaperConfig(
+            starting_cash=Decimal("2000"),
+            fee_bps=Decimal("0"),
+            spread_bps=Decimal("0"),
+            impact_bps=Decimal("0"),
+            max_open_gap_bps=1000,
+        ),
     )
     assert rejected.fills == ()
-    assert rejected.ending_cash == Decimal("1000")
+    assert rejected.ending_cash == Decimal("2000")
+    assert rejected.orders[0].requested_quantity == 10
     assert rejected.residual_orders[0].reason == "OPEN_PRICE_BAND"
-    assert rejected.residual_orders[0].unfilled_quantity == 9
+    assert rejected.residual_orders[0].requested_quantity == 10
+    assert rejected.residual_orders[0].unfilled_quantity == 10
     _validate_record(rejected.record)
 
 
-def test_open_gap_band_requires_an_instrument_specific_previous_close() -> None:
+def test_missing_decision_close_mark_fails_closed() -> None:
     rows = [
         _row("A", D1, "100", "100"),
         _row("A", D2, "100", "100"),
         _row("B", D2, "100", "100"),
     ]
-    result = run_daily_paper(
-        rows,
-        {D1: {"B": Decimal("1")}},
-        config=_execution_config(max_open_gap_bps=1000),
-    )
-    assert result.fills == ()
-    assert result.residual_orders[0].reason == "MISSING_OPEN_REFERENCE"
-    assert result.residual_orders[0].unfilled_quantity == 10
+    with pytest.raises(ValueError, match="missing decision close mark"):
+        run_daily_paper(
+            rows,
+            {D1: {"B": Decimal("1")}},
+            config=_execution_config(max_open_gap_bps=1000),
+        )
 
 
 def test_sell_partial_fill_retains_position_and_residual() -> None:
     rows = [
         _row("A", D1, "10", "10"),
-        _row("A", D2, "10", "10"),
-        replace(_row("A", D3, "10", "10"), volume=10),
+        replace(_row("A", D2, "10", "10"), volume=10),
+        _row("A", D3, "10", "10"),
     ]
     result = run_daily_paper(
         rows,
@@ -455,8 +497,14 @@ def test_open_gap_comparison_avoids_decimal_subtraction_rounding() -> None:
     ]
     result = run_daily_paper(
         rows,
-        {D1: {"A": Decimal("1")}},
-        config=_execution_config(max_open_gap_bps=1100),
+        {D1: {"A": Decimal("0.5")}},
+        config=PaperConfig(
+            starting_cash=Decimal("1000"),
+            fee_bps=Decimal("0"),
+            spread_bps=Decimal("0"),
+            impact_bps=Decimal("0"),
+            max_open_gap_bps=1100,
+        ),
     )
     assert result.fills == ()
     assert result.residual_orders[0].reason == "OPEN_PRICE_BAND"
@@ -513,3 +561,237 @@ def test_execution_config_rejects_invalid_participation_and_gap_domains() -> (
     ):
         with pytest.raises(ValueError):
             _execution_config(**kwargs)
+
+
+def test_tomorrows_total_volume_cannot_change_open_execution_decision() -> (
+    None
+):
+    def rows(tomorrow_volume):
+        return [
+            _row("A", D1, "100", "100"),
+            replace(_row("A", D2, "100", "100"), volume=tomorrow_volume),
+        ]
+
+    config = _execution_config()
+    base = run_daily_paper(
+        rows(1_000),
+        {D1: {"A": Decimal("0.5")}},
+        config=config,
+        run_id="volume-invariance",
+    )
+    changed = run_daily_paper(
+        rows(1),
+        {D1: {"A": Decimal("0.5")}},
+        config=config,
+        run_id="volume-invariance",
+    )
+    assert [(fill.side, fill.quantity) for fill in base.fills] == [
+        ("buy", 5)
+    ]
+    assert changed.fills == base.fills
+    assert changed.orders == base.orders
+    assert changed.residual_orders == ()
+    assert changed.daily_states == base.daily_states
+    assert changed.completion_status == "COMPLETE"
+    assert changed.record["emitted_digest"] == base.record["emitted_digest"]
+    assert changed.record["input_digest"] != base.record["input_digest"]
+    assert changed.residual_orders == base.residual_orders == ()
+    _validate_record(changed.record)
+
+    missing_volume = run_daily_paper(
+        rows(None),
+        {D1: {"A": Decimal("0.5")}},
+        config=config,
+        run_id="volume-invariance",
+    )
+    assert missing_volume.fills == base.fills
+    assert missing_volume.completion_status == "COMPLETE"
+
+
+def test_tomorrows_open_price_cannot_retroactively_resize_order_quantity() -> (
+    None
+):
+    decision = [_row("A", D1, "100", "100")]
+    config = _execution_config()
+
+    def execution(open_price: str):
+        return run_daily_paper(
+            decision + [_row("A", D2, open_price, open_price)],
+            {D1: {"A": Decimal("0.5")}},
+            config=config,
+            run_id="open-invariance",
+        )
+
+    base = execution("100")
+    higher = execution("150")
+    unaffordable = execution("250")
+    assert base.orders[0].requested_quantity == 5
+    assert higher.orders[0].requested_quantity == 5
+    assert unaffordable.orders[0].requested_quantity == 5
+    assert base.orders[0].decision_price == Decimal("100")
+    assert higher.orders[0].decision_price == Decimal("100")
+    assert [(fill.quantity, str(fill.price)) for fill in higher.fills] == [
+        (5, "150")
+    ]
+    assert higher.residual_orders == ()
+    assert higher.ending_cash == Decimal("250")
+    assert unaffordable.fills == ()
+    assert unaffordable.ending_cash == Decimal("1000")
+    residual = unaffordable.residual_orders[0]
+    assert residual.reason == "INSUFFICIENT_CASH"
+    assert residual.requested_quantity == 5
+    assert residual.filled_quantity == 0
+    assert residual.unfilled_quantity == 5
+    assert residual.liquidity_date == D1
+    _validate_record(higher.record)
+    _validate_record(unaffordable.record)
+
+
+def test_checkpoint_resume_reproduces_uninterrupted_replay() -> None:
+    session_rows = [
+        _row("A", D1, "100", "100"),
+        _row("A", D2, "102", "104"),
+        _row("A", D3, "104", "103"),
+        _row("A", D4, "106", "109"),
+    ]
+    targets = {
+        D1: {"A": Decimal("0.5")},
+        D2: {"A": Decimal("0.8")},
+        D3: {"A": Decimal("0.2")},
+    }
+    config = _execution_config()
+    uninterrupted = run_daily_paper(
+        session_rows, targets, config=config, run_id="persistent-paper"
+    )
+    first_session = run_daily_paper(
+        session_rows[:3],
+        targets,
+        config=config,
+        run_id="persistent-paper",
+        allow_pending_at_end=True,
+    )
+    assert first_session.completion_status == "PENDING_EXECUTION"
+    assert first_session.checkpoint is not None
+    assert first_session.checkpoint.pending_order_count() > 0
+    payload = json.loads(json.dumps(first_session.checkpoint.as_dict()))
+    restored = PaperCheckpoint.from_dict(payload)
+    assert restored.as_dict() == payload
+    assert restored.digest() == first_session.checkpoint.digest()
+    resumed = run_daily_paper(
+        session_rows[3:],
+        {},
+        config=config,
+        run_id="persistent-paper",
+        checkpoint=restored,
+    )
+    assert resumed.record == uninterrupted.record
+    assert resumed.fills == uninterrupted.fills
+    assert resumed.daily_states == uninterrupted.daily_states
+    assert resumed.orders == uninterrupted.orders
+    assert resumed.residual_orders == uninterrupted.residual_orders
+    assert resumed.positions == uninterrupted.positions
+    assert resumed.ending_cash == uninterrupted.ending_cash
+    assert resumed.checkpoint is not None
+    assert uninterrupted.checkpoint is not None
+    assert resumed.checkpoint.digest() == uninterrupted.checkpoint.digest()
+    _validate_record(resumed.record)
+
+
+def test_checkpoint_rejects_tampering_overlap_and_config_changes() -> None:
+    rows = [_row("A", D1, "100", "100"), _row("A", D2, "100", "100")]
+    config = _execution_config()
+    first = run_daily_paper(
+        rows[:1],
+        {D1: {"A": Decimal("0.5")}},
+        config=config,
+        run_id="checkpoint-pins",
+        allow_pending_at_end=True,
+    )
+    checkpoint = first.checkpoint
+    assert checkpoint is not None
+    payload = checkpoint.as_dict()
+
+    tampered = json.loads(json.dumps(payload))
+    tampered["state"]["cash"] = "999"
+    with pytest.raises(ValueError, match="digest mismatch"):
+        PaperCheckpoint.from_dict(tampered)
+
+    unknown = json.loads(json.dumps(payload))
+    unknown["state"]["extra"] = True
+    unknown_body = {
+        key: value
+        for key, value in unknown.items()
+        if key != "checkpoint_sha256"
+    }
+    unknown["checkpoint_sha256"] = content_hash(unknown_body)
+    with pytest.raises(ValueError, match="missing or unknown fields"):
+        PaperCheckpoint.from_dict(unknown)
+
+    structural = json.loads(json.dumps(payload))
+    structural["state"]["positions"] = [["A", 0]]
+    structural["state"]["daily_states"][0]["positions"] = [["A", 0]]
+    body = {
+        key: value
+        for key, value in structural.items()
+        if key != "checkpoint_sha256"
+    }
+    structural["checkpoint_sha256"] = content_hash(body)
+    with pytest.raises(ValueError, match="quantity"):
+        PaperCheckpoint.from_dict(structural)
+
+    with pytest.raises(ValueError, match="overlap checkpoint history"):
+        run_daily_paper(
+            rows,
+            {},
+            config=config,
+            run_id="checkpoint-pins",
+            checkpoint=checkpoint,
+        )
+    with pytest.raises(ValueError, match="run_id mismatch"):
+        run_daily_paper(
+            rows[1:],
+            {},
+            config=config,
+            run_id="other-run",
+            checkpoint=checkpoint,
+        )
+    with pytest.raises(ValueError, match="configuration mismatch"):
+        run_daily_paper(
+            rows[1:],
+            {},
+            config=PaperConfig(starting_cash=Decimal("2000")),
+            run_id="checkpoint-pins",
+            checkpoint=checkpoint,
+        )
+    with pytest.raises(ValueError, match="resumed targets overlap"):
+        run_daily_paper(
+            rows[1:],
+            {D1: {"A": Decimal("0.5")}},
+            config=config,
+            run_id="checkpoint-pins",
+            checkpoint=checkpoint,
+        )
+
+
+def test_failed_resumed_transition_leaves_checkpoint_unchanged() -> None:
+    rows = [_row("A", D1, "100", "100")]
+    config = _execution_config()
+    first = run_daily_paper(
+        rows,
+        {D1: {"A": Decimal("1")}},
+        config=config,
+        run_id="atomic-resume",
+        allow_pending_at_end=True,
+    )
+    checkpoint = first.checkpoint
+    assert checkpoint is not None
+    before = checkpoint.as_dict()
+    with pytest.raises(ValueError, match="missing execution bar"):
+        run_daily_paper(
+            [_row("B", D2, "100", "100")],
+            {},
+            config=config,
+            run_id="atomic-resume",
+            checkpoint=checkpoint,
+        )
+    assert checkpoint.as_dict() == before

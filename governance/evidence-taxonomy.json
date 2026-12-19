@@ -1,0 +1,31 @@
+{
+  "categories": [
+    {
+      "description": "Code and local test artifacts exist; this says nothing about external authorization or investment performance.",
+      "evidence_class": "LOCAL_IMPLEMENTATION",
+      "id": "local_implementation",
+      "promotes_to": []
+    },
+    {
+      "description": "Repeatable local tests and deterministic outcomes pass in a named environment; no external qualification or independent acceptance is implied.",
+      "evidence_class": "LOCAL_QUALIFICATION",
+      "id": "local_qualification",
+      "promotes_to": []
+    },
+    {
+      "description": "A broker, exchange, licensed runtime, infrastructure operator, or authoritative source has supplied applicable evidence; this remains distinct from independent acceptance.",
+      "evidence_class": "EXTERNAL_QUALIFICATION",
+      "id": "external_qualification",
+      "promotes_to": []
+    },
+    {
+      "description": "A qualified independent reviewer has accepted the relevant controls in writing with findings, owners, and closure verification.",
+      "evidence_class": "INDEPENDENT_ACCEPTANCE",
+      "id": "independent_acceptance",
+      "promotes_to": []
+    }
+  ],
+  "promotion_rule": "Evidence categories never promote silently. Every transition requires a new manifest, applicable source evidence, and independent acceptance where mandated.",
+  "route_disposition": "NO_ROUTE",
+  "schema_version": 1
+}

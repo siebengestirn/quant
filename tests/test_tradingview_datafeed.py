@@ -17,6 +17,8 @@ from nirnay.data.tradingview_datafeed import (
     create_server,
 )
 
+REAL_URLOPEN = urllib.request.urlopen
+
 D1 = date(2026, 1, 5)
 D2 = date(2026, 1, 6)
 D3 = date(2026, 1, 12)
@@ -151,7 +153,9 @@ def test_pure_handler_dispatches_udf_paths():
     assert isinstance(payload["time"], int)
 
 
-def test_http_server_serves_config_json():
+def test_http_server_serves_config_json(monkeypatch):
+    """Exercise only a loopback server, restoring the real opener locally."""
+    monkeypatch.setattr(urllib.request, "urlopen", REAL_URLOPEN)
     server = create_server(_feed())
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
