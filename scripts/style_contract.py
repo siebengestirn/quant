@@ -587,6 +587,13 @@ def check_code_comments() -> list[str]:
     return errors
 
 
+def check_test_density() -> list[str]:
+    """Enforce one test case per 100 production code lines in every group."""
+    from check_test_density import density_errors
+
+    return density_errors(ROOT)
+
+
 def main() -> int:
     """Parse arguments and run the research command."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -602,6 +609,7 @@ def main() -> int:
         "tool-configs": check_tool_configs,
         "shell": check_shell,
         "q-guide": check_q_guide,
+        "test-density": check_test_density,
         "code-comments": check_code_comments,
     }
     report: dict[str, list[str]] = {}

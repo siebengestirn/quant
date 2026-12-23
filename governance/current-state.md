@@ -1,4 +1,4 @@
-# Current engineering state — 15 December 2026
+# Current engineering state — 18 December 2026
 
 Baseline ancestry: `7cb246cc06cc8640b290f494cccc70d84346b997`. Exact current
 source identity is read from Git, and the worktree must be clean for G0 closure.
@@ -15,6 +15,43 @@ production release attestation.
 - Provider policy: Upstox is primary broker and primary historical/analytics
   source; Zerodha Kite is backup broker only; FYERS is historical data only and
   has no execution role.
+
+## 2026-12-18 review corrective implementation
+
+- Paper orders use only decision-close equity, prices and volume for quantity
+  and participation. Next-open data is limited to fill price, gap gating and
+  binary affordability; tomorrow's open or session volume cannot resize orders.
+  Content-addressed checkpoints provide fail-closed resume and replay.
+- Forecasts require `AdmittedDatasetSnapshot` and `VerifiedFeaturePanel`; an
+  arbitrary panel plus detached receipt is rejected. `PortfolioInputSnapshot`
+  binds dataset, strategy, exact market observations, liquidity evidence,
+  account state and versioned policies into every optimizer receipt.
+- Training-only walk-forward calibration re-derives its input from the verified
+  panel, freezes each model before validation and emits uncertainty, baseline,
+  calibration, stability, drift, decay, coverage and net-cost diagnostics.
+  Calibrated forecasts carry the complete frozen artifact; no strategy is
+  thereby accepted.
+- Native expected and assessed charge validation is split. Reconciliation
+  requires `VerifiedContractNote`, assessed non-synthetic schedules, exact
+  itemized evidence and source identity; 81 checks pass with zero failures.
+- Runtime composition authenticates trust roots, deployment, route/risk,
+  registry and broker-account snapshots, and verifier health without transport;
+  14 checks pass with zero failures. Production custody, provider adapters and
+  independent approval remain open.
+- Complete Python regression: **2,188 passed, 30 runtime-dependent skips, 129
+  deselected, and 2 subtests passed**. CTest passes 17 targets with three
+  environment-dependent skips under `-j4`. CLI journal users are serialized by
+  a CTest resource lock, and invalid dataset statuses are handled explicitly.
+  The documentation and state-freshness gates pass. The
+  one-test-per-100-code-lines policy passes for Python, C++, q, PostgreSQL and
+  shell.
+- Native C++ checks under ASan/UBSan: **15,008 passed, 0 failures**. The full
+  ASan/UBSan CTest lane also passes with the same three environment-dependent
+  skips. The ThreadSanitizer lane passes all 17 runnable targets with no
+  reported race warnings and the same three skips.
+- These are local engineering results only. External market-data entitlement,
+  licensed-runner, independent research/security/operational, broker and
+  regulatory acceptance remain pending. Live execution stays disabled.
 
 ## Repository restructuring
 
@@ -305,6 +342,34 @@ timeout is UNKNOWN and never retried. No authenticated Sandbox order was sent
 during implementation. Sandbox is not connected to ExecutionGateway or the
 financial ledger, and is not production broker qualification.
 
+## External broker and data qualification — 18 December 2026
+
+`governance/evidence-taxonomy.json` separates local implementation, local
+qualification, external qualification, and independent acceptance. Historical
+release PASS fields do not attest the current working tree or authorize
+promotion between those categories.
+
+- C++ and Python implement read-only V3 historical daily-candle adapters. The
+  older V2-only defect description is superseded. Historical REST success is
+  not continuous-feed qualification or an admitted dataset.
+- Authenticated V3 WebSocket streaming remains unimplemented. Subscription
+  completeness, gaps, reconnects, replay, and full-session evidence are open.
+- The actual read-only account gateway still lacks one authoritative holdings,
+  positions, open-orders and trades snapshot. Signed runtime account evidence
+  and synthetic verifiers do not fill that external gap; missing fields cannot
+  silently become zero balances or empty positions.
+- No authenticated sandbox order has been sent. Only place, modify and cancel
+  mechanics exist; acknowledgement, partial/full fills, rejection, timeout
+  recovery and replay remain unqualified.
+- NSE Circular NSE/INSP/77559 (20 November 2026), the May 2025 implementation
+  standards, SEBI's retail framework, and current Upstox policies are captured
+  in `governance/external-references/manifest.json`. Account classification,
+  hosting, static IP, API scopes, algo tagging, private data rights, and the
+  required broker undertaking remain pending written external answers.
+- Upstox's published policy permits private long-term research storage and
+  forbids third-party redistribution. Account applicability is not assumed;
+  unresolved evidence entries remain unqualified.
+
 ## Upstox read-only live qualification
 
 The separate GET-only harness used the dedicated Analytics Token from Keychain
@@ -348,7 +413,7 @@ its human-readable mirror. Milestone status against that contract:
 | ID | Status |
 | --- | --- |
 | NP-01 scope lock | This section and the scope document |
-| NP-02 qualified daily data release | Strict scoped admission, identity-bound signature v2, coordinated reference/snapshot artifacts, revised corporate-action reconstruction and q schema v4 bar lineage are implemented locally; authoritative external captures, rights, licensed native-q verification and independent data qualification remain outstanding |
+| NP-02 qualified daily data release | Strict scoped admission, identity-bound signature v2, coordinated reference/snapshot artifacts, revised corporate-action reconstruction, fail-closed source-authority/capture intake, corporate-action source reconciliation and q schema v4 bar lineage are implemented locally; authoritative external captures, rights, licensed native-q verification and independent data qualification remain outstanding |
 | NP-03 research acceptance engine | Acceptance gates, feature/strategy registries, cross-sectional scoring, registered search and registry-bound feature lineage implemented locally; research jobs now require the strict NP-02 evidence bundle; no strategy accepted and the first campaign awaits an NP-02 qualified release |
 | NP-04 portfolio construction | Registered cross-sectional score-to-alpha forecasts, externally pinned receipts, panel-evidence recomputation, covariance/risk adjustment, hard liquidity/sector/name/turnover controls, context-pinned Decimal targets and per-position explanations implemented locally with replay/tamper tests; historical-return integration is legacy only, no strategy is accepted, and qualified NP-02/NP-03 inputs remain |
 | NP-05 paper/shadow operation | Daily paper runner, exact scheduled charges, volume participation caps, partial fills, residual orders, opening price bands and deterministic replay implemented locally; the Upstox schedule is synthetic, actual settlement-calendar and resume-loader support remain, and continuous/session operation is unproven |
@@ -390,6 +455,15 @@ and explicitly allowlisted; raw bar reads and checkpoint mutation are isolated
 test helpers. Native-q certification requires the v4 lineage/recovery tests.
 Local C++ and offline contract evidence does not replace the licensed native-q
 runner or qualify any external dataset.
+
+Fail-closed acquisition intake records account-specific source authority and
+capture provenance, archives exact raw and decoded bytes by content address,
+and registers every new capture as `UNVERIFIED`/`NOT_RUN`; it never promotes a
+capture to qualification. Corporate-action source reconciliation compares
+economic terms, respects knowledge cutoffs and verifies adjusted-series
+recomputation. These are local software capabilities exercised with synthetic
+fixtures only: no confirmed authority, authoritative capture, NSE calendar,
+corporate-action source or independently accepted dataset follows.
 
 The coherent PR sequence is complete through runtime, database time, and
 migration boundaries. No new

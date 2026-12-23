@@ -1,0 +1,46 @@
+{
+  "captured_at_utc": "2026-12-18T17:18:19Z",
+  "documents": [
+    {
+      "evidence_class": "EXTERNAL_PUBLIC_REFERENCE",
+      "limitations": "Primary regulatory text only; it does not establish this account's classification, hosting eligibility, or authorization.",
+      "path": "governance/external-references/INSP77559.pdf",
+      "sha256": "fd519ee6b05d378ff08a1c4f5570114d251a81d64d0fa0659052ddb0fabaedc2",
+      "source_identity": "NSE Circular NSE/INSP/77559, Tech-savvy Retail Investors, 20 November 2026",
+      "source_url": "https://archives.nseindia.com/content/circulars/INSP77559.pdf"
+    },
+    {
+      "evidence_class": "EXTERNAL_PUBLIC_REFERENCE",
+      "limitations": "Implementation standards only; actual broker topology, registration, and account approval remain unestablished.",
+      "path": "governance/external-references/INVG67858.pdf",
+      "sha256": "78689c4614ced66f14c785b82822d489a770fd2c5b4cdeadfc836600ba83989c",
+      "source_identity": "NSE Circular NSE/INVG/67858, Retail Algorithmic Trading Implementation Standards, 5 May 2025",
+      "source_url": "https://nsearchives.nseindia.com/content/circulars/INVG67858.pdf"
+    },
+    {
+      "evidence_class": "EXTERNAL_PUBLIC_REFERENCE",
+      "limitations": "Framework text only; the November 2026 NSE clarification is separately required for the current deployment analysis.",
+      "path": "governance/external-references/sebi-retail-algo-2025.html.gz",
+      "sha256": "eb580e380dee2bf0c0d5d3a5e8c9cf7f19c5c607ca52e29ef71d2beadff40b71",
+      "source_identity": "SEBI Circular SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/0000013, 4 February 2025",
+      "source_url": "https://www.sebi.gov.in/legal/circulars/feb-2025/safer-participation-of-retail-investors-in-algorithmic-trading_91614.html"
+    },
+    {
+      "evidence_class": "EXTERNAL_PUBLIC_REFERENCE",
+      "limitations": "Published general policy only; applicability to the specific account and captured datasets requires written account confirmation.",
+      "path": "governance/external-references/upstox-api-usage-policy.html",
+      "sha256": "e79554563250cc81335b098df229aadd51a12157ae518d48f6a72630bba3fa44",
+      "source_identity": "Upstox API Usage Policy",
+      "source_url": "https://upstox.com/developer/api-documentation/api-usage-policy/"
+    },
+    {
+      "evidence_class": "EXTERNAL_PUBLIC_REFERENCE",
+      "limitations": "Technical limits only; exchange classification, registration, tagging, and risk controls are separate requirements.",
+      "path": "governance/external-references/upstox-rate-limiting.html",
+      "sha256": "96cfdd18b29cd2f070a2afba49936c7c05c55821fcb67703b8c35968cde43c88",
+      "source_identity": "Upstox API Rate Limits",
+      "source_url": "https://upstox.com/developer/api-documentation/rate-limiting/"
+    }
+  ],
+  "schema_version": 1
+}

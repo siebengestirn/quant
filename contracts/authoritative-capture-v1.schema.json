@@ -1,0 +1,456 @@
+{
+  "$id": "https://nirnay.local/contracts/authoritative-capture-v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "definitions": {
+    "scope": {
+      "additionalProperties": false,
+      "properties": {
+        "product": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "provider": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "segment": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "venue": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "product",
+        "provider",
+        "segment",
+        "venue"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "artifact": {
+      "additionalProperties": false,
+      "properties": {
+        "decoded_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "decoded_path": {
+          "pattern": "^decoded/[0-9a-f]{64}\\.bin$",
+          "type": "string"
+        },
+        "decoded_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "manifest_path": {
+          "pattern": "^manifests/[0-9a-f]{64}\\.json$",
+          "type": "string"
+        },
+        "raw_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "raw_path": {
+          "pattern": "^raw/[0-9a-f]{64}\\.bin$",
+          "type": "string"
+        },
+        "raw_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "decoded_bytes",
+        "decoded_path",
+        "decoded_sha256",
+        "manifest_path",
+        "raw_bytes",
+        "raw_path",
+        "raw_sha256"
+      ],
+      "type": "object"
+    },
+    "authority": {
+      "additionalProperties": false,
+      "properties": {
+        "account_or_subscription": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "allowed_operations": {
+          "items": {
+            "enum": [
+              "backup",
+              "capture",
+              "internal_analytics",
+              "replay",
+              "retention",
+              "store"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "authority_id": {
+          "pattern": "^[A-Z0-9][A-Z0-9._:-]*$",
+          "type": "string"
+        },
+        "confirmation_artifact_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "confirmation_status": {
+          "const": "CONFIRMED_ACCOUNT_SPECIFIC"
+        },
+        "confirmed_at_utc": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "evidence_reference": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "historical_access_conditions": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "legal_provider_identity": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "live_feed_rights": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "product": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "provider": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "redistribution_permitted": {
+          "const": false
+        },
+        "redistribution_restrictions": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "retention_basis": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "segment": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "storage_retention_rights": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "valid_from_utc": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "valid_until_utc": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "venue": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "authority_id",
+        "provider",
+        "product",
+        "venue",
+        "segment",
+        "legal_provider_identity",
+        "account_or_subscription",
+        "allowed_operations",
+        "storage_retention_rights",
+        "historical_access_conditions",
+        "live_feed_rights",
+        "redistribution_restrictions",
+        "redistribution_permitted",
+        "confirmation_status",
+        "evidence_reference",
+        "confirmation_artifact_digest",
+        "confirmed_at_utc",
+        "valid_from_utc",
+        "valid_until_utc",
+        "retention_basis"
+      ],
+      "type": "object"
+    },
+    "authority_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "capture": {
+      "additionalProperties": false,
+      "properties": {
+        "authority_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "capture_timestamp_utc": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "data_classification": {
+          "enum": [
+            "EXCHANGE_OFFICIAL_CAPTURE",
+            "PROVIDER_API_CAPTURE",
+            "PROVIDER_STREAM_CAPTURE"
+          ],
+          "type": "string"
+        },
+        "dataset_scope": {
+          "$ref": "#/definitions/scope"
+        },
+        "entitlement_ref": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "fetcher_commit": {
+          "pattern": "^[0-9a-f]{40}$",
+          "type": "string"
+        },
+        "fetcher_version": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "instrument_master_version": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "licensing_and_retention_status": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "market_date": {
+          "format": "date",
+          "type": "string"
+        },
+        "provider_or_exchange": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "CALENDAR",
+            "CORPORATE_ACTION",
+            "INSTRUMENT_HISTORY",
+            "MARKET_OBSERVATION"
+          ],
+          "type": "string"
+        },
+        "schema_version": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "source_reference": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "source_request_id": {
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_response_id": {
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_url": {
+          "format": "uri",
+          "pattern": "^https://",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "provider_or_exchange",
+        "source_url",
+        "source_reference",
+        "market_date",
+        "data_classification",
+        "capture_timestamp_utc",
+        "entitlement_ref",
+        "licensing_and_retention_status",
+        "fetcher_commit",
+        "fetcher_version",
+        "schema_version",
+        "instrument_master_version",
+        "source_request_id",
+        "source_response_id",
+        "dataset_scope",
+        "authority_digest"
+      ],
+      "type": "object"
+    },
+    "evidence_entry": {
+      "additionalProperties": false,
+      "properties": {
+        "capture_timestamp_utc": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "data_classification": {
+          "enum": [
+            "EXCHANGE_OFFICIAL_CAPTURE",
+            "PROVIDER_API_CAPTURE",
+            "PROVIDER_STREAM_CAPTURE"
+          ],
+          "type": "string"
+        },
+        "dataset_scope": {
+          "$ref": "#/definitions/scope"
+        },
+        "decoded_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "decoded_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "entitlement_ref": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "entry_id": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "evidence_role": {
+          "enum": [
+            "CALENDAR",
+            "CORPORATE_ACTION",
+            "MARKET_OBSERVATION",
+            "REGISTRY"
+          ],
+          "type": "string"
+        },
+        "fetcher_commit": {
+          "pattern": "^[0-9a-f]{40}$",
+          "type": "string"
+        },
+        "licensing_and_retention_status": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "market_date": {
+          "format": "date",
+          "type": "string"
+        },
+        "original_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "parent_artifact_digests": {
+          "items": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "provider_or_exchange": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "raw_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "reconciliation_report_digest": {
+          "const": "UNKNOWN"
+        },
+        "reconciliation_status": {
+          "const": "NOT_RUN"
+        },
+        "revision": {
+          "const": 1
+        },
+        "schema_version": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "source_reference": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "source_url": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "supersedes": {
+          "type": "null"
+        },
+        "validation_status": {
+          "const": "UNVERIFIED"
+        }
+      },
+      "required": [
+        "provider_or_exchange",
+        "source_url",
+        "source_reference",
+        "data_classification",
+        "capture_timestamp_utc",
+        "market_date",
+        "entitlement_ref",
+        "licensing_and_retention_status",
+        "raw_sha256",
+        "decoded_sha256",
+        "schema_version",
+        "fetcher_commit",
+        "original_bytes",
+        "decoded_bytes",
+        "validation_status",
+        "reconciliation_status",
+        "reconciliation_report_digest",
+        "parent_artifact_digests",
+        "revision",
+        "supersedes",
+        "dataset_scope",
+        "evidence_role",
+        "entry_id"
+      ],
+      "type": "object"
+    },
+    "qualification_status": {
+      "const": "UNVERIFIED_PENDING_RECONCILIATION"
+    },
+    "schema_version": {
+      "const": "authoritative-capture-v1"
+    }
+  },
+  "required": [
+    "schema_version",
+    "capture",
+    "authority",
+    "authority_digest",
+    "artifact",
+    "evidence_entry",
+    "qualification_status"
+  ],
+  "title": "Nirnay authoritative capture manifest",
+  "type": "object"
+}

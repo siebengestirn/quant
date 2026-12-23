@@ -186,7 +186,17 @@ def _provenance_entries(path: Path) -> list[dict]:
         raise ValueError("provenance requires a snapshots array")
     entries = document["snapshots"]
     fields = _master().SNAPSHOT_FIELDS
-    allowed = fields | REFERENCE_FIELDS
+    evidence_metadata = frozenset(
+        {
+            "entitlement_ref",
+            "licensing_and_retention_status",
+            "fetcher_commit",
+            "validation_status",
+            "reconciliation_status",
+            "reconciliation_report_digest",
+        }
+    )
+    allowed = fields | REFERENCE_FIELDS | evidence_metadata
     for entry in entries:
         if not isinstance(entry, dict) or not fields <= set(entry):
             raise ValueError("unexpected snapshot provenance fields")

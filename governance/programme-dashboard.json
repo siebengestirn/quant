@@ -86,7 +86,11 @@
         "Coordinated PIT reference/snapshot artifacts with identity-bound signature v2, revised action-chain reconstruction and scoped evidence; authoritative external data qualification remains outstanding",
         "q schema v4 carries capture, entitlement, observation vintage, journal event/sequence, provider and exact dataset-manifest-byte identity through journal projection, ingestion, checkpoints and replay; JSON IPC is closed and explicitly allowlisted, v4 tests are mandatory in native-q JUnit certification, and licensed native-q verification remains pending",
         "F integration preserves the q v4 boundary while extending shared native charge scheduling and fee-inclusive lifecycle machinery; no dataset or entitlement qualification follows",
-        "H preserves q schema v4 and dataset provenance while documenting libpq runtime/migration boundaries; no data, entitlement or native-q qualification follows"
+        "H preserves q schema v4 and dataset provenance while documenting libpq runtime/migration boundaries; no data, entitlement or native-q qualification follows",
+        "Primary SEBI/NSE/Upstox public source captures and digest manifest; these are policy references, not account-specific entitlement or dataset qualification",
+        "Upstox private-research entitlement record pending written account confirmation; unresolved evidence entries remain UNVERIFIED/NOT_RUN",
+        "Authoritative source-authority and raw-capture intake contract implemented with tests: confirmed account-specific entitlement/retention terms, HTTPS provider/host allowlist, content-addressed raw/decoded archive, strictly UNVERIFIED/NOT_RUN registered entries and gap-only role qualification; no real authority or capture is supplied and external qualification remains outstanding",
+        "Corporate-action source reconciliation and adjusted-series recomputation checks implemented with synthetic tests; authoritative exchange events and independent reproduction remain external"
       ],
       "id": "NP-02",
       "implementation": [
@@ -119,9 +123,16 @@
         "docs/architecture/repository-layout.md",
         "tests/test_kdbx.py",
         "scripts/check_native_q_results.py",
-        "tests/tests.cpp"
+        "tests/tests.cpp",
+        "governance/external-references/manifest.json",
+        "governance/data-qualification/upstox-private-research-entitlement.json",
+        "governance/broker-qualification/upstox-architecture-qualification.json",
+        "docs/broker/upstox-qualification.md",
+        "python/src/nirnay/data/acquisition.py",
+        "contracts/authoritative-capture-v1.schema.json",
+        "tests/test_authoritative_acquisition.py"
       ],
-      "next_capability": "Run the v4 native-q suite on the licensed runner and acquire authoritative captures, entitlements, calendar and corporate-action evidence; external data qualification remains open while the local software sequence proceeds to E",
+      "next_capability": "Acquire real account-specific written entitlements and authoritative NSE/Upstox captures through the fail-closed intake, reconcile calendar/corporate-action/instrument sources and run the v4 native-q suite on the licensed runner; external data qualification remains open",
       "objective": "Qualified NSE daily market-data release reproducible from authorized raw captures by release ID",
       "status": "IN_PROGRESS_LOCAL_AUTHORITATIVE_DATA_EXTERNAL"
     },

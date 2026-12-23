@@ -13,7 +13,7 @@
   "capture_mode": "HISTORICAL",
   "captured_state_basis": "Product baseline captured at PR #67; later source inventory captured at PR #104; the two evidence coordinates are distinct",
   "current_development": {
-    "baseline": "2bf62a43830d4096373005325d960d1021c511c8",
+    "baseline": "96a9abe2a9ad4bb6f589a4bff1ca3be09da19839 plus current working tree",
     "cumulative_exposure": {
       "checks": 53,
       "status": "ATOMIC DELIVERY-LIMIT IMPLEMENTED / BROKER SNAPSHOTS OPEN"
@@ -49,7 +49,7 @@
     },
     "independent_acceptance": "PENDING",
     "local_ci": {
-      "exact_current_full_rerun": "PASS baseline-2bf62a4 (2,007 tests; see current-state.md Phase A section)",
+      "exact_current_full_rerun": "WORKING_TREE_PASS (2,188 tests; 30 environment-dependent skips; 129 deselections; 2 subtests)",
       "previous_core_and_asan_jobs": "PASS",
       "remote_repository": "NOT USED",
       "runner": "Colima act Ubuntu 24.04"
@@ -60,24 +60,24 @@
       "runtime_role_separation": "OPEN",
       "status": "CONSOLIDATED LOCALLY / DEPLOYMENT QUALIFICATION OPEN"
     },
-    "native_checks": 14883,
+    "native_checks": 15008,
     "native_checks_lane": "ASAN_UBSAN",
     "provider_policy": "Upstox=primary broker and primary historical/analytics source; Zerodha Kite=backup broker only; FYERS=historical data only, no execution role",
     "python_regression": {
       "constraints_sha256": "e392cf8863470754b8f855c73adf1ad68aa73447115f2d801cca1e1a2be2fcc2",
       "deselected": 129,
-      "exact_head": "1ce41425a2bc77c2dfa494fe1f7cbd1df1c2d339",
-      "exact_head_logs": "logs/tests/exact-head-1ce4142/",
-      "exact_head_status": "PASS",
-      "passed": 2010,
+      "exact_head": "96a9abe2a9ad4bb6f589a4bff1ca3be09da19839",
+      "exact_head_logs": "working-tree full pytest run on 2026-12-18; not a release bundle",
+      "exact_head_status": "WORKING_TREE_PASS_NOT_RELEASE_ATTESTATION",
+      "passed": 2188,
       "python_version": "3.12.13",
       "runner": "worktree-local data/venv",
       "selected_ci_runner": "PASS",
-      "skipped_runtime_dependent": 0,
+      "skipped_runtime_dependent": 30,
       "status": "PASS",
       "subtests_passed": 2
     },
-    "remote_ci": "PASS (main push runs 49092378899 and 49093055725)",
+    "remote_ci": "NOT_RUN_FOR_CURRENT_WORKTREE",
     "repository_layout": {
       "python_package_version": "0.6.0",
       "research_namespace": "nirnay.research",
@@ -115,7 +115,8 @@
     "trust_root": {
       "checks": 8,
       "python_checks": 3,
-      "status": "STRUCTURAL TRUST SNAPSHOTS IMPLEMENTED OFFLINE / AUTHENTICATION AND CUSTODY OPEN"
+      "runtime_composition_checks": 14,
+      "status": "AUTHENTICATED COMPOSITION IMPLEMENTED OFFLINE / PRODUCTION CUSTODY OPEN"
     },
     "upstox_live_read_only": {
       "history": {

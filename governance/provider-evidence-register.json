@@ -5,10 +5,10 @@
       "data_classification": "OFFICIAL_PUBLIC_REFERENCE_SNAPSHOT",
       "decoded_bytes": 42459869,
       "decoded_sha256": "be7cb8f4474d272262b58314c464c8558a3540a15c7957021bfb4e03ac5a14fd",
-      "entitlement_ref": "",
-      "entry_id": "fac8c785f34571842b95329028ee7637a36f7c1da0b3edda975e30b657c35c8b",
+      "entitlement_ref": "governance/data-qualification/upstox-private-research-entitlement.json",
+      "entry_id": "76589c46bfb485b59c31866a845f537ce617bbfb6c928d1600e12dd950588ce9",
       "fetcher_commit": "UNKNOWN",
-      "licensing_and_retention_status": "UNKNOWN",
+      "licensing_and_retention_status": "PRIVATE_RESEARCH_ALLOWED_SUBJECT_TO_ACCOUNT_CONFIRMATION",
       "market_date": "2026-11-26",
       "original_bytes": 2169882,
       "parent_artifact_digests": [],
@@ -48,6 +48,6 @@
     }
   ],
   "generated_by": "scripts/generate_provider_evidence_register.py from snapshot pins",
-  "register_digest": "1483087060885bd33fb222a22b6cd09321d2402390af4bf2c4d6beb6e2f4d3ff",
+  "register_digest": "804f186d6c2907ca418f52003abfa5f4dbb9806fb30aa38242171c43dfd73120",
   "schema_version": 1
 }

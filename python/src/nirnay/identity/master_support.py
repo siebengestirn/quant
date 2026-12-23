@@ -124,6 +124,12 @@ EXTENDED_PROVENANCE_FIELDS = frozenset(
         "reference_decoded_bytes",
         "reference_original_sha256",
         "reference_decoded_sha256",
+        "entitlement_ref",
+        "licensing_and_retention_status",
+        "fetcher_commit",
+        "validation_status",
+        "reconciliation_status",
+        "reconciliation_report_digest",
     }
 )
 

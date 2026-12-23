@@ -47,6 +47,10 @@ ArtifactType Purpose(const std::string& value) {
     return ArtifactType::kInstrumentRegistryRelease;
   if (value == "RISK_AUTHORIZATION")
     return ArtifactType::kRiskAuthorization;
+  if (value == "RUNTIME_DEPLOYMENT")
+    return ArtifactType::kRuntimeDeployment;
+  if (value == "BROKER_ACCOUNT_SNAPSHOT")
+    return ArtifactType::kBrokerAccountSnapshot;
   Fail("unsupported trusted-key purpose");
 }
 
@@ -128,6 +132,13 @@ TrustedSnapshot ReadTrustedSnapshot(const quant::Json& document,
     (void)Purpose(purpose);
   }
   return snapshot;
+}
+
+std::string TrustedSnapshotDocumentDigest(const quant::Json& document) {
+  if (document.type() != Json::Type::kObject) {
+    Fail("trust snapshot must be an object");
+  }
+  return SnapshotDigest(document);
 }
 
 ArtifactVerificationContext TrustVerificationContext(

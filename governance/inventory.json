@@ -1182,6 +1182,76 @@
       "path": "tests/fixtures/trust-root/snapshot-unknown-field.json",
       "purpose": "Negative trust-root fixture proving unknown-field rejection",
       "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "QA",
+      "path": "contracts/test-density-policy.json",
+      "purpose": "Language-specific production code roots and binding one-test-per-100-lines density contract",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "QA",
+      "path": "docs/engineering/test-density.md",
+      "purpose": "Binding test-density counting semantics, enforcement and change policy",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "maintainer",
+      "path": "docs/engineering/investment-lifecycle.md",
+      "purpose": "Verified dataset, calibrated forecast, portfolio snapshot, paper recovery and fail-closed runtime lifecycle contract",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/authoritative-capture-v1.schema.json",
+      "purpose": "Machine-readable schema for authoritative source authority and capture manifests",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "contracts/evidence-manifest-v1.schema.json",
+      "purpose": "Machine-readable programme evidence manifest schema",
+      "retention": "current"
+    },
+    {
+      "class": "policy",
+      "owner": "maintainer",
+      "path": "governance/evidence-taxonomy.json",
+      "purpose": "Non-promoting local, external and independent evidence classification",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "maintainer",
+      "path": "governance/external-references/manifest.json",
+      "purpose": "Digest-pinned primary SEBI, NSE and Upstox public source captures",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "maintainer",
+      "path": "governance/data-qualification/upstox-private-research-entitlement.json",
+      "purpose": "Pending account-specific private research and data-retention qualification",
+      "retention": "current"
+    },
+    {
+      "class": "evidence-record",
+      "owner": "maintainer",
+      "path": "governance/broker-qualification/upstox-architecture-qualification.json",
+      "purpose": "Pending Upstox account, hosting, API and regulatory qualification record",
+      "retention": "current"
+    },
+    {
+      "class": "canonical-doc",
+      "owner": "maintainer",
+      "path": "docs/broker/upstox-qualification.md",
+      "purpose": "Upstox architecture, account evidence and external qualification requirements",
+      "retention": "current"
     }
   ],
   "policy": {
